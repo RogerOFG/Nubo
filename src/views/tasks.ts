@@ -10,7 +10,7 @@ import { ICONS } from "./icons";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import {
-  Todos, counts, dayOf, isDone, isOverdue, loadTodos, newId, pendingReminder, postponeReminder, saveTodos, tasksFor, type Note, type Task,
+  Todos, counts, dayOf, firstIntervalReminder, intervalMinutes, isDone, isOverdue, loadTodos, minutesOf, newId, pendingReminder, postponeReminder, saveTodos, tasksFor, type Note, type Task,
 } from "../core/todos";
 import { t, tl } from "../i18n/i18n";
 import type { ViewActions, ViewHost } from "./views";
@@ -19,7 +19,10 @@ const MAX_TITLE = 120;
 const MAX_NOTE = 5000;
 
 function reminderTime(task: Task): string {
-  return task.snoozedUntil ? new Date(task.snoozedUntil).toTimeString().slice(0, 5) : task.time;
+  const next = task.snoozedUntil || task.nextReminderAt;
+  const interval = intervalMinutes(task);
+  const at = interval && next && pendingReminder(task) ? next - interval * 60_000 : next;
+  return at ? new Date(at).toTimeString().slice(0, 5) : task.time;
 }
 
 export function buildTasks(actions: ViewActions): ViewHost {
@@ -30,8 +33,19 @@ export function buildTasks(actions: ViewActions): ViewHost {
 
   const taskTitle = h("input", { class: "tk-input", type: "text", placeholder: tl("What needs doing?"), spellcheck: false }) as HTMLInputElement;
   taskTitle.maxLength = MAX_TITLE;
-  const taskTime = h("input", { class: "tk-input tk-time", type: "time", title: tl("Reminder time") }) as HTMLInputElement;
-  const taskDaily = h("button", { class: "tk-chip", text: tl("Every day") });
+  const taskTime = h("input", { class: "tk-input tk-time", type: "text", placeholder: "HH:MM", maxlength: 5, "aria-label": tl("Reminder time") });
+  taskTime.title = "HH:MM (24 h)";
+  const frequency = h("select", { class: "tk-input tk-frequency", "aria-label": tl("Frequency") },
+    h("option", { value: "once", text: tl("Once") }),
+    h("option", { value: "daily", text: tl("Every day") }),
+    h("option", { value: "interval", text: tl("Repeat at intervals") }),
+  );
+  const intervalAmount = h("input", { class: "tk-input tk-interval-amount", type: "number", min: "1", step: "1", required: true, "aria-label": tl("Repeat interval") });
+  const intervalUnit = h("select", { class: "tk-input", "aria-label": tl("Interval unit") },
+    h("option", { value: "minutes", text: tl("Minutes") }),
+    h("option", { value: "hours", text: tl("Hours") }),
+  );
+  const intervalRow = h("div", { class: "tk-editor-row tk-interval", hidden: true }, intervalAmount, intervalUnit);
   const taskSave = h("button", { class: "tk-btn primary", text: tl("Save") });
   const taskCancel = h("button", { class: "tk-btn", text: tl("Cancel") });
   const taskDelete = h("button", { class: "tk-btn danger", text: tl("Delete") });
@@ -39,7 +53,8 @@ export function buildTasks(actions: ViewActions): ViewHost {
     "div",
     { class: "tk-editor" },
     taskTitle,
-    h("div", { class: "tk-editor-row" }, taskTime, taskDaily),
+    h("div", { class: "tk-editor-row" }, taskTime, frequency),
+    intervalRow,
     h("div", { class: "tk-editor-row" }, taskSave, taskCancel, taskDelete),
   );
   const taskCard = h(
@@ -78,7 +93,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
   const el = h("div", { class: "view" }, h("div", { class: "tk-row" }, taskCard, noteCard));
 
   // ── State ───────────────────────────────────────────────────────────────────
-  let editingTask: { id: string | null; daily: boolean; shownTime: string } | null = null;
+  let editingTask: { id: string | null; shownTime: string } | null = null;
   let editingNote: { id: string | null } | null = null;
   let loading = false;
   let timer: number | null = null;
@@ -100,18 +115,25 @@ export function buildTasks(actions: ViewActions): ViewHost {
   }
 
   // Tasks
-  function paintDaily() {
-    taskDaily.classList.toggle("on", editingTask?.daily === true);
+  function updateScheduleFields() {
+    intervalRow.hidden = frequency.value !== "interval";
+    intervalAmount.max = intervalUnit.value === "hours" ? "168" : "10080";
   }
 
   function openTask(task: Task | null) {
     closeNote(false);
-    const shownTime = task ? reminderTime(task) : "";
-    editingTask = { id: task?.id ?? null, daily: task?.daily ?? false, shownTime };
+    const interval = task ? intervalMinutes(task) : 0;
+    const shownTime = task ? (interval ? task.time : reminderTime(task)) : "";
+    editingTask = { id: task?.id ?? null, shownTime };
+    frequency.value = interval ? "interval" : task?.daily ? "daily" : "once";
+    const inHours = !!task?.repeatHours && !task.repeatMinutes;
+    intervalUnit.value = inHours ? "hours" : "minutes";
+    intervalAmount.value = String(inHours ? interval / 60 : interval || 45);
     taskTitle.value = task?.title ?? "";
     taskTime.value = shownTime;
+    taskTime.setCustomValidity("");
     taskDelete.style.display = task ? "" : "none";
-    paintDaily();
+    updateScheduleFields();
     render();
     keyboard();
     window.setTimeout(() => taskTitle.focus(), 80);
@@ -132,14 +154,27 @@ export function buildTasks(actions: ViewActions): ViewHost {
     }
     const id = editingTask.id;
     const old = id ? Todos.tasks.find((x) => x.id === id) : undefined;
-    const time = taskTime.value;
-    const keepSchedule = old != null && editingTask.shownTime === time;
+    const rawTime = taskTime.value.trim();
+    const time = rawTime ? rawTime.padStart(5, "0") : "";
+    taskTime.setCustomValidity(time && minutesOf(time) == null ? t("Use 24-hour time, e.g. 19:45.") : "");
+    if (!taskTime.reportValidity()) return;
+    const repeating = frequency.value === "interval";
+    const daily = frequency.value === "daily";
+    if (repeating && !intervalAmount.reportValidity()) return;
+    const inHours = intervalUnit.value === "hours";
+    const interval = repeating ? intervalAmount.valueAsNumber * (inHours ? 60 : 1) : 0;
+    const keepSchedule = old != null && editingTask.shownTime === time && intervalMinutes(old) === interval && old.daily === daily;
     const entry: Task = {
       id: id ?? newId(),
       title,
       time: keepSchedule ? old.time : time,
-      daily: editingTask.daily,
-      doneDay: old?.doneDay ?? "",
+      daily,
+      doneDay: repeating ? "" : old?.doneDay ?? "",
+      repeatHours: repeating && inHours ? intervalAmount.valueAsNumber : undefined,
+      repeatMinutes: repeating && !inHours ? interval : undefined,
+      nextReminderAt: repeating
+        ? (keepSchedule ? old.nextReminderAt : undefined) ?? firstIntervalReminder(time, interval, new Date())
+        : undefined,
       // A changed time is a new reminder, even if today's had been given.
       notifiedDay: keepSchedule ? old.notifiedDay : "",
       snoozedUntil: keepSchedule ? old.snoozedUntil : undefined,
@@ -149,6 +184,10 @@ export function buildTasks(actions: ViewActions): ViewHost {
   }
 
   async function toggleDone(task: Task) {
+    if (intervalMinutes(task)) {
+      await persist({ tasks: Todos.tasks.map((x) => x.id === task.id ? { ...x, notifiedDay: "", snoozedUntil: undefined } : x) });
+      return;
+    }
     const day = dayOf(new Date());
     const doneNow = isDone(task, day);
     const tasks = Todos.tasks.map((x) => (x.id === task.id ? { ...x, doneDay: doneNow ? "" : day } : x));
@@ -209,6 +248,8 @@ export function buildTasks(actions: ViewActions): ViewHost {
     for (const task of [...list.filter((x) => !isDone(x, day)), ...list.filter((x) => isDone(x, day))]) {
       const isOn = isDone(task, day);
       const check = h("button", { class: isOn ? "tk-check on" : "tk-check", title: t("Done") }, isOn ? svg(ICONS.check, 11, { stroke: 2.8 }) : null);
+      const interval = intervalMinutes(task);
+      if (interval && !pendingReminder(task, day)) check.disabled = true;
       check.addEventListener("click", (e) => {
         e.stopPropagation();
         void toggleDone(task);
@@ -228,11 +269,14 @@ export function buildTasks(actions: ViewActions): ViewHost {
         { class: `tk-item${isOn ? " done" : ""}${pending ? " ring" : ""}` },
         check,
         h("span", { class: "tk-title", text: task.title }),
-        task.time ? h("span", {
+        task.time || interval ? h("span", {
           class: late ? "tk-when late" : "tk-when",
           text: reminderTime(task),
         }) : null,
-        task.daily ? h("span", { class: "tk-rep" }, svg(ICONS.arrowClockwise, 11, { stroke: 2 })) : null,
+        task.daily || interval ? h("span", {
+          class: "tk-rep",
+          title: task.repeatHours && !task.repeatMinutes ? t("Every {0} h", { 0: task.repeatHours }) : interval ? t("Every {0} min", { 0: interval }) : t("Every day"),
+        }, svg(ICONS.arrowClockwise, 11, { stroke: 2 })) : null,
         postpone,
       );
       row.addEventListener("click", () => openTask(task));
@@ -272,11 +316,9 @@ export function buildTasks(actions: ViewActions): ViewHost {
     actions.blip();
     openNote(null);
   });
-  taskDaily.addEventListener("click", () => {
-    if (!editingTask) return;
-    editingTask.daily = !editingTask.daily;
-    paintDaily();
-  });
+  frequency.addEventListener("change", updateScheduleFields);
+  intervalUnit.addEventListener("change", updateScheduleFields);
+  taskTime.addEventListener("input", () => taskTime.setCustomValidity(""));
   taskSave.addEventListener("click", () => void saveTask());
   taskCancel.addEventListener("click", () => closeTask());
   taskDelete.addEventListener("click", () => {
@@ -297,7 +339,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
       e.preventDefault();
       closeTask();
       closeNote();
-    } else if (key === "Enter" && (e.target === taskTitle || e.target === taskTime)) {
+    } else if (key === "Enter" && (e.target === taskTitle || e.target === taskTime || e.target === intervalAmount)) {
       e.preventDefault();
       void saveTask();
     } else if (key === "Enter" && e.target === noteTitle) {
@@ -309,7 +351,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
     }
     e.stopPropagation(); // Escape closes the editor, not the island
   };
-  for (const input of [taskTitle, taskTime, noteTitle, noteText]) input.addEventListener("keydown", keys);
+  for (const input of [taskTitle, taskTime, frequency, intervalAmount, intervalUnit, noteTitle, noteText]) input.addEventListener("keydown", keys);
 
   render();
   return {

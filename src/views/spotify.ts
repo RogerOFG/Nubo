@@ -249,6 +249,7 @@ export function buildSpotifyCard(): SpotifyCardHost {
   const title = h("span", { class: "np-title" });
   const subtitle = h("div", { class: "np-sub" });
   const head = h("div", { class: "np-head" },
+    h("span", { class: "np-avatar-space", "aria-hidden": "true" }),
     art,
     h("div", { class: "np-text" }, h("div", { class: "np-title-row" }, dot(green, 6), title), subtitle),
   );

@@ -157,7 +157,8 @@ async function main() {
   // The settings window writes preferences; apply them here without a restart.
   await onEvent<Settings>("settings-changed", (s) => {
     const previousMain = State.mainPillId;
-    State.settings = { ...State.settings, ...s };
+    // Wardrobe saves are acknowledged separately. Other windows may have emitted an older snapshot.
+    State.settings = { ...State.settings, ...s, pillOutfits: State.settings.pillOutfits };
     applyLanguage();
     island.applySettings();
     State.loadIntegrationTasks();

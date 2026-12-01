@@ -114,6 +114,7 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
         settings.desktop_nubo = current.desktop_nubo.clone();
         settings.screen = current.screen.clone();
         settings.island_dock = current.island_dock;
+        settings.pill_outfits = current.pill_outfits.clone();
         // Same for the phone link: only its own commands turn it on or off.
         settings.phone_link = current.phone_link;
         settings.phone_chat = current.phone_chat;
@@ -152,6 +153,21 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
     }
     // Keep the other window in step (island ⇄ settings window).
     let _ = app.emit("settings-changed", settings);
+}
+
+#[tauri::command]
+fn set_pill_outfit(shared: State<Shared>, pill_id: String, outfit: String) -> Result<bool, String> {
+    if pill_id.is_empty() || pill_id.len() > 128 || pill_id.chars().any(char::is_control)
+        || !phone_link::OUTFIT_CHOICES.contains(&outfit.as_str())
+    {
+        return Err("invalid wardrobe selection".into());
+    }
+    let mut current = shared.settings.lock().unwrap();
+    let mut updated = current.clone();
+    updated.pill_outfits.insert(pill_id, outfit);
+    settings::save(&updated).map_err(|err| err.to_string())?;
+    *current = updated;
+    Ok(true)
 }
 
 /// The island reports the system's languages at launch, for "System" in
@@ -989,6 +1005,7 @@ pub fn run() {
             mail::mail_plan_start,
             mail::mail_plan_cancel,
             save_settings,
+            set_pill_outfit,
             set_system_languages,
             set_collapsed,
             set_island_rect,

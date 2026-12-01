@@ -108,7 +108,7 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
   launch: { height: 160, botX: 58, botY: null, botDiameter: 52, agentMode: "none" },
   // Quick texts: Nubo on the left, the chips (and their editor) to his right.
   // Tasks and notes: two cards side by side, no room for Nubo.
-  tasks: { height: 196, botX: 0, botY: null, botDiameter: 0, agentMode: "none" },
+  tasks: { height: 232, botX: 0, botY: null, botDiameter: 0, agentMode: "none" },
   snippets: { height: 196, botX: 86, botY: null, botDiameter: 56, agentMode: "none" },
 };
 

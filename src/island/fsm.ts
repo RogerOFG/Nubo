@@ -22,7 +22,13 @@ export class IslandStateMachine {
     if (this.homeCollapse != null && this.alertHomeDelay() == null) this.scheduleHomeCollapse();
   }
   /** petit → hidden delay, seconds. */
-  petitToHiddenDelay = 60;
+  private compactDelay = 60;
+  get petitToHiddenDelay(): number { return this.compactDelay; }
+  set petitToHiddenDelay(seconds: number) {
+    if (!Number.isFinite(seconds) || seconds < 0 || seconds === this.compactDelay) return;
+    this.compactDelay = seconds;
+    if (this.petitHide != null) this.schedulePetitHide();
+  }
   /** nubo → petit once the greeting animation ends (no hover). */
   greetAutoCollapseDelay = 0.6;
   /** nubo → petit while the mouse hovers the greeting. */

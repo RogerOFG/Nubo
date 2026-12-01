@@ -1,9 +1,48 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { counts, dayOf, dueTasks, isDone, isOverdue, minutesOf, tasksFor } from "../src/core/todos.ts";
+import { counts, dayOf, dueTasks, firstIntervalReminder, isDone, isOverdue, markReminded, minutesOf, pendingReminder, postponeReminder, tasksFor } from "../src/core/todos.ts";
 
 const task = (over = {}) => ({ id: "a", title: "T", time: "", daily: false, doneDay: "", notifiedDay: "", ...over });
 const at = (day, h, m) => new Date(`${day}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`);
+
+test("hourly reminders keep the chosen minute and fire more than once per day", () => {
+  const day = "2026-11-21";
+  const first = at(day, 10, 45);
+  const start = firstIntervalReminder("00:45", 60, at(day, 10, 30));
+  assert.equal(start, first.getTime());
+  const repeating = task({ time: "00:45", repeatHours: 1, nextReminderAt: start });
+  assert.deepEqual(dueTasks([repeating], at(day, 10, 44)), []);
+  assert.deepEqual(dueTasks([repeating], first), [repeating]);
+  const reminded = markReminded(repeating, first);
+  assert.equal(pendingReminder(reminded, day), true);
+  assert.equal(reminded.nextReminderAt, at(day, 11, 45).getTime());
+  assert.deepEqual(dueTasks([reminded], at(day, 11, 44)), []);
+  assert.deepEqual(dueTasks([reminded], at(day, 11, 45)), [reminded]);
+});
+
+test("45-minute reminders accept a fixed first time or an interval from creation", () => {
+  const day = "2026-11-21";
+  const now = at(day, 18, 30);
+  const first = at(day, 19, 45);
+  const start = firstIntervalReminder("19:45", 45, now);
+  assert.equal(start, first.getTime());
+  const repeating = task({ repeatMinutes: 45, nextReminderAt: start });
+  assert.deepEqual(dueTasks([repeating], at(day, 19, 44)), []);
+  assert.deepEqual(dueTasks([repeating], first), [repeating]);
+  assert.equal(markReminded(repeating, first).nextReminderAt, at(day, 20, 30).getTime());
+  assert.equal(firstIntervalReminder("", 45, now), at(day, 19, 15).getTime());
+});
+
+test("a snoozed interval reminder retains its original cadence, including missed slots", () => {
+  const day = "2026-11-21";
+  const repeating = task({ time: "07:45", repeatHours: 2, nextReminderAt: at(day, 7, 45).getTime() });
+  const reminded = markReminded(repeating, at(day, 12, 5));
+  assert.equal(reminded.nextReminderAt, at(day, 13, 45).getTime());
+  const snoozed = postponeReminder(reminded, at(day, 12, 5).getTime());
+  assert.deepEqual(dueTasks([snoozed], at(day, 12, 9)), []);
+  assert.deepEqual(dueTasks([snoozed], at(day, 12, 10)), [snoozed]);
+  assert.equal(markReminded(snoozed, at(day, 12, 10)).nextReminderAt, at(day, 13, 45).getTime());
+});
 
 test("dayOf and minutesOf", () => {
   assert.equal(dayOf(new Date(2026, 10, 5, 23, 59)), "2026-11-05");

@@ -4,7 +4,7 @@
 // Everything is laid out in the same 640×150 reference space as on macOS.
 
 import { closeCurve } from "../core/anim";
-import { BODY_N, CLOUD_R } from "./engine";
+import { BODY_N, CLOUD_R } from "./cloud";
 import { Sound } from "../core/sound";
 import { COMPACT_W, NOTCH_H, NOTCH_W } from "../core/layout";
 

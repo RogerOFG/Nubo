@@ -80,6 +80,10 @@ body {
   will-change: width, height, transform;
 }
 
+#root:is([data-mode="compact"], [data-mode="hidden"]) #island {
+  background-color: rgb(0 0 0 / var(--closed-opacity, 1));
+}
+
 #island-clip {
   position: absolute;
   inset: 0;
@@ -2257,6 +2261,12 @@ input[type="range"]::-webkit-slider-thumb {
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
 }
 
+.tk-card:first-child .tk-editor > * { flex-shrink: 0; }
+.tk-interval[hidden] { display: none; }
+.tk-interval-amount { width: 68px; }
+.tk-frequency { flex: 1; }
+.tk-check:disabled { opacity: 0.45; }
+
 .tk-time {
   width: 104px;
 }
@@ -2266,23 +2276,6 @@ input[type="range"]::-webkit-slider-thumb {
   height: auto;
   resize: none;
   line-height: 15px;
-}
-
-.tk-chip {
-  height: 28px;
-  padding: 0 11px;
-  border: 0;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #aeb2b9;
-  font: 500 11.5px var(--font);
-  cursor: default;
-  transition: background 0.12s, color 0.12s;
-}
-
-.tk-chip.on {
-  background: rgba(34, 197, 94, 0.22);
-  color: var(--green-2);
 }
 
 .tk-btn {
@@ -3431,8 +3424,8 @@ input[type="range"]::-webkit-slider-thumb {
 
 .wardrobe-head {
   display: flex;
-  align-items: baseline;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -3442,8 +3435,20 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 0 0 auto;
 }
 
+.wardrobe-character {
+  min-width: 0;
+  max-width: 148px;
+  background: #222428;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 7px;
+  padding: 3px 6px;
+  color: var(--ink);
+  color-scheme: dark;
+  font: 500 11px var(--font);
+}
+
 .wardrobe-note {
-  margin-left: auto;
+  margin-inline-start: auto;
   font: 400 11px var(--font);
   color: var(--dim-2);
   white-space: nowrap;
@@ -3699,6 +3704,8 @@ input[type="range"]::-webkit-slider-thumb {
   display: flex;
   flex-direction: column;
 }
+
+.np-avatar-space { display: none; }
 
 .np-head {
   display: flex;
@@ -4862,6 +4869,11 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   padding: 0;
   font-size: 10.5px;
 }
+.dock-lateral #compact-plan {
+  inset: auto auto 8px 50% !important;
+  transform: translateX(-50%);
+  padding-inline: 4px;
+}
 .dock-lateral #task-reminder-dot { top: 8px; right: 5px; }
 
 .dock-lateral #header {
@@ -4917,8 +4929,15 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 .dock-lateral .tk-row { flex-direction: column; }
 .dock-lateral .tk-card { min-height: 0; }
+.dock-lateral .tk-card:first-child.editing { flex-basis: 154px; }
 .dock-lateral :is(.card .stack, .chat-body, .np-card, .shelf, .drop-body) {
   padding-inline: 12px;
+}
+.dock-lateral .card .wardrobe-stack {
+  padding-inline: 76px 12px;
+}
+.dock-lateral .wardrobe-character {
+  max-width: 46%;
 }
 .dock-lateral :is(.drop-view, .snippets-view) > .card { height: auto; }
 .dock-lateral :is(.drop-view, .snippets-view) :is(.shelf, .drop-body) {
@@ -4959,6 +4978,11 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 .dock-lateral .np-root.wide > .np-card { flex: 0 0 auto; width: 100%; padding-block: 10px; }
 .dock-lateral .np-root:not(.wide) > .np-card { padding-bottom: 10px; }
+.dock-lateral .np-avatar-space {
+  display: block;
+  flex: 0 0 46px;
+  height: 36px;
+}
 .np-volume { display: none; }
 .dock-lateral .np-volume {
   display: grid;

@@ -162,8 +162,8 @@ pub struct ApprovalIn {
 
 /// The values the island stores for Nubo's wardrobe ("auto" follows the seasons on the phone's own calendar).
 /// Same raw values as the Mac and the PC; anything else is not sent.
-pub const OUTFIT_CHOICES: [&str; 13] = [
-    "auto", "none", "partyHat", "beanie", "crown", "sunglasses", "roundGlasses",
+pub const OUTFIT_CHOICES: [&str; 14] = [
+    "auto", "none", "partyHat", "beanie", "crown", "sunglasses", "roundGlasses", "headphones",
     "bow", "scarf", "witchHat", "pumpkin", "santaHat", "bunnyEars",
 ];
 

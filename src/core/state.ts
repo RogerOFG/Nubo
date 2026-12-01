@@ -11,7 +11,7 @@ import type { CodexPlanUsage, PlanUsage } from "./plan";
 import type { ProviderId } from "./providers";
 import type { FileDiff } from "./diff";
 import type { Bindings } from "./shortcuts";
-import { DEFAULT_OUTFIT, type Outfit } from "../nubo/wardrobe";
+import { DEFAULT_OUTFIT, parseOutfit, type Outfit, type OutfitSelection } from "../nubo/wardrobe";
 import { pillColor } from "./pill-colors";
 import { Spotify, musicPlaying } from "./spotify";
 
@@ -103,6 +103,8 @@ export interface Settings {
   soundEnabled: boolean;
   soundVolume: number;
   autoCloseInterval: number;
+  compactIdleSeconds: number;
+  closedOpacity: number;
   /** Hovering the island opens it all the way (off: hovering only peeks). */
   openOnHover: boolean;
   /** Open the island for a moment when any pill finishes or hits an error. */
@@ -143,11 +145,9 @@ export interface Settings {
   customUrl: string;
   /** Global shortcuts the user changed, by action id (see core/shortcuts.ts). */
   shortcuts: Bindings;
-  /**
-   * Nubo's outfit: "auto" (dresses for the season), "none" or an outfit id.
-   * Same raw values as the Mac's "nuboOutfit"; read it through parseOutfit.
-   */
+  /** Legacy preference, migrated by the settings loader. */
   nuboOutfit: string;
+  pillOutfits: Record<string, string>;
   /**
    * A colour of the user's own for a pill's Nubo, by pill ID ("#RRGGBB").
    * Empty means the catalog's colours; read it through core/pill-colors.ts.
@@ -183,6 +183,8 @@ export const DEFAULT_SETTINGS: Settings = {
   soundEnabled: true,
   soundVolume: 0.12,
   autoCloseInterval: 15,
+  compactIdleSeconds: 60,
+  closedOpacity: 100,
   openOnHover: false,
   alertsFromAllPills: false,
   showClock: false,
@@ -209,6 +211,7 @@ export const DEFAULT_SETTINGS: Settings = {
   customUrl: "",
   shortcuts: {},
   nuboOutfit: DEFAULT_OUTFIT,
+  pillOutfits: {},
   pillColors: {},
   language: "",
   launchTerminal: "",
@@ -283,8 +286,9 @@ class AppState {
    */
   nuboOnDesktop = false;
 
-  /** Outfit shown on Nubo while the pointer rests on a wardrobe button. */
-  wardrobePreview: Outfit | null = null;
+  wardrobePillId: string | null = null;
+  /** A try-on only belongs to the character under edit. */
+  wardrobePreview: { pillId: string; outfit: Outfit } | null = null;
 
   lastActivity = performance.now();
 
@@ -307,6 +311,27 @@ class AppState {
 
   get focusTask(): AgentTask | null {
     return this.tasks.find((t) => t.id === this.focusId) ?? this.tasks[0] ?? null;
+  }
+
+  get wardrobeTask(): AgentTask | null {
+    if (this.mode !== "expanded" || this.view !== "wardrobe") return null;
+    return this.tasks.find((task) => task.id === this.wardrobePillId) ?? this.focusTask;
+  }
+
+  outfitFor(pillId: string): OutfitSelection {
+    const saved = this.settings.pillOutfits;
+    if (Object.hasOwn(saved, pillId)) return parseOutfit(saved[pillId]);
+    return pillId === this.mainPillId ? DEFAULT_OUTFIT : "none";
+  }
+
+  previewFor(pillId: string): Outfit | undefined {
+    const preview = this.wardrobePreview;
+    return preview?.pillId === pillId && this.wardrobeTask?.id === pillId ? preview.outfit : undefined;
+  }
+
+  selectWardrobePill(pillId: string | null) {
+    this.wardrobePillId = pillId;
+    this.wardrobePreview = null;
   }
 
   get effectiveState(): BotStateName {

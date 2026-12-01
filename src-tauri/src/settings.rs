@@ -16,6 +16,8 @@ pub struct Settings {
     pub sound_enabled: bool,
     pub sound_volume: f64,
     pub auto_close_interval: f64,
+    pub compact_idle_seconds: u16,
+    pub closed_opacity: u8,
     /// Hovering the island opens it all the way, and it folds again shortly
     /// after the pointer leaves (the Mac's "Open on hover"). Off by default.
     pub open_on_hover: bool,
@@ -61,10 +63,10 @@ pub struct Settings {
     /// Global shortcuts the user changed, by action id; the others keep their
     /// default (see shortcuts.rs).
     pub shortcuts: crate::shortcuts::Bindings,
-    /// Nubo's outfit, picked in the wardrobe: "auto" (dresses for the
-    /// season), "none" or an outfit id — the Mac's raw values. The island reads
-    /// anything it doesn't know as "auto", so the value is stored as it comes.
+    /// Legacy outfit used to seed the main pill on the first load.
     pub nubo_outfit: String,
+    /// Accessory selections keyed by the character's stable pill ID.
+    pub pill_outfits: BTreeMap<String, String>,
     /// A colour of the user's own for a pill's Nubo, by pill ID ("#RRGGBB"),
     /// picked in Settings → Active pills. Empty means the catalog's colours.
     /// Kept as it comes, like `nubo_outfit`: src/core/pill-colors.ts reads
@@ -154,6 +156,8 @@ impl Default for Settings {
             sound_enabled: true,
             sound_volume: 0.12,
             auto_close_interval: 15.0,
+            compact_idle_seconds: 60,
+            closed_opacity: 100,
             open_on_hover: false,
             alerts_from_all_pills: false,
             absence_interval: 180.0,
@@ -181,6 +185,7 @@ impl Default for Settings {
             custom_url: String::new(),
             shortcuts: Default::default(),
             nubo_outfit: "auto".into(),
+            pill_outfits: BTreeMap::new(),
             pill_colors: BTreeMap::new(),
             language: String::new(),
             launch_terminal: String::new(),
@@ -264,8 +269,15 @@ fn parse(bytes: &[u8]) -> Option<Settings> {
     let Value::Object(fields) = serde_json::from_slice(text).ok()? else {
         return None;
     };
+    let has_outfits = fields.get("pillOutfits")
+        .and_then(Value::as_object)
+        .is_some_and(|outfits| outfits.values().all(Value::is_string));
     let whole = serde_json::from_value(Value::Object(fields.clone()));
-    Some(whole.unwrap_or_else(|_| salvage(fields)))
+    let mut settings = whole.unwrap_or_else(|_| salvage(fields));
+    if !has_outfits && settings.nubo_outfit != "auto" {
+        settings.pill_outfits.insert(settings.main_pill.clone(), settings.nubo_outfit.clone());
+    }
+    Some(settings)
 }
 
 /// Settings from the fields of a settings.json that does not load as a whole.
@@ -464,6 +476,8 @@ mod tests {
   "soundEnabled": false,
   "soundVolume": 0.5,
   "autoCloseInterval": 30.0,
+  "compactIdleSeconds": 8,
+  "closedOpacity": 45,
   "openOnHover": true,
   "alertsFromAllPills": true,
   "absenceInterval": 60.0,
@@ -486,6 +500,7 @@ mod tests {
   "customUrl": "https://llm.example.com",
   "shortcuts": { "openChat": { "keys": "Ctrl+Shift+K", "enabled": false } },
   "nuboOutfit": "witchHat",
+  "pillOutfits": {},
   "pillColors": { "integration_claude": "#2DD4BF" },
   "language": "pt-BR",
   "launchTerminal": "cmd",
@@ -599,6 +614,18 @@ mod tests {
         assert_eq!(loaded.nubo_outfit, "auto");
         assert_eq!(loaded.model, "some-model");
         assert!(!loaded.sound_enabled);
+    }
+
+    #[test]
+    fn the_legacy_outfit_stays_with_the_original_main_character() {
+        let mut old = parse(&custom_with("pillOutfits", None)).unwrap();
+        assert_eq!(old.pill_outfits.get("agent_cursor").map(String::as_str), Some("witchHat"));
+        let malformed = parse(&custom_with("pillOutfits", Some(json!({ "agent_cursor": 42 })))).unwrap();
+        assert_eq!(malformed.pill_outfits, old.pill_outfits);
+        old.main_pill = "agent_codex".into();
+        old.pill_outfits.insert("agent_codex".into(), "headphones".into());
+        let loaded = parse(&serde_json::to_vec(&old).unwrap()).unwrap();
+        assert_eq!(loaded.pill_outfits, old.pill_outfits);
     }
 
     #[test]
@@ -760,6 +787,10 @@ mod tests {
     #[test]
     fn a_missing_field_takes_its_default_and_the_rest_are_kept() {
         for key in custom().as_object().unwrap().keys() {
+            // A file without this field is covered by the legacy migration test.
+            if key == "pillOutfits" {
+                continue;
+            }
             let loaded = parse(&custom_with(key, None))
                 .unwrap_or_else(|| panic!("a file without {key} was thrown away"));
             let mut expected = custom();
@@ -989,6 +1020,8 @@ mod tests {
                 "soundEnabled",
                 "soundVolume",
                 "autoCloseInterval",
+                "compactIdleSeconds",
+                "closedOpacity",
                 "openOnHover",
                 "alertsFromAllPills",
                 "absenceInterval",
@@ -1011,6 +1044,7 @@ mod tests {
                 "customUrl",
                 "shortcuts",
                 "nuboOutfit",
+                "pillOutfits",
                 "pillColors",
                 "language",
                 "launchTerminal",

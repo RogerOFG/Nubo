@@ -11,7 +11,7 @@ import { desktopDances } from "../core/spotify";
 import {
   DESKTOP_EVENTS, DesktopNuboController, alertActive, type DesktopSnapshot,
 } from "../nubo/desktop-logic";
-import { SeasonCache, parseOutfit } from "../nubo/wardrobe";
+import { SeasonCache } from "../nubo/wardrobe";
 
 /** Label of the desktop Nubo's window (desktop.rs LABEL). */
 const WINDOW = "nubo";
@@ -165,9 +165,10 @@ export class DesktopLink {
   }
 
   private push() {
+    const pillId = State.mainPillId;
     const snapshot: DesktopSnapshot = {
       state: State.effectiveState,
-      outfit: State.wardrobePreview ?? this.seasons.get(parseOutfit(State.settings.nuboOutfit)),
+      outfit: State.previewFor(pillId) ?? this.seasons.get(State.outfitFor(pillId)),
       soundEnabled: State.settings.soundEnabled,
       soundVolume: State.settings.soundVolume,
       paused: State.paused,

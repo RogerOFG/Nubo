@@ -1070,6 +1070,25 @@ function generalSection(): HTMLElement {
     void save();
   });
 
+  const compactIdle = h("input", {
+    type: "number", min: "1", max: "600", step: "1", class: "general-seconds",
+    value: String(settings.compactIdleSeconds),
+  });
+  compactIdle.addEventListener("change", () => {
+    settings.compactIdleSeconds = Math.max(1, Math.min(600, Math.round(compactIdle.valueAsNumber || 60)));
+    compactIdle.value = String(settings.compactIdleSeconds);
+    void save();
+  });
+  const closedOpacity = h("input", { type: "range", min: "0", max: "100", step: "1", value: String(settings.closedOpacity) });
+  const closedOpacityValue = h("output", { class: "general-value" });
+  const paintOpacity = () => { closedOpacityValue.value = closedOpacity.value + "%"; };
+  paintOpacity();
+  closedOpacity.addEventListener("input", paintOpacity);
+  closedOpacity.addEventListener("change", () => {
+    settings.closedOpacity = closedOpacity.valueAsNumber;
+    void save();
+  });
+
   // The closed island (core/closed.ts): what stays at the top of the screen.
   const closed = h("select", {}) as HTMLSelectElement;
   closed.append(
@@ -1158,6 +1177,9 @@ function generalSection(): HTMLElement {
       screen.value = settings.screen;
     }
     edge.value = settings.islandDock.edge;
+    if (document.activeElement !== compactIdle) compactIdle.value = String(settings.compactIdleSeconds);
+    if (document.activeElement !== closedOpacity) closedOpacity.value = String(settings.closedOpacity);
+    paintOpacity();
     setSwitch(sound, settings.soundEnabled);
     setSwitch(openOnHover, settings.openOnHover);
     setSwitch(autostart, settings.autostart);
@@ -1177,6 +1199,8 @@ function generalSection(): HTMLElement {
         t("Hovering the island opens it; it folds again shortly after the pointer leaves. Click inside to keep it open.")),
       settingsField(t("Auto-close"), autoClose, t("Seconds before the open island closes after you leave it."),
         h("span", { class: "general-value", "aria-hidden": "true", text: "s" })),
+      settingsField(t("Compact inactivity"), compactIdle, t("Seconds before the compact island folds."),
+        h("span", { class: "general-value", "aria-hidden": "true", text: "s" })),
       settingsField(t("Open for every pill’s alerts"),
         toggle(settings.alertsFromAllPills, (v) => { settings.alertsFromAllPills = v; void save(); }),
         t("When a pill other than the one shown finishes or hits an error, the notch shows it for a moment, then the pill you had comes back.")),
@@ -1192,6 +1216,7 @@ function generalSection(): HTMLElement {
       placementFeedback,
       settingsField(t("Closed island shows"), closed,
         t("If you hide the island, move the pointer to its usual position along the screen edge to bring it back.")),
+      settingsField(t("Closed island opacity"), closedOpacity, undefined, closedOpacityValue),
       settingsField(t("Show clock in the island"),
         toggle(settings.showClock, (v) => { settings.showClock = v; void save(); }),
         t("The date and the time in the middle of the island when it is compact.")),

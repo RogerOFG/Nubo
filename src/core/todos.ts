@@ -7,7 +7,7 @@ import { Bridge } from "./bridge";
 export interface Task {
   id: string;
   title: string;
-  /** "HH:MM" (24 h), or "" for a task without a reminder. */
+  /** "HH:MM" (24 h), or "" when no fixed time was chosen. */
   time: string;
   /** Comes back every day: done today, open again tomorrow. */
   daily: boolean;
@@ -16,6 +16,9 @@ export interface Task {
   /** The day it was last reminded: a reminder is once a day. */
   notifiedDay: string;
   snoozedUntil?: number;
+  repeatHours?: number;
+  repeatMinutes?: number;
+  nextReminderAt?: number;
 }
 
 export interface Note {
@@ -44,9 +47,34 @@ export function minutesOf(time: string): number | null {
   return h < 24 && min < 60 ? h * 60 + min : null;
 }
 
+export function intervalMinutes(task: Task): number {
+  return task.repeatMinutes || (task.repeatHours ?? 0) * 60;
+}
+
+export function firstIntervalReminder(time: string, minutes: number, now: Date): number {
+  const minute = minutesOf(time);
+  if (minute == null) return now.getTime() + minutes * 60_000;
+  const start = new Date(now);
+  start.setHours(Math.floor(minute / 60), minute % 60, 0, 0);
+  return advanceInterval(start.getTime(), minutes, now.getTime());
+}
+
+function advanceInterval(at: number, minutes: number, now: number): number {
+  const interval = minutes * 60_000;
+  return at + Math.max(0, Math.floor((now - at) / interval) + 1) * interval;
+}
+
+export function markReminded(task: Task, now: Date): Task {
+  const minutes = intervalMinutes(task);
+  const next = minutes && task.nextReminderAt
+    ? advanceInterval(task.nextReminderAt, minutes, now.getTime())
+    : task.nextReminderAt;
+  return { ...task, notifiedDay: dayOf(now), snoozedUntil: undefined, nextReminderAt: next };
+}
+
 /** Ticked off for `day`: a daily task only for that day, any other task for good. */
 export function isDone(task: Task, day: string): boolean {
-  return task.daily ? task.doneDay === day : task.doneDay !== "";
+  return !intervalMinutes(task) && (task.daily ? task.doneDay === day : task.doneDay !== "");
 }
 
 /**
@@ -54,7 +82,7 @@ export function isDone(task: Task, day: string): boolean {
  * ticked off on an earlier day (they are done and gone from today's list).
  */
 export function tasksFor(tasks: readonly Task[], day: string): Task[] {
-  return tasks.filter((t) => t.daily || t.doneDay === "" || t.doneDay >= day);
+  return tasks.filter((t) => intervalMinutes(t) || t.daily || t.doneDay === "" || t.doneDay >= day);
 }
 
 /** [done, total] of today's list. */
@@ -65,6 +93,7 @@ export function counts(tasks: readonly Task[], day: string): [number, number] {
 
 /** Open and past its time: shown in red. */
 export function isOverdue(task: Task, now: Date): boolean {
+  if (intervalMinutes(task)) return pendingReminder(task, dayOf(now));
   const at = minutesOf(task.time);
   return at != null && !isDone(task, dayOf(now)) && now.getHours() * 60 + now.getMinutes() > at;
 }
@@ -74,6 +103,10 @@ export function dueTasks(tasks: readonly Task[], now: Date): Task[] {
   const day = dayOf(now);
   const minute = now.getHours() * 60 + now.getMinutes();
   return tasksFor(tasks, day).filter((t) => {
+    if (intervalMinutes(t)) {
+      const at = t.snoozedUntil || t.nextReminderAt;
+      return !!at && at <= now.getTime();
+    }
     const at = minutesOf(t.time);
     const due = t.snoozedUntil ? t.snoozedUntil <= now.getTime() : at != null && at <= minute;
     return due && t.notifiedDay !== day && !isDone(t, day);
@@ -81,6 +114,7 @@ export function dueTasks(tasks: readonly Task[], now: Date): Task[] {
 }
 
 export function pendingReminder(task: Task, day = dayOf(new Date())): boolean {
+  if (intervalMinutes(task)) return !!task.notifiedDay && !task.snoozedUntil;
   return task.notifiedDay > task.doneDay && !task.snoozedUntil && !isDone(task, day);
 }
 

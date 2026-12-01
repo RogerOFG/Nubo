@@ -12,16 +12,13 @@
 // flips to a top-down view.
 
 import { Ease } from "../core/anim";
+import { cloudOutline, EYE_H, EYE_P, EYE_SP, EYE_W } from "./cloud";
 import type { Outfit, OutfitSelection } from "./wardrobe";
 import { SCRIPT_FONTS } from "../core/fonts";
 
 const EXP = 2.7;
 const VIEW_TILT = -0.3;
 const ACC_PITCH = 0.4;
-const EYE_W = 0.25;
-const EYE_H = 0.27;
-const EYE_SP = 0.37;
-const EYE_P = -0.12;
 
 /** Below this radius the small details (ribs, dots, gems) are left out. */
 const SIMPLIFY_BELOW_R = 16;
@@ -651,8 +648,8 @@ function witchHatFront(ctx: Ctx, H: Head, body: Path2D) {
 
 function sunglasses(ctx: Ctx, H: Head, body: Path2D) {
   const eyes = eyeFrames(H);
-  const w = H.R * 0.62;
-  const h = H.R * 0.46;
+  const w = H.R * 0.46;
+  const h = H.R * 0.34;
   ctx.save();
   ctx.clip(body);
   ctx.strokeStyle = "#111317";
@@ -696,7 +693,7 @@ function sunglasses(ctx: Ctx, H: Head, body: Path2D) {
 
 function roundGlasses(ctx: Ctx, H: Head, body: Path2D) {
   const eyes = eyeFrames(H);
-  const d = H.R * 0.56;
+  const d = H.R * 0.42;
   ctx.save();
   ctx.clip(body);
   ctx.strokeStyle = "#8A4B12";
@@ -839,7 +836,7 @@ function pumpkin(ctx: Ctx, H: Head, body: Path2D, simple: boolean) {
     }
     ctx.restore();
   }
-  const t = proj(H, [0.02, 1.0, 0]);
+  const t = proj(H, [0.02, 0.76, 0]);
   // stem
   ctx.beginPath();
   ctx.moveTo(t.x - H.R * 0.09, t.y + H.R * 0.04);
@@ -938,6 +935,34 @@ function bunnyEars(ctx: Ctx, H: Head) {
   }
 }
 
+// ── Headphones ──────────────────────────────────────────────────────────────
+
+function headphones(ctx: Ctx, H: Head) {
+  const R = H.R;
+  const shift = Math.sin(H.yaw) * R * 0.09;
+  ctx.translate(shift, 0);
+  ctx.beginPath();
+  ctx.moveTo(-R * 0.73, R * 0.18);
+  ctx.bezierCurveTo(-R * 0.79, -R * 1.12, R * 0.89, -R * 1.12, R * 0.82, R * 0.18);
+  ctx.lineWidth = R * 0.19;
+  ctx.lineCap = "round";
+  ctx.strokeStyle = lin(ctx, 0, -R * 0.8, 0, R * 0.18, [[0, "#9B8EE3"], [0.5, "#6657AD"], [1, "#42396D"]]);
+  ctx.stroke();
+
+  for (const x of [-0.75, 0.84]) {
+    ctx.save();
+    ctx.translate(x * R, R * 0.29);
+    ctx.rotate(x * 0.14);
+    roundRect(ctx, -R * 0.19, -R * 0.23, R * 0.38, R * 0.46, R * 0.12);
+    ctx.fillStyle = lin(ctx, 0, -R * 0.23, 0, R * 0.23, [[0, "#BBAEFF"], [0.47, "#8270D0"], [1, "#534581"]]);
+    ctx.fill();
+    roundRect(ctx, -R * 0.085, -R * 0.145, R * 0.17, R * 0.29, R * 0.07);
+    ctx.fillStyle = "#27203E";
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
 // ── Layers and transitions ────────────────────────────────────────────────────
 
 let scratch: HTMLCanvasElement | null = null;
@@ -1006,56 +1031,69 @@ function layerAlpha(st: OutfitState): number {
   return morphFade * Math.min(1, st.presence * 2.5);
 }
 
+/** The fitted headpieces wrap just the upper lobe of the cloud. */
+function fitTopLobe(ctx: Ctx, H: Head): Head {
+  ctx.translate(H.R * 0.04, -H.R * 0.13);
+  ctx.scale(0.82, 1);
+  return makeHead(H.R * 0.7, H.yaw, H.pitch, H.physDx, H.physDy);
+}
+
+function settleHat(ctx: Ctx, H: Head, presence: number) {
+  const p = Ease.back(presence);
+  const scale = 0.85 + 0.15 * p;
+  ctx.translate(0, -(1 - p) * H.ry);
+  ctx.scale(scale, scale);
+}
+
 /**
  * The parts behind Nubo's body. `ctx` is in body space (translated to the body
  * centre, tilted and squashed exactly like the body).
  */
-export function drawOutfitBehind(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitState) {
+export function drawOutfitBehind(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitState, body: Path2D) {
   if (outfit === "none") return;
   const alpha = layerAlpha(st);
   if (alpha <= 0.005) return;
   const simple = H.R < SIMPLIFY_BELOW_R;
-  const body = bodyOutline(H.rx, H.ry);
 
   if (ON_FACE.has(outfit)) {
     if (faceTurnedAway(H)) withLayer(ctx, alpha, (l) => drawFace(l, outfit, H, body, simple));
     return;
   }
-  const posP = Ease.back(st.presence);
-  const hatScale = 0.85 + 0.15 * posP;
+  if (outfit !== "bunnyEars" && outfit !== "crown" && outfit !== "witchHat") return;
   ctx.save();
-  ctx.translate(0, -(1 - posP) * H.ry);
-  ctx.scale(hatScale, hatScale);
+  settleHat(ctx, H, st.presence);
+  const top = fitTopLobe(ctx, H);
   withLayer(ctx, alpha, (l) => {
-    if (outfit === "bunnyEars") bunnyEars(l, H);
-    else if (outfit === "crown") crownPart(l, H, -1, simple);
-    else if (outfit === "witchHat") witchHatBack(l, H);
+    if (outfit === "bunnyEars") bunnyEars(l, top);
+    else if (outfit === "crown") crownPart(l, top, -1, simple);
+    else witchHatBack(l, top);
   });
   ctx.restore();
 }
 
 /** The parts in front of Nubo, drawn after the body and the eyes. */
-export function drawOutfitFront(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitState) {
+export function drawOutfitFront(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitState, body: Path2D) {
   if (outfit === "none" || outfit === "bunnyEars") return;
   if (ON_FACE.has(outfit) && faceTurnedAway(H)) return;
   const alpha = layerAlpha(st);
   if (alpha <= 0.005) return;
   const simple = H.R < SIMPLIFY_BELOW_R;
-  const body = bodyOutline(H.rx, H.ry);
   const p = st.presence;
-  const posP = Ease.back(p);
 
   ctx.save();
   if (HATS.has(outfit)) {
-    // hats drop onto the head and settle
-    const hatScale = 0.85 + 0.15 * posP;
-    ctx.translate(0, -(1 - posP) * H.ry);
-    ctx.scale(hatScale, hatScale);
+    settleHat(ctx, H, p);
+    H = fitTopLobe(ctx, H);
+    body = bodyOutline(H.rx, H.ry);
+  } else if (outfit === "headphones") {
+    settleHat(ctx, H, p);
   } else if (outfit === "sunglasses" || outfit === "roundGlasses") {
     ctx.translate(0, (1 - p) * 0.25 * H.ry);
   } else if (outfit === "scarf") {
     ctx.translate(0, (1 - p) * 0.3 * H.ry);
   } else if (outfit === "bow") {
+    H = fitTopLobe(ctx, H);
+    const posP = Ease.back(p);
     ctx.scale(Math.max(0.001, posP), Math.max(0.001, posP));
   }
   withLayer(ctx, alpha, (l) => {
@@ -1065,6 +1103,7 @@ export function drawOutfitFront(ctx: Ctx, outfit: Outfit, H: Head, st: OutfitSta
       case "partyHat": partyHat(l, H, simple); break;
       case "crown": crownFront(l, H, body, simple); break;
       case "witchHat": witchHatFront(l, H, body); break;
+      case "headphones": headphones(l, H); break;
       default: drawFace(l, outfit, H, body, simple);
     }
   });
@@ -1080,12 +1119,12 @@ function iconNubo(ctx: Ctx, size: number, outfit: Outfit) {
   const R = 10;
   const H = makeHead(R);
   const cx = size / 2;
-  const cy = size / 2 + R * 0.62;
+  const cy = size / 2 + R * 0.28;
   const st: OutfitState = { presence: 1, morph: 0 };
   ctx.save();
   ctx.translate(cx, cy);
-  drawOutfitBehind(ctx, outfit, H, st);
-  const body = bodyOutline(H.rx, H.ry);
+  const body = cloudOutline(R);
+  drawOutfitBehind(ctx, outfit, H, st, body);
   const [top, bottom] = outfit === "pumpkin" ? PUMPKIN_BODY : ["rgb(237,237,239)", "rgb(196,197,202)"];
   ctx.fillStyle = lin(ctx, H.rx * 0.7, -H.ry * 0.85, -H.rx * 0.8, H.ry * 0.9, [[0, top], [1, bottom]]);
   ctx.fill(body);
@@ -1107,7 +1146,7 @@ function iconNubo(ctx: Ctx, size: number, outfit: Outfit) {
     ctx.restore();
   }
   ctx.restore();
-  drawOutfitFront(ctx, outfit, H, st);
+  drawOutfitFront(ctx, outfit, H, st, body);
   ctx.restore();
 }
 
@@ -1135,7 +1174,7 @@ export function drawWardrobeIcon(ctx: Ctx, size: number, selection: OutfitSelect
   iconNubo(ctx, size, selection === "auto" ? seasonal : selection);
   if (selection !== "auto") return;
   const R = 10;
-  const by = size / 2 + R * 0.62 + R * 0.88 * 0.72;
+  const by = size / 2 + R * 0.93;
   const bw = 14;
   const bh = 6.5;
   ctx.save();

@@ -296,17 +296,18 @@ test("the outfit is published when the link comes up and whenever the wardrobe c
   assert.equal(p().length, 1);
   assert.equal(p()[0].outfit, "auto", "the default of the wardrobe");
 
-  State.settings.nuboOutfit = "beanie";
+  State.settings.pillOutfits = { [CLAUDE]: "beanie" };
   State.notify();
   tick(250);
   assert.equal(p().length, 2);
   assert.equal(p()[1].outfit, "beanie");
 
+  State.settings.pillOutfits = { ...State.settings.pillOutfits, integration_github: "headphones" };
   State.notify();
   tick(250);
-  assert.equal(p().length, 2, "unchanged: not sent again");
+  assert.equal(p().length, 2, "another character's change does not affect the phone");
 
-  State.settings.nuboOutfit = "topHat"; // a value no build knows: the wardrobe reads it as auto
+  State.settings.pillOutfits = { [CLAUDE]: "topHat" }; // unknown outfits read as auto
   State.notify();
   tick(250);
   assert.equal(p().at(-1).outfit, "auto");

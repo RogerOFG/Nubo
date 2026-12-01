@@ -1,13 +1,13 @@
 // Nubo's wardrobe — the pure logic, port of NotchBuddy/Sources/NuboKit/NuboWardrobe.swift.
 // What Nubo wears is picked in the wardrobe view (right-click on Nubo, or the
-// tray menu) and stored in the preferences as `nuboOutfit`. The drawing lives
+// tray menu) and stored by character in `pillOutfits`. The drawing lives
 // in ./outfits.ts.
 
 import { N_, labels, t } from "../i18n/i18n";
 
 /** Every outfit, plus "auto" (dress for the season) and "none". Order of the wardrobe. */
 export const OUTFIT_SELECTIONS = [
-  "auto", "none", "partyHat", "beanie", "crown", "sunglasses", "roundGlasses",
+  "auto", "none", "partyHat", "beanie", "crown", "sunglasses", "roundGlasses", "headphones",
   "bow", "scarf", "witchHat", "pumpkin", "santaHat", "bunnyEars",
 ] as const;
 
@@ -30,6 +30,7 @@ export const OUTFIT_KEYS: Record<OutfitSelection, string> = {
   crown: N_("Crown"),
   sunglasses: N_("Sunglasses"),
   roundGlasses: N_("Round glasses"),
+  headphones: N_("Headphones"),
   bow: N_("Bow"),
   scarf: N_("Scarf"),
   witchHat: N_("Witch hat"),

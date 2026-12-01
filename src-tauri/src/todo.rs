@@ -21,7 +21,7 @@ const MAX_NOTE: usize = 5_000;
 pub struct Task {
     pub id: String,
     pub title: String,
-    /// "HH:MM" (24 h), or "" for a task without a reminder.
+    /// "HH:MM" (24 h), or "" when no fixed time was chosen.
     pub time: String,
     /// Comes back every day: done today, open again tomorrow.
     pub daily: bool,
@@ -30,6 +30,9 @@ pub struct Task {
     /// The day it was last reminded, so it is once a day.
     pub notified_day: String,
     pub snoozed_until: Option<u64>,
+    pub repeat_hours: Option<u16>,
+    pub repeat_minutes: Option<u16>,
+    pub next_reminder_at: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -89,6 +92,9 @@ fn clean(todo: Todo) -> Todo {
             done_day: clean_day(&t.done_day),
             notified_day: clean_day(&t.notified_day),
             snoozed_until: t.snoozed_until,
+            repeat_hours: t.repeat_hours.filter(|hours| (1..=168).contains(hours)),
+            repeat_minutes: t.repeat_minutes.filter(|minutes| (1..=10_080).contains(minutes)),
+            next_reminder_at: t.next_reminder_at,
         })
         .filter(|t| !t.id.is_empty() && seen.insert(t.id.clone()))
         .take(MAX_TASKS)

@@ -60,6 +60,7 @@ export interface ViewActions {
   setAutoClose(seconds: number): void;
   openSettingsWindow(): void;
   blip(): void;
+  setWardrobePill(pillId: string): void;
   /** Wardrobe click: keeps the outfit ("auto" and "none" included). */
   chooseOutfit(selection: OutfitSelection): void;
   /** Wardrobe hover: shows an outfit on Nubo without keeping it; null ends it. */
@@ -446,7 +447,7 @@ function buildOverview(actions: ViewActions): ViewHost {
       }
       // Spotify's lyrics view takes the right card's room.
       el.classList.toggle("lyrics-wide", mode === "spotify" && spotifyCard.wide());
-      el.dataset.avatar = String((mode === "card" && !detailOpen) || mode === "ticker" || mode === "plan");
+      el.dataset.avatar = String((mode === "card" && !detailOpen) || mode === "ticker" || mode === "plan" || mode === "spotify");
       el.dataset.detail = String(detailOpen || mode === "diff" || mode === "mail" || mode === "whatsapp");
       // Another pill, or the island closed: Spotify opens with the lyrics again.
       if (mode !== "spotify") setLyricsBack(false);

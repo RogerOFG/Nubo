@@ -12,6 +12,7 @@ import { Sound } from "../core/sound";
 import type { BotEmoteName, BotStateName } from "../core/layout";
 import { PUMPKIN_BODY, drawOutfitBehind, drawOutfitFront, makeHead } from "./outfits";
 import type { Outfit } from "./wardrobe";
+import { BODY_N, CLOUD_R, EYE_H, EYE_P, EYE_SP, EYE_W } from "./cloud";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -67,67 +68,11 @@ interface Particle {
 // ── Constants (NuboConst / PISTES.nubo) ─────────────────────────────────────
 
 // Nubo's eyes: thinner and taller than Nubo's, closer together.
-const EYE_W = 0.12;
-const EYE_H = 0.19;
-const EYE_SP = 0.221;
-const EYE_P = -0.108;
 const BASE_TOP: RGB = [0.949, 0.937, 1]; // #F2EFFF
 const BASE_BOTTOM: RGB = [0.545, 0.486, 0.969]; // #8B7CF7
 const INK = "rgb(24,17,48)"; // #181130
 const MINI_INK = "rgb(20,14,42)"; // #140E2A
 const GLOW = "rgba(140,120,255,0.8)";
-
-// The cloud: three round lobes on a flat base with rounded corners, all in units
-// of R. Its outline is found ray by ray from the centre, one ray per point of
-// the body path.
-const CLOUD_LOBES: readonly (readonly [number, number, number])[] = [
-  [0.04, -0.05, 0.6], // the big lobe on top
-  [-0.65, 0.36, 0.47], // left
-  [0.64, 0.3, 0.44], // right
-];
-/**
- * The base: a rectangle whose underside (y1) is a straight line. The cloud ends
- * there: whatever the lobes or the rectangle would show below that line is cut off.
- */
-const CLOUD_BASE = { x0: -0.76, y0: 0.25, x1: 0.76, y1: 0.72, r: 0 };
-
-/** Signed distance to the cloud, in R: negative inside. */
-export function cloudDistance(x: number, y: number): number {
-  let d = Infinity;
-  for (const [cx, cy, r] of CLOUD_LOBES) d = Math.min(d, Math.hypot(x - cx, y - cy) - r);
-  const { x0, y0, x1, y1, r } = CLOUD_BASE;
-  const qx = Math.abs(x - (x0 + x1) / 2) - ((x1 - x0) / 2 - r);
-  const qy = Math.abs(y - (y0 + y1) / 2) - ((y1 - y0) / 2 - r);
-  const rect = Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
-  // Cut at the base line: outside is whatever is further out of the shapes or below the line.
-  return Math.max(Math.min(d, rect), y - y1);
-}
-
-export const BODY_N = 120;
-
-/** Distance from the centre to the cloud's edge along each of BODY_N + 1 rays, in units of R. */
-export const CLOUD_R: readonly number[] = (() => {
-  const out: number[] = [];
-  for (let i = 0; i <= BODY_N; i++) {
-    const a = (i / BODY_N) * Math.PI * 2;
-    const dx = Math.cos(a);
-    const dy = Math.sin(a);
-    // March out until the ray leaves the cloud, then settle the edge by halving.
-    let lo = 0;
-    let hi = 0.01;
-    while (cloudDistance(dx * hi, dy * hi) <= 0 && hi < 3) {
-      lo = hi;
-      hi += 0.01;
-    }
-    for (let k = 0; k < 14; k++) {
-      const mid = (lo + hi) / 2;
-      if (cloudDistance(dx * mid, dy * mid) <= 0) lo = mid;
-      else hi = mid;
-    }
-    out.push(lo);
-  }
-  return out;
-})();
 
 const C = {
   idle: [0.902, 0.914, 0.933] as RGB,
@@ -266,7 +211,7 @@ export class BotEngine {
   sx = 1; sy = 1; oy = 0; ox = 0;
   tint = 0; morph = 0; hands = 0; blush = 0; es = 1; badgeS = 0;
 
-  // Outfit (the main Nubo only — minis never wear one). `outfit` is what is
+  // Outfit. `outfit` is what is
   // drawn; it changes only once the previous one has left.
   outfit: Outfit = "none";
   /** 0 = gone, 1 = fully on. */
@@ -591,11 +536,9 @@ export class BotEngine {
    * Dresses Nubo. Animated: the old outfit leaves (180 ms), the new one drops
    * in (350 ms) and Nubo does a little squash — BotEngine.setOutfit on macOS.
    */
-  setOutfit(requested: Outfit, animated = true) {
-    // Nubo wears nothing for now: the outfits were drawn for Nubo's head.
-    const next: Outfit = "none";
-    void requested;
-    if (next === this.outfitTarget) return;
+  setOutfit(next: Outfit, animated = true) {
+    const presence = next === "none" ? 0 : 1;
+    if (next === this.outfitTarget && (animated || (this.outfit === next && this.outfitPresence === presence))) return;
     this.outfitTarget = next;
     this.tweens.delete("outfitPresence");
     this.locks.delete("outfitPresence");
@@ -605,7 +548,7 @@ export class BotEngine {
     };
     if (!animated) {
       this.outfit = next;
-      this.outfitPresence = next !== "none" ? 1 : 0;
+      this.outfitPresence = presence;
     } else if (next === "none") {
       this.anim("outfitPresence", [[0, 180, Ease.inOut]], () => { this.outfit = "none"; });
     } else if (this.outfit === "none") {
@@ -618,7 +561,7 @@ export class BotEngine {
 
   /** Wearing something visible: the body then turns as one piece when it rolls. */
   private get rigidRoll(): boolean {
-    return !this.isMini && this.outfit !== "none" && this.outfitPresence > 0.05;
+    return this.outfit !== "none" && this.outfitPresence > 0.05;
   }
 
   /** True while anything is still moving — lets the island stop its RAF loop. */
@@ -877,12 +820,11 @@ export class BotEngine {
     if (this.tilt !== 0) x.rotate(this.tilt);
     x.scale(this.sx, this.sy);
 
-    const dressed = !this.isMini && this.outfit !== "none";
+    const dressed = this.outfit !== "none";
     const head = dressed ? makeHead(R, this.yaw, this.pitch, this.physDx, this.physDy) : null;
     const outfitState = { presence: this.outfitPresence, morph: this.morph };
-    if (head) drawOutfitBehind(x, this.outfit, head, outfitState);
-
     const body = this.bodyPath(R);
+    if (head) drawOutfitBehind(x, this.outfit, head, outfitState, body);
     this.drawBody(x, body, R, rx, ry);
 
     const blushVal = Math.max(this.blush, this.tint * 0.5) * (1 - this.morph);
@@ -902,7 +844,7 @@ export class BotEngine {
     this.drawEyes(x, body, R, rx, ry);
     if (this.morph > 0.05) this.drawMouth(x, body, R);
 
-    if (head) drawOutfitFront(x, this.outfit, head, outfitState);
+    if (head) drawOutfitFront(x, this.outfit, head, outfitState, body);
 
     x.restore();
     x.restore();
@@ -942,7 +884,7 @@ export class BotEngine {
 
   /** How much of the pumpkin's orange shows on the body (it comes and goes with the outfit). */
   private get pumpkinAlpha(): number {
-    if (this.isMini || this.outfit !== "pumpkin") return 0;
+    if (this.outfit !== "pumpkin") return 0;
     return Math.min(1, this.outfitPresence * 2.5) * (1 - this.morph);
   }
 

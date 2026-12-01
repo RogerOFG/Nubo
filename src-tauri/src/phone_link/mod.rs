@@ -19,6 +19,7 @@ mod chat;
 mod chat_backend;
 mod discovery;
 mod hub;
+pub(crate) use hub::OUTFIT_CHOICES;
 #[cfg(test)]
 mod interop;
 mod pairing;

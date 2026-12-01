@@ -8,7 +8,7 @@ import {
   CLOSED_BOT_D, CLOSED_H, closedContent, closedIsland, closedWidth, type ClosedContent,
 } from "../core/closed";
 import {
-  COMPACT_W, EXPANDED_CORNER, EXPANDED_W, NOTCH_W, PANEL_H, PANEL_W,
+  EXPANDED_CORNER, EXPANDED_W, NOTCH_W, PANEL_H, PANEL_W,
   ROUNDED_CORNER, VIEW_LAYOUTS, botGlowColor, botGlowOpacity, botPosition, chatPromptHeight,
   islandSize,
   QUESTION_PICKER_H,
@@ -23,7 +23,7 @@ import { SPOTIFY_ID, Spotify, isAd, islandDances } from "../core/spotify";
 import { BOT_STATES, BotEngine, hexToRGB } from "../nubo/engine";
 import { Greeting } from "../nubo/greeting";
 import { createMiniBot, pruneMiniBots, syncMiniBotStates, tickMiniBots } from "../nubo/minibots";
-import { SeasonCache, parseOutfit } from "../nubo/wardrobe";
+import { SeasonCache } from "../nubo/wardrobe";
 import { UploadCanvas } from "../upload/canvas";
 import { USC, UploadSeq, uploadProgressCurve } from "../upload/sequence";
 import { dominantPct } from "../core/plan";
@@ -68,10 +68,8 @@ function tabIndex(view: IslandViewName): number {
 }
 
 /** The compact island when nothing sits in its middle (Nubo, the plan gauge, the mini bots). */
-const SLIM_COMPACT_W = 240;
 const SIDE_COMPACT_W = 50;
 const SIDE_COMPACT_H = 126;
-const HORIZONTAL_GRIP_SPACE = 16;
 const SIDE_PANEL_W = 372;
 const SIDE_PANEL_H = 650;
 
@@ -153,6 +151,9 @@ export class Island {
   private greeting = new Greeting();
   private greetingShown = false;
   private seasons = new SeasonCache();
+  private outfitSave = Promise.resolve();
+  private dressedPillId: string | null = null;
+  private wasDressing = false;
 
   private running = false;
   private lastFrame = 0;
@@ -336,16 +337,31 @@ export class Island {
       },
       openSettingsWindow: () => void Bridge.openSettingsWindow(),
       blip: () => Sound.play("blip"),
-      chooseOutfit: (selection) => {
-        if (parseOutfit(State.settings.nuboOutfit) === selection) return;
-        State.settings.nuboOutfit = selection;
-        void Bridge.saveSettings(State.settings);
-        Sound.play("pop");
-        this.engine.triggerEmote("proud");
+      setWardrobePill: (id) => {
+        if (!State.wardrobeTask || !State.tasks.some((task) => task.id === id)) return;
+        State.selectWardrobePill(id);
         State.notify();
       },
+      chooseOutfit: (selection) => {
+        const pillId = State.wardrobeTask?.id;
+        if (!pillId) return;
+        this.outfitSave = this.outfitSave.then(async () => {
+          if (State.outfitFor(pillId) === selection && Object.hasOwn(State.settings.pillOutfits, pillId)) return;
+          if (IS_TAURI && !await Bridge.setPillOutfit(pillId, selection)) {
+            Sound.play("error");
+            return;
+          }
+          State.settings.pillOutfits = { ...State.settings.pillOutfits, [pillId]: selection };
+          if (State.wardrobeTask?.id === pillId) {
+            Sound.play("pop");
+            this.engine.triggerEmote("proud");
+          }
+          State.notify();
+        });
+      },
       previewOutfit: (outfit) => {
-        State.wardrobePreview = outfit;
+        const pillId = State.wardrobeTask?.id;
+        State.wardrobePreview = pillId && outfit != null ? { pillId, outfit } : null;
         State.notify();
       },
       keyboard: (on) => {
@@ -527,6 +543,7 @@ export class Island {
       restoreAlertFocus();
     }
     if (mode !== "expanded") {
+      State.selectWardrobePill(null);
       closePlanCard();
       this.engine.resetMorph();
       // Nothing can be seen of the sequence once the island is shut, and leaving
@@ -571,7 +588,7 @@ export class Island {
   expand(view: IslandViewName) {
     this.stopSequenceIfLeaving(view);
     if (view !== "overview") closePlanCard();
-    State.view = view;
+    this.assignView(view);
     if (State.mode !== "expanded") this.setMode("expanded");
     else this.animateGeometry(false);
     State.lastActivity = performance.now();
@@ -592,18 +609,27 @@ export class Island {
     if (view !== "overview") closePlanCard();
     if (State.mode !== "expanded") {
       this.fsm.forceHome();
-      State.view = view;
+      this.assignView(view);
       this.animateGeometry(false);
       State.notify();
       return;
     }
     const wasTimedAlert = this.fsm.alertHomeDelay() != null || this.fsm.keepHomeOpen();
     const grew = VIEW_LAYOUTS[view].height >= VIEW_LAYOUTS[State.view].height;
-    State.view = view;
+    this.assignView(view);
     State.lastActivity = performance.now();
     this.animateGeometry(!grew);
     if (!this.wasInIsland && (wasTimedAlert || this.fsm.alertHomeDelay() != null)) this.fsm.mouseLeft();
     State.notify();
+  }
+
+  private assignView(view: IslandViewName) {
+    if (view === "wardrobe" && (State.view !== view || State.mode !== "expanded")) {
+      State.selectWardrobePill(State.focusTask?.id ?? null);
+    } else if (view !== "wardrobe" && State.view === "wardrobe") {
+      State.selectWardrobePill(null);
+    }
+    State.view = view;
   }
 
   collapse() {
@@ -675,6 +701,10 @@ export class Island {
    */
   wardrobeFromDesktop() {
     this.wardrobeAnywhere();
+    if (State.wardrobeTask) {
+      State.selectWardrobePill(State.mainPillId);
+      State.notify();
+    }
   }
 
   /**
@@ -1024,7 +1054,7 @@ export class Island {
     if (!this.lateral || !this.pinnedLyrics || !State.tasks.some((task) => task.id === SPOTIFY_ID)) return false;
     State.setFocus(SPOTIFY_ID);
     setLyricsBack(false);
-    State.view = "overview";
+    this.assignView("overview");
     this.setPinned(false);
     this.fsm.forcePetit();
     return true;
@@ -1037,7 +1067,8 @@ export class Island {
       }
       if (State.mode === "compact") {
         return this.sideLyricsCompact() ? { w: SIDE_PANEL_W, h: 194, r: EXPANDED_CORNER }
-          : { w: SIDE_COMPACT_W, h: (State.otherTasks.length ? SIDE_COMPACT_H : 96) + (State.settings.showClock ? 18 : 0), r: 15 };
+          : { w: SIDE_COMPACT_W, h: (State.otherTasks.length ? SIDE_COMPACT_H : 76)
+            + (State.settings.showClock ? 18 : 0) + (this.compactUsage() ? 24 : 0), r: 15 };
       }
       let h = 280;
       if (this.sideLyricsShowing()) h = 416;
@@ -1048,7 +1079,8 @@ export class Island {
         const gap = State.view === "overview" && children.every((child) => child.offsetHeight > 0) ? 8 : 0;
         const breathingRoom = State.view === "overview" ? 24 : 10;
         h = Math.max(116, Math.min(460, this.viewsEl.offsetTop + bodyHeight + gap + breathingRoom));
-      } else if (State.view === "tasks") h = 270;
+      } else if (State.view === "tasks") h = 320;
+      else if (State.view === "wardrobe") h = 182;
       else if (State.view === "prompt") h = 510;
       else if (State.view === "greeting") h = 150;
       else if (State.view === "question" || State.view === "recap" || State.view === "whatsNew") h = 420;
@@ -1065,16 +1097,23 @@ export class Island {
     if (State.mode === "compact") {
       // Nothing in the middle (no clock, no lyric): a slimmer island; the
       // usual width stays where the middle is used.
-      if (this.lyricW > 0) w = this.lyricW;
-      else if (!State.settings.showClock) w = SLIM_COMPACT_W;
-      if (HOST_OS === "windows" && !this.compactLyrics()) h += HORIZONTAL_GRIP_SPACE;
+      const others = State.otherTasks.length;
+      const minis = others === 0 ? 0 : others === 1 ? 30 : 46;
+      const plan = this.compactUsage() ? 57 : 0;
+      if (this.compactLyrics()) w = this.lyricW || (minis ? 168 : 144);
+      else w = (State.settings.showClock ? 188 : 68) + minis + plan;
     }
     const r = State.mode === "expanded" ? EXPANDED_CORNER : ROUNDED_CORNER;
     return { w, h, r };
   }
 
+  private compactUsage(): boolean {
+    return claudeCompactPillVisible() && !this.compactLyrics() && !this.sideLyricsCompact()
+      && !(this.lateral && State.spotifyPlaying);
+  }
+
   private syncPanelSize() {
-    if ((!this.lateral && State.mode !== "expanded") || !this.islandEl || this.dockMoving) return;
+    if (!this.islandEl || this.dockMoving) return;
     const { w, h } = this.targetSize();
     if (this.width.target !== w || this.height.target !== h) this.animateGeometry(false);
   }
@@ -1121,10 +1160,9 @@ export class Island {
     this.miniGrid.style.width = `${gridW}px`;
     this.miniGrid.style.height = `${gridH}px`;
     const sideGrid = this.lateral && State.mode === "compact";
-    this.miniGrid.style.left = `${sideGrid ? (w - gridW) / 2 : w - 40 - 14.5 + (29 - gridW) / 2}px`;
-    const compactBodyHeight = !this.lateral && State.mode === "compact" && HOST_OS === "windows" && !this.compactLyrics()
-      ? Math.max(0, hh - HORIZONTAL_GRIP_SPACE) : hh;
-    const miniCenter = sideGrid ? hh * (State.settings.showClock ? 0.78 : 0.73) : compactBodyHeight / 2;
+    this.miniGrid.style.left = `${sideGrid ? (w - gridW) / 2 : w - 16 - gridW}px`;
+    const compactBodyHeight = hh;
+    const miniCenter = sideGrid ? hh * (this.compactUsage() ? 0.55 : State.settings.showClock ? 0.78 : 0.73) : hh / 2;
     this.miniGrid.style.top = `${miniCenter - gridH / 2}px`;
     this.clockEl.style.height = `${compactBodyHeight}px`;
     this.lyricEl.style.height = `${compactBodyHeight}px`;
@@ -1402,7 +1440,7 @@ export class Island {
       Sound.resume();
       State.lastActivity = performance.now();
       if (HOST_OS === "windows" && e.button === 0 &&
-          (this.compactLyrics() || (this.lateral && State.mode === "compact")) && !State.pendingApproval) {
+          State.mode === "compact" && !State.pendingApproval) {
         this.beginDockMove(e, true);
         return;
       }
@@ -1712,17 +1750,33 @@ export class Island {
     let p = botPosition(State.mode, shelfVisible ? "choose" : State.view, this.height.value, State.uploadProgress);
     // The closed island with Nubo in it, as on a Mac without a notch.
     if (State.mode === "hidden" && closedIsland(State.settings.closedIsland) === "nubo") {
-      p = { cx: this.width.value / 2, cy: this.height.value / 2, diameter: CLOSED_BOT_D, opacity: 1 };
+      const outfit = this.seasons.get(State.outfitFor(State.focusTask?.id ?? State.mainPillId));
+      const tall = !this.lateral && (outfit === "partyHat" || outfit === "witchHat");
+      p = {
+        cx: this.width.value / 2,
+        cy: this.height.value / 2 + (tall ? 3 : 0),
+        diameter: CLOSED_BOT_D - (tall ? 2 : 0),
+        opacity: 1,
+      };
     }
     if (this.lateral && State.mode === "compact") {
       const hasMinis = State.otherTasks.length > 0;
       const clock = State.settings.showClock;
-      this.islandEl.style.setProperty("--side-clock-y", hasMinis ? "49%" : "73%");
-      const center = hasMinis ? clock ? 0.23 : 0.27 : clock ? 0.3 : 0.5;
+      const plan = this.compactUsage();
+      this.islandEl.style.setProperty("--side-clock-y", hasMinis ? plan ? "34%" : "49%" : plan ? "49%" : "73%");
+      const center = hasMinis || plan ? clock && plan ? 0.18 : 0.25 : clock ? 0.3 : 0.5;
       p = { cx: this.width.value / 2, cy: this.height.value * center + 4, diameter: 22, opacity: 1 };
     }
+    if (!this.lateral && State.mode === "compact") {
+      const hasCompanions = State.otherTasks.length > 0 || this.compactUsage() || State.settings.showClock || this.compactLyrics();
+      p.cx = hasCompanions ? 25 : this.width.value / 2;
+    }
     const avatar = this.lateralAvatar();
-    if (avatar) {
+    if (avatar?.classList.contains("np-avatar-space")) {
+      const slot = avatar.getBoundingClientRect();
+      const island = this.islandEl.getBoundingClientRect();
+      p = { cx: slot.left - island.left + slot.width / 2, cy: slot.top - island.top + slot.height / 2, diameter: 32, opacity: 1 };
+    } else if (avatar) {
       const x = avatar.offsetLeft + (document.documentElement.dataset.dir === "rtl" ? avatar.offsetWidth - 35 : 35);
       p = { cx: this.viewsEl.offsetLeft + x, cy: this.viewsEl.offsetTop + avatar.offsetTop + avatar.offsetHeight / 2, diameter: 40, opacity: 1 };
     }
@@ -1733,7 +1787,8 @@ export class Island {
     const greetingActive = State.mode === "expanded" && State.view === "greeting";
     // The drop canvas draws its own Nubo; two of them would overlap. Out on the
     // desktop, he isn't here at all.
-    const away = State.nuboOnDesktop || this.sideLyricsCompact() || this.lateral && State.mode === "expanded" && !avatar;
+    const away = (State.nuboOnDesktop && !State.wardrobeTask) || this.sideLyricsCompact() ||
+      this.lateral && State.mode === "expanded" && !avatar;
     const visible = p.opacity > 0 && !greetingActive && !this.uploadActive && !away;
     this.botCanvas.style.opacity = visible ? "1" : "0";
 
@@ -1754,11 +1809,13 @@ export class Island {
 
   private lateralAvatar() {
     if (!this.lateral || State.mode !== "expanded") return null;
-    if (State.view === "approval" || State.view === "question") {
+    if (State.view === "approval" || State.view === "question" || State.view === "wardrobe") {
       return this.views.get(State.view)?.el.firstElementChild as HTMLElement | null;
     }
     if (State.view !== "overview") return null;
     const overview = this.views.get("overview")?.el;
+    const spotifyAvatar = overview?.querySelector<HTMLElement>(".np-avatar-space");
+    if (spotifyAvatar?.offsetWidth) return spotifyAvatar;
     return overview?.dataset.avatar === "true" ? overview.firstElementChild as HTMLElement : null;
   }
 
@@ -1784,12 +1841,14 @@ export class Island {
     const ctx = this.botCanvas.getContext("2d");
     if (!ctx) return;
 
-    const focus = State.focusTask;
+    const wardrobeTask = State.wardrobeTask;
+    const focus = wardrobeTask ?? State.focusTask;
+    const planOpen = planCardOpen();
     // A new Nubo waits: over an idle or sleeping Nubo, the blue and the arrow
     // badge (whats-new.ts). Anything Nubo has to say comes first.
     this.engine.setUpdateHint(this.updateHintOn() ? UPDATE_BLUE_RGB : null);
     // While a plan card is open Nubo wears the plan's colour, like its pill.
-    this.engine.bodyColor = planCardOpen()
+    this.engine.bodyColor = planOpen
       ? hexToRGB(openPlanColor())
       : this.engine.showsUpdateHint
         ? UPDATE_BLUE_RGB
@@ -1808,15 +1867,14 @@ export class Island {
         this.engine.slotHVel = 0;
       }
     }
-    // Only the main Nubo is dressed — the one of the main tool's pill (Settings →
-    // Active pills): a focused integration pill shows its own colours, unless
-    // the wardrobe is open (BotCanvasView.showOutfit, macOS).
-    // In the wardrobe the hovered outfit swaps in at once, without the drop-in.
-    const inWardrobe = State.mode === "expanded" && State.view === "wardrobe";
-    const mainFocused = State.focusId == null || State.focusId === State.mainPillId;
-    const showOutfit = mainFocused || State.mode !== "expanded" || inWardrobe;
-    const outfit = State.wardrobePreview ?? this.seasons.get(parseOutfit(State.settings.nuboOutfit));
-    this.engine.setOutfit(showOutfit ? outfit : "none", !inWardrobe);
+    const pillId = planOpen
+      ? (State.planDetailIsCodex ? "agent_codex" : "integration_claude")
+      : focus?.id ?? State.mainPillId;
+    const outfit = State.previewFor(pillId) ?? this.seasons.get(State.outfitFor(pillId));
+    // A character swap takes both its colour and outfit together.
+    this.engine.setOutfit(outfit, !wardrobeTask && !this.wasDressing && this.dressedPillId === pillId);
+    this.dressedPillId = pillId;
+    this.wasDressing = wardrobeTask != null;
     // Dances while music plays: always in the compact island, expanded only on
     // the music pill's card (BotCanvasView, macOS). Asked every frame.
     this.engine.setDancing(islandDances({
@@ -1906,8 +1964,6 @@ export class Island {
     // Leaving the greeting, however it ends, lets its sound fade out.
     if (this.greetingShown && !greetingActive) this.greeting.leave();
     this.greetingShown = greetingActive;
-    // A wardrobe try-on never outlives the wardrobe.
-    if (State.wardrobePreview && !(expanded && State.view === "wardrobe")) State.wardrobePreview = null;
 
     const pendingReminder = hasPendingReminders();
     const showingPendingTasks = expanded && State.view === "tasks" && pendingReminder;
@@ -1950,8 +2006,8 @@ export class Island {
     this.updateLyric();
     const gripParent = State.mode === "expanded" ? this.header.el : this.islandEl;
     if (this.dockGrip.parentElement !== gripParent) gripParent.append(this.dockGrip);
-    this.dockGrip.hidden = HOST_OS !== "windows" || State.mode === "hidden" ||
-      this.lyricShown || (this.lateral && !expanded) || State.view === "greeting" || this.uploadActive || State.pendingApproval != null;
+    this.dockGrip.hidden = HOST_OS !== "windows" || !expanded ||
+      State.view === "greeting" || this.uploadActive || State.pendingApproval != null;
     const sideLyrics = this.sideLyricsShowing();
     if (this.pinnedLyrics && !this.resumeLyrics && expanded && !sideLyrics &&
         State.view === "overview" && !State.pendingApproval) this.pinnedLyrics = false;
@@ -1977,24 +2033,26 @@ export class Island {
     }
 
     // Compact Claude plan indicator
-    const showPlan = !this.lateral && !this.lyricShown && claudeCompactPillVisible();
+    const showPlan = this.compactUsage();
     this.compactPlan.style.opacity = showPlan ? "1" : "0";
     this.compactPlan.style.pointerEvents = showPlan ? "auto" : "none";
     if (showPlan) {
       const others = State.otherTasks.slice(0, 4);
-      this.compactPlan.style.right = others.length > 0 ? "58px" : "20px";
+      this.compactPlan.style.right = others.length > 0 ? "55px" : "12px";
+      this.clockEl.style.right = this.lateral ? "" : others.length ? "108px" : "64px";
       // With nothing in the middle (no clock, no lyric) the gauge takes it.
-      this.compactPlan.classList.toggle("mid", !this.lyricShown && !State.settings.showClock);
+      this.compactPlan.classList.remove("mid");
       const pct = dominantPct(State.planUsage);
       this.compactPlan.style.setProperty("--plan", CLAUDE_PLAN_COLOR);
       this.compactPlanLabel.textContent = pct != null ? `${Math.round(pct)}%` : "—";
     }
 
+    if (!showPlan) this.clockEl.style.right = "";
     this.updateClock();
     this.syncPanelSize();
 
-    syncMiniBotStates(State.tasks);
-    this.engine.setState(State.effectiveState);
+    syncMiniBotStates(State.tasks, (id) => this.seasons.get(State.outfitFor(id)));
+    this.engine.setState(State.wardrobeTask?.state ?? State.effectiveState);
   }
 
   /** The clock sits in the middle of the compact island, where the notch is on a Mac. */
@@ -2022,7 +2080,7 @@ export class Island {
     if (text === "" || text === "♪") return 0;
     this.lyricProbe.textContent = text;
     const need = this.lyricProbe.getBoundingClientRect().width + 2 * this.lyricEl.offsetLeft + 28;
-    return clamp(Math.ceil(need / 40) * 40, COMPACT_W + 72, 600);
+    return clamp(Math.ceil(need / 16) * 16, 168, 600);
   }
 
   /** The line, or — when the song has none — five bars dancing, as a sound meter. */
@@ -2180,6 +2238,8 @@ export class Island {
     Sound.setEnabled(State.settings.soundEnabled);
     Sound.setVolume(State.settings.soundVolume);
     this.fsm.homeToPetitDelay = State.settings.autoCloseInterval;
+    this.fsm.petitToHiddenDelay = clamp(State.settings.compactIdleSeconds ?? 60, 1, 600);
+    this.root.style.setProperty("--closed-opacity", String(clamp(State.settings.closedOpacity ?? 100, 0, 100) / 100));
     this.fsm.openOnHover = State.settings.openOnHover;
     // The clock fills the island's middle: its width follows the setting.
     if (State.mode === "compact") this.animateGeometry(this.targetSize().w < this.width.value);

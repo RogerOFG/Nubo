@@ -8,6 +8,21 @@ import {
   seasonalOutfit, wardrobeHeader,
 } from "../src/nubo/wardrobe.ts";
 import { DEFAULT_SETTINGS } from "../src/core/state.ts";
+import { BotEngine } from "../src/nubo/engine.ts";
+
+test("the renderer applies, previews immediately and clears selected accessories", () => {
+  const bot = new BotEngine();
+  bot.setOutfit("partyHat", false);
+  assert.equal(bot.outfit, "partyHat");
+  assert.equal(bot.outfitPresence, 1);
+  bot.setOutfit("headphones");
+  bot.setOutfit("headphones", false);
+  assert.equal(bot.outfit, "headphones");
+  assert.equal(bot.outfitPresence, 1);
+  bot.setOutfit("none", false);
+  assert.equal(bot.outfit, "none");
+  assert.equal(bot.outfitPresence, 0);
+});
 
 /** A local calendar day, at noon so no time zone can push it into the next one. */
 const day = (y, m, d) => new Date(y, m - 1, d, 12);
@@ -86,7 +101,7 @@ test("auto dresses for the season, any other choice is worn as is", () => {
 
 test("the stored values are the Mac's, in the wardrobe's order", () => {
   assert.deepEqual([...OUTFIT_SELECTIONS], [
-    "auto", "none", "partyHat", "beanie", "crown", "sunglasses", "roundGlasses",
+    "auto", "none", "partyHat", "beanie", "crown", "sunglasses", "roundGlasses", "headphones",
     "bow", "scarf", "witchHat", "pumpkin", "santaHat", "bunnyEars",
   ]);
   for (const sel of OUTFIT_SELECTIONS) assert.ok(OUTFIT_LABELS[sel], `${sel} has a label`);
