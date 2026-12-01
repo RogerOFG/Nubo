@@ -147,6 +147,116 @@
       ]
     },
     {
+      "version": "0.5.14",
+      "items": [
+        {
+          "icon": "paint",
+          "title": {
+            "en": "A wardrobe for each character",
+            "zh-Hans": "每个角色都有自己的衣橱",
+            "hi": "हर पात्र का अपना वार्डरोब",
+            "es": "Guardarropa por personaje",
+            "ar": "خزانة ملابس لكل شخصية",
+            "fr": "Une garde-robe par personnage",
+            "bn": "প্রতিটি চরিত্রের নিজস্ব পোশাকের আলমারি",
+            "pt-BR": "Guarda-roupa por personagem",
+            "ru": "Гардероб для каждого персонажа",
+            "id": "Lemari pakaian tiap karakter",
+            "de": "Eine Garderobe für jede Figur",
+            "tr": "Her karaktere ayrı gardırop",
+            "ko": "캐릭터별 옷장",
+            "ja": "キャラクターごとの着せ替え"
+          },
+          "detail": {
+            "en": "Equip headphones or another accessory on each character, including Spotify.",
+            "zh-Hans": "为各个角色佩戴耳机或其他配饰，Spotify 角色也可以。",
+            "hi": "Spotify समेत हर पात्र को हेडफ़ोन या कोई और ऐक्सेसरी पहनाएँ।",
+            "es": "Equipa audífonos u otro accesorio a cada personaje, incluido Spotify.",
+            "ar": "ألبس كل شخصية سماعات رأس أو إكسسوارًا آخر، بما فيها شخصية Spotify.",
+            "fr": "Choisis un casque ou un autre accessoire pour chaque personnage, y compris Spotify.",
+            "bn": "Spotify-সহ প্রতিটি চরিত্রকে হেডফোন বা অন্য কোনো অনুষঙ্গ পরান।",
+            "pt-BR": "Coloque fones de ouvido ou outro acessório em cada personagem, inclusive o do Spotify.",
+            "ru": "Подберите наушники или другой аксессуар для каждого персонажа, включая Spotify.",
+            "id": "Pasangkan headphone atau aksesori lain ke setiap karakter, termasuk Spotify.",
+            "de": "Statte jede Figur mit Kopfhörern oder einem anderen Accessoire aus, auch Spotify.",
+            "tr": "Spotify dahil her karaktere kulaklık veya başka bir aksesuar tak.",
+            "ko": "Spotify를 포함해 캐릭터마다 헤드폰이나 다른 액세서리를 착용할 수 있어요.",
+            "ja": "Spotify を含む各キャラクターに、ヘッドホンや好きなアクセサリーを付けられます。"
+          }
+        },
+        {
+          "icon": "bell",
+          "title": {
+            "en": "Repeating reminders",
+            "zh-Hans": "重复提醒",
+            "hi": "बार-बार आने वाले रिमाइंडर",
+            "es": "Recordatorios periódicos",
+            "ar": "تذكيرات متكررة",
+            "fr": "Rappels périodiques",
+            "bn": "পুনরাবৃত্ত রিমাইন্ডার",
+            "pt-BR": "Lembretes recorrentes",
+            "ru": "Повторяющиеся напоминания",
+            "id": "Pengingat berulang",
+            "de": "Wiederkehrende Erinnerungen",
+            "tr": "Tekrarlanan hatırlatıcılar",
+            "ko": "반복 알림",
+            "ja": "繰り返しリマインダー"
+          },
+          "detail": {
+            "en": "Set an exact time or repeat a reminder every few minutes or hours.",
+            "zh-Hans": "设置准确的时间，或每隔几分钟或几小时重复提醒。",
+            "hi": "सटीक समय तय करें या कुछ मिनटों या घंटों में रिमाइंडर दोहराएँ।",
+            "es": "Elige una hora exacta o repite el aviso cada cierto número de minutos u horas.",
+            "ar": "اختر وقتًا دقيقًا أو كرّر التذكير كل بضع دقائق أو ساعات.",
+            "fr": "Choisis une heure précise ou répète le rappel toutes les quelques minutes ou heures.",
+            "bn": "সঠিক সময় বেছে নিন, অথবা কয়েক মিনিট বা ঘণ্টা পরপর রিমাইন্ডার সেট করুন।",
+            "pt-BR": "Escolha uma hora exata ou repita o lembrete a cada tantos minutos ou horas.",
+            "ru": "Задайте точное время или повторяйте напоминание каждые несколько минут или часов.",
+            "id": "Tentukan waktu yang tepat atau ulangi pengingat setiap beberapa menit atau jam.",
+            "de": "Lege eine genaue Uhrzeit fest oder wiederhole Erinnerungen alle paar Minuten oder Stunden.",
+            "tr": "Kesin bir saat seç veya hatırlatıcıyı birkaç dakikada ya da saatte bir tekrarla.",
+            "ko": "정확한 시간을 정하거나 몇 분 또는 몇 시간마다 알림을 반복하세요.",
+            "ja": "正確な時刻を指定するか、分単位・時間単位でリマインダーを繰り返せます。"
+          }
+        },
+        {
+          "icon": "eye",
+          "title": {
+            "en": "Compact island settings",
+            "zh-Hans": "紧凑浮岛设置",
+            "hi": "कॉम्पैक्ट आइलैंड की सेटिंग",
+            "es": "Ajustes de la isla compacta",
+            "ar": "إعدادات الجزيرة المصغّرة",
+            "fr": "Réglages de l’île compacte",
+            "bn": "কমপ্যাক্ট আইল্যান্ডের সেটিংস",
+            "pt-BR": "Ajustes da ilha compacta",
+            "ru": "Настройки компактного острова",
+            "id": "Pengaturan pulau ringkas",
+            "de": "Einstellungen für die kompakte Insel",
+            "tr": "Kompakt ada ayarları",
+            "ko": "컴팩트 아일랜드 설정",
+            "ja": "コンパクト表示の設定"
+          },
+          "detail": {
+            "en": "Adjust opacity and inactivity time. The compact island resizes to fit its contents.",
+            "zh-Hans": "可调整不透明度和闲置时间。紧凑浮岛会随内容调整大小。",
+            "hi": "अपारदर्शिता और निष्क्रियता का समय बदलें। कॉम्पैक्ट आइलैंड सामग्री के हिसाब से आकार बदलता है।",
+            "es": "Ajusta la opacidad y el tiempo de inactividad. La isla se adapta a su contenido.",
+            "ar": "اضبط العتامة ومدة الخمول. يتغير حجم الجزيرة المصغّرة بحسب محتواها.",
+            "fr": "Règle l’opacité et le délai d’inactivité. L’île compacte s’adapte à son contenu.",
+            "bn": "অস্বচ্ছতা ও নিষ্ক্রিয়তার সময় বদলান। কমপ্যাক্ট আইল্যান্ডের আকার এতে যা দেখায় তার সঙ্গে মানিয়ে যায়।",
+            "pt-BR": "Ajuste a opacidade e o tempo de inatividade. A ilha compacta se adapta ao conteúdo.",
+            "ru": "Настройте непрозрачность и время бездействия. Размер компактного острова зависит от содержимого.",
+            "id": "Atur opasitas dan waktu diam. Ukuran pulau ringkas menyesuaikan isinya.",
+            "de": "Passe Deckkraft und Leerlaufzeit an. Die kompakte Insel passt ihre Größe dem Inhalt an.",
+            "tr": "Opaklığı ve hareketsizlik süresini ayarla. Kompakt ada içeriğine göre boyut değiştirir.",
+            "ko": "불투명도와 비활성 시간을 조절하세요. 컴팩트 아일랜드는 표시 내용에 맞춰 크기가 바뀝니다.",
+            "ja": "不透明度と待機時間を調整できます。コンパクト表示の大きさは内容に合わせて変わります。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.5.13",
       "items": [
         {
