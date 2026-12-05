@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Soporte y verificación — Nubo para Windows</title>
+  <meta name="description" content="Centro oficial de soporte, requisitos de Windows 10 y 11, verificación SHA-256 de instaladores, actualizaciones y resolución de dudas de Nubo.">
+  <meta name="theme-color" content="#07080a">
+  <link rel="canonical" href="https://rogerofg.github.io/Nubo/support.html">
+  <link rel="alternate" hreflang="es" href="https://rogerofg.github.io/Nubo/support.html">
+  <link rel="alternate" hreflang="en" href="https://rogerofg.github.io/Nubo/en/support.html">
+
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/icons/32x32.png">
+  <link rel="icon" href="assets/icons/icon.ico">
+  <link rel="apple-touch-icon" href="assets/icons/128x128@2x.png">
+
+  <meta property="og:title" content="Soporte y verificación — Nubo para Windows">
+  <meta property="og:description" content="Requisitos, verificación SHA-256 en PowerShell, diferencias entre GitHub Releases y Microsoft Store, y canales oficiales de soporte.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://rogerofg.github.io/Nubo/support.html">
+  <meta property="og:locale" content="es_ES">
+  <meta property="og:image" content="https://rogerofg.github.io/Nubo/assets/icons/og-card.svg">
+
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/sections.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Saltar al contenido principal</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./" aria-label="Nubo inicio">
+        <img src="assets/icons/32x32.png" alt="Logotipo de Nubo" width="28" height="28">
+        <span>Nubo</span>
+        <span class="brand-version">v0.5.14</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Navegación principal">
+        <a href="./#caracteristicas">Características</a>
+        <a href="./#integraciones">Integraciones</a>
+        <a href="./#isla-visual">La isla</a>
+        <a href="privacy.html">Privacidad</a>
+        <a href="support.html" aria-current="page">Soporte</a>
+      </nav>
+
+      <div class="header-cta">
+        <a class="btn secondary" href="en/support.html" lang="en" hreflang="en">English</a>
+        <a class="btn secondary" href="https://github.com/RogerOFG/Nubo" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="btn primary" href="https://github.com/RogerOFG/Nubo/releases/latest" target="_blank" rel="noopener noreferrer">Descargar</a>
+      </div>
+
+      <button
+        id="nav-toggle"
+        class="nav-toggle"
+        type="button"
+        aria-expanded="false"
+        aria-controls="mobile-drawer"
+        aria-label="Abrir menú de navegación"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <line x1="4" y1="7" x2="20" y2="7"></line>
+          <line x1="4" y1="12" x2="20" y2="12"></line>
+          <line x1="4" y1="17" x2="20" y2="17"></line>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="mobile-drawer" class="mobile-drawer" aria-hidden="true" aria-label="Menú móvil">
+    <a href="./">Inicio</a>
+    <a href="./#caracteristicas">Características</a>
+    <a href="./#integraciones">Integraciones</a>
+    <a href="privacy.html">Política de privacidad</a>
+    <a href="support.html" aria-current="page">Soporte y verificación</a>
+    <a href="en/support.html" lang="en" hreflang="en">English</a>
+    <div class="drawer-actions">
+      <a class="btn primary" href="https://github.com/RogerOFG/Nubo/releases/latest" target="_blank" rel="noopener noreferrer">Descargar para Windows</a>
+    </div>
+  </div>
+
+  <main id="main-content">
+    <section class="subpage-hero">
+      <div class="container">
+        <nav class="breadcrumb" aria-label="Ruta de navegación">
+          <a class="inline-link" href="./">Inicio</a>
+          <span aria-hidden="true">/</span>
+          <span>Soporte y verificación</span>
+        </nav>
+        <h1 class="section-title">Soporte y verificación de Nubo</h1>
+        <p class="section-desc">
+          Guía oficial de instalación en Windows 10 y Windows 11, verificación SHA-256 de los instaladores, diferencias de actualización y canales de ayuda.
+        </p>
+      </div>
+    </section>
+
+    <div class="container doc-layout">
+      <aside class="doc-toc" aria-label="Índice de soporte">
+        <h2>Contenido</h2>
+        <a href="#requisitos">1. Requisitos del sistema</a>
+        <a href="#verificacion">2. Instalación y verificación SHA-256</a>
+        <a href="#actualizaciones">3. GitHub Releases vs Microsoft Store</a>
+        <a href="#ayuda-rapida">4. Resolución rápida de dudas</a>
+        <a href="#contacto">5. Reportar fallos y seguridad</a>
+      </aside>
+
+      <div class="doc-article">
+        <article id="requisitos" class="doc-card">
+          <h2>1. Requisitos del sistema</h2>
+          <ul class="doc-list">
+            <li><strong>Sistema operativo:</strong> Windows 10 o Windows 11 (x64).</li>
+            <li><strong>Entorno WebView:</strong> Microsoft Edge WebView2 Runtime (incluido de serie en Windows 11 y habitual en Windows 10 actualizado).</li>
+            <li><strong>Precio y licencia:</strong> Gratuito, código abierto bajo licencia MIT.</li>
+          </ul>
+        </article>
+
+        <article id="verificacion" class="doc-card">
+          <h2>2. Instalación y verificación SHA-256</h2>
+          <p>
+            Descarga siempre el instalador oficial (<code class="capture-file">Nubo-Windows-X.Y.Z-setup.exe</code>) desde <a class="inline-link" href="https://github.com/RogerOFG/Nubo/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>.
+          </p>
+          <p>
+            Las versiones publicadas en GitHub pueden no incluir firma digital comercial, por lo que Windows SmartScreen podría mostrar un aviso de editor desconocido según la configuración de tu equipo. Antes de ejecutar el instalador, compara su resumen SHA-256 con el digest publicado junto al archivo en la página del lanzamiento en GitHub:
+          </p>
+          <pre class="code-block"><code>Get-FileHash .\Nubo-Windows-0.5.14-setup.exe -Algorithm SHA256</code></pre>
+          <p style="margin-top: 10px;">
+            El resumen SHA-256 verifica que los bytes descargados coinciden exactamente con el archivo publicado en GitHub Releases (no autentica un certificado de editor de Windows).
+          </p>
+        </article>
+
+        <article id="actualizaciones" class="doc-card">
+          <h2>3. Actualizaciones: GitHub Releases vs Microsoft Store</h2>
+          <ul class="doc-list">
+            <li><strong>Instalador de GitHub Releases:</strong> Nubo consulta las etiquetas <code class="capture-file">windows-vX.Y.Z</code> en el repositorio oficial y valida el SHA-256 del instalador descargado contra el digest de GitHub antes de iniciar la actualización.</li>
+            <li><strong>Paquete MSIX (Microsoft Store):</strong> En la edición distribuida mediante Microsoft Store, la firma y las actualizaciones corren a cargo de Microsoft Store, y el inicio automático con Windows se configura de forma opcional desde la configuración de Windows.</li>
+          </ul>
+        </article>
+
+        <article id="ayuda-rapida" class="doc-card">
+          <h2>4. Resolución rápida de dudas</h2>
+          <h3>¿Cómo muevo la isla a un lateral o al borde inferior?</h3>
+          <p>
+            Desde los ajustes de Nubo puedes elegir el borde de pantalla (<code class="capture-file">top</code>, <code class="capture-file">right</code>, <code class="capture-file">bottom</code> o <code class="capture-file">left</code>). Al pasar a un borde lateral, la interfaz adapta las pestañas y tarjetas a formato vertical.
+          </p>
+
+          <h3>¿Por qué Spotify no muestra letras?</h3>
+          <p>
+            Las letras sincronizadas mediante LRCLIB se activan manualmente con el botón de bocadillo en la vista de Spotify. Cuando una canción no tiene letra sincronizada disponible, la isla muestra barras de audio animadas.
+          </p>
+
+          <h3>¿Dónde se guardan mis notas, tareas y configuración?</h3>
+          <p>
+            En tu propio ordenador dentro de <code class="capture-file">%APPDATA%\Nubo</code>. Si cambias del instalador de GitHub al paquete MSIX (o viceversa), conserva una copia si quieres migrar tus archivos locales.
+          </p>
+
+          <h3>¿Por qué no aparece un sonido de notificación al usar el código fuente?</h3>
+          <p>
+            Conforme a <a class="inline-link" href="https://github.com/RogerOFG/Nubo/blob/main/NOTICE.md" target="_blank" rel="noopener noreferrer">NOTICE.md</a>, los archivos de sonido originales de Coucou no se redistribuyen en este repositorio; puedes añadir tus propios archivos <code class="capture-file">.wav</code> en la carpeta <code class="capture-file">sounds/</code> según la guía del proyecto.
+          </p>
+        </article>
+
+        <article id="contacto" class="doc-card">
+          <h2>5. Reportar fallos y vulnerabilidades de seguridad</h2>
+          <ul class="doc-list">
+            <li><strong>Errores y soporte general:</strong> Abre un ticket en <a class="inline-link" href="https://github.com/RogerOFG/Nubo/issues" target="_blank" rel="noopener noreferrer">GitHub Issues</a> indicando la versión de Nubo y tu versión de Windows 10/11.</li>
+            <li><strong>Nota de atribución:</strong> Nubo es un fork independiente de Coucou; por favor, no contactes con el autor original de Coucou por incidencias de Nubo.</li>
+            <li><strong>Vulnerabilidades de seguridad:</strong> Repórtalas de forma privada mediante <a class="inline-link" href="https://github.com/RogerOFG/Nubo/security/advisories/new" target="_blank" rel="noopener noreferrer">GitHub Security Advisories</a>, sin incluir credenciales reales ni transcripciones privadas.</li>
+          </ul>
+          <div class="privacy-actions">
+            <a class="btn primary" href="https://github.com/RogerOFG/Nubo/issues" target="_blank" rel="noopener noreferrer">Abrir incidencia en GitHub</a>
+            <a class="btn secondary" href="privacy.html">Política de privacidad</a>
+          </div>
+        </article>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <a class="brand" href="./">
+          <img src="assets/icons/32x32.png" alt="Logotipo de Nubo" width="24" height="24">
+          <span>Nubo</span>
+        </a>
+
+        <nav class="footer-links" aria-label="Enlaces del pie de página">
+          <a href="https://github.com/RogerOFG/Nubo" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="support.html">Soporte</a>
+          <a href="privacy.html">Política de privacidad</a>
+        </nav>
+      </div>
+
+      <div class="footer-meta">
+        <span>Copyright © 2026 RogerOFG.</span>
+        <span>Licencia MIT · Fork basado en <a class="inline-link" href="https://github.com/Louis-CFM/coucou" target="_blank" rel="noopener noreferrer">Coucou</a> de Louis Raillé.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/main.js" defer></script>
+</body>
+</html>

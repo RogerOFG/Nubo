@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720" role="img" aria-label="Espacio reservado para captura real screenshot-hero.png">
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(255,255,255,0.032)" stroke-width="1"/>
+    </pattern>
+    <radialGradient id="sheen" cx="50%" cy="18%" r="55%">
+      <stop offset="0%" stop-color="#8b7cf7" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#0b0c0f" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="720" fill="#090a0d"/>
+  <rect width="1280" height="720" fill="url(#grid)"/>
+  <rect width="1280" height="720" fill="url(#sheen)"/>
+  <rect x="24" y="24" width="1232" height="672" rx="16" fill="none" stroke="rgba(255,255,255,0.11)" stroke-dasharray="10 8" stroke-width="1.5"/>
+  <!-- Architectural corner ticks -->
+  <path d="M 40 58 L 40 40 L 58 40 M 1222 40 L 1240 40 L 1240 58 M 40 662 L 40 680 L 58 680 M 1222 680 L 1240 680 L 1240 662" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- Architectural monitor wireframe -->
+  <rect x="176" y="80" width="928" height="504" rx="18" fill="#101216" stroke="rgba(255,255,255,0.1)"/>
+  <!-- Top island wireframe slot -->
+  <path d="M 412 80 H 868 V 164 A 16 16 0 0 1 852 180 H 428 A 16 16 0 0 1 412 164 Z" fill="#000000" stroke="rgba(139,124,247,0.58)" stroke-width="1.5"/>
+  <circle cx="464" cy="130" r="19" fill="none" stroke="rgba(139,124,247,0.62)" stroke-dasharray="4 3" stroke-width="1.5"/>
+  <rect x="502" y="116" width="194" height="10" rx="5" fill="rgba(245,246,248,0.15)"/>
+  <rect x="502" y="136" width="132" height="8" rx="4" fill="rgba(147,152,161,0.18)"/>
+  <rect x="756" y="116" width="84" height="28" rx="14" fill="#141518" stroke="rgba(255,255,255,0.12)"/>
+  <!-- Bottom taskbar wireframe -->
+  <rect x="176" y="546" width="928" height="38" fill="rgba(255,255,255,0.03)"/>
+  <line x1="176" y1="546" x2="1104" y2="546" stroke="rgba(255,255,255,0.06)"/>
+  <rect x="576" y="559" width="128" height="12" rx="6" fill="rgba(255,255,255,0.1)"/>
+  <!-- Clear honest label -->
+  <rect x="312" y="284" width="656" height="144" rx="18" fill="#0e0f11" stroke="rgba(255,255,255,0.15)"/>
+  <text x="640" y="330" text-anchor="middle" fill="#b8afff" font-family="Cascadia Mono, Consolas, monospace" font-size="15" font-weight="600" letter-spacing="1.2">ESPACIO RESERVADO PARA CAPTURA REAL</text>
+  <text x="640" y="366" text-anchor="middle" fill="#f5f6f8" font-family="Segoe UI, system-ui, sans-serif" font-size="22" font-weight="600">Vista principal de Nubo en el escritorio de Windows</text>
+  <text x="640" y="398" text-anchor="middle" fill="#9aa0aa" font-family="Cascadia Mono, Consolas, monospace" font-size="14">docs/assets/screenshots/screenshot-hero.png · 1280 × 720 px</text>
+</svg>

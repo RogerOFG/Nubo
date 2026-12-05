@@ -1,0 +1,66 @@
+/* Nubo Web — Design tokens aligned with src/style.css & src/nubo/engine.ts */
+:root {
+  color-scheme: dark;
+
+  /* Native system font stack (zero external CDNs or tracking fonts) */
+  --font: system-ui, "Segoe UI Variable Text", "Segoe UI", "Segoe UI Emoji", "Nirmala UI",
+    "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans", sans-serif;
+  --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
+
+  /* Surfaces */
+  --bg-page: #07080a;
+  --bg-elevated: #0b0c0f;
+  --bg-island: #000000;
+  --card: #141518;
+  --card-flat: #0e0f11;
+  --tab-on: #1d1f23;
+  --hairline: rgba(255, 255, 255, 0.035);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  /* Ink & hierarchy (WCAG AA on #07080a / #141518) */
+  --ink: #f5f6f8;
+  --ink-2: #e7e9ee;
+  --dim: #9aa0aa;
+  --dim-2: #8e939c;
+  --dim-3: #828894;
+
+  /* Brand & semantic accents */
+  --lavender: #8b7cf7;
+  --lavender-soft: #b8afff;
+  --focus-color: #a7b6fa;
+  --red: #f4505e;
+  --red-text: #ff8d97;
+  --green: #22c55e;
+  --green-2: #4ade80;
+  --spotify: #1db954;
+  --amber: #f5a524;
+  --cyan: #38bdf8;
+  --teal: #2dd4bf;
+  --indigo: #818cf8;
+  --purple: #c084fc;
+  --pink: #e879f9;
+
+  /* Radii */
+  --radius-card: 20px;
+  --radius-island: 16px;
+  --radius-sm: 12px;
+  --radius-pill: 999px;
+
+  /* Spacing & container */
+  --container-max: 1160px;
+  --section-pad: clamp(64px, 8vw, 104px);
+  --header-h: 68px;
+
+  /* Shadows & glows */
+  --shadow-island: 0 24px 64px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.44);
+  --card-inset: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --focus-ring: 0 0 0 2px #07080a, 0 0 0 4px var(--focus-color);
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.3, 1.2, 0.4, 1);
+  --t-fast: 150ms;
+  --t-med: 240ms;
+}

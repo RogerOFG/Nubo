@@ -587,12 +587,15 @@ function buildApproval(actions: ViewActions): ViewHost {
   // moments after a new request appears are ignored.
   let shownFor: string | null = null;
   let shownAt = 0;
+  // Website demo decisions are simulated. Keep the guard on real approvals.
+  const acceptingClicks = () => import.meta.env?.NUBO_SIMULATOR === true
+    || performance.now() - shownAt >= CLICK_GUARD_MS;
   const guarded = (d: "allow" | "deny") => () => {
-    if (performance.now() - shownAt < CLICK_GUARD_MS) return;
+    if (!acceptingClicks()) return;
     actions.decide(d);
   };
   const inTerminal = () => {
-    if (performance.now() - shownAt < CLICK_GUARD_MS) return;
+    if (!acceptingClicks()) return;
     actions.answerInTerminal();
   };
   return {

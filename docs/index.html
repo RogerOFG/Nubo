@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nubo para Windows — Tu información siempre al alcance</title>
+  <meta name="description" content="Nubo es una aplicación gratuita y de código abierto (MIT) para Windows 10 y Windows 11 que añade una isla flotante personalizable con Claude, Codex, Spotify, letras LRCLIB, tareas y notas.">
+  <meta name="theme-color" content="#07080a">
+  <link rel="canonical" href="https://rogerofg.github.io/Nubo/">
+  <link rel="alternate" hreflang="es" href="https://rogerofg.github.io/Nubo/">
+  <link rel="alternate" hreflang="en" href="https://rogerofg.github.io/Nubo/en/">
+
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/icons/32x32.png">
+  <link rel="icon" href="assets/icons/icon.ico">
+  <link rel="apple-touch-icon" href="assets/icons/128x128@2x.png">
+
+  <meta property="og:title" content="Nubo, tu información siempre al alcance">
+  <meta property="og:description" content="Isla flotante personalizable para Windows 10 y 11: sesiones de Claude y Codex, control de Spotify con letras LRCLIB, tareas, recordatorios y privacidad local.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://rogerofg.github.io/Nubo/">
+  <meta property="og:locale" content="es_ES">
+  <meta property="og:image" content="https://rogerofg.github.io/Nubo/assets/icons/og-card.svg">
+  <meta property="og:image:alt" content="Nubo — Isla flotante personalizable para Windows">
+
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Nubo, tu información siempre al alcance">
+  <meta name="twitter:description" content="Aplicación gratuita y open source (MIT) para Windows 10 y 11 con isla en cualquier borde de la pantalla.">
+  <meta name="twitter:image" content="https://rogerofg.github.io/Nubo/assets/icons/icon.png">
+
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/sections.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "Nubo",
+        "softwareVersion": "0.5.14",
+        "operatingSystem": "Windows 10, Windows 11",
+        "applicationCategory": "UtilitiesApplication",
+        "isAccessibleForFree": true,
+        "license": "https://github.com/RogerOFG/Nubo/blob/main/LICENSE",
+        "url": "https://rogerofg.github.io/Nubo/",
+        "downloadUrl": "https://github.com/RogerOFG/Nubo/releases/latest",
+        "description": "Isla flotante personalizable para Windows 10 y Windows 11 con integración para Claude Desktop, Claude Code, Codex, Spotify, controles multimedia, letras LRCLIB, tareas, notas y textos rápidos."
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "¿Nubo es gratuito?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sí. Nubo es completamente gratuito y de código abierto bajo licencia MIT, sin suscripciones ni publicidad."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "¿Necesita una cuenta?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. Puedes instalar y usar Nubo directamente sin crear ninguna cuenta ni iniciar sesión en servidores propios."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "¿Dónde se guardan mis datos?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Tus tareas, notas, textos rápidos, ajustes y transcripciones locales se guardan en tu propio equipo dentro de %APPDATA%\\Nubo."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "¿Qué integraciones soporta?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Incluye Claude Desktop, Claude Code, Codex, Spotify y controles multimedia de Windows, además de Cursor, Antigravity, Gemini CLI, Copilot CLI, OpenCode, Amp, Hermes, Muse Code, modelos locales o por clave propia (Ollama, LM Studio, Anthropic, OpenAI, Google AI) y servicios opcionales."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "¿Funciona en los laterales de la pantalla?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sí. Puedes fijar la isla en el borde superior, inferior, izquierdo o derecho de la pantalla; en los laterales adapta su distribución a un diseño vertical."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "¿Funciona en Windows 10 y Windows 11?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sí. Nubo está diseñado para Windows 10 y Windows 11."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "¿Puedo personalizar los personajes?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Sí. Puedes elegir entre los 10 colores oficiales de la paleta de Nubo y accesorios de vestuario como modo automático estacional, auriculares, gafas, corona, gorro, bufanda, calabaza o sombrero de bruja."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Saltar al contenido principal</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./" aria-label="Nubo inicio">
+        <canvas id="nav-nubo-canvas" class="brand-nubo-canvas" width="68" height="68" aria-hidden="true"></canvas>
+        <span>Nubo</span>
+        <span class="brand-version">v0.5.14</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Navegación principal">
+        <a href="#caracteristicas">Características</a>
+        <a href="#integraciones">Integraciones</a>
+        <a href="#isla-visual">La isla</a>
+        <a href="#privacidad">Privacidad</a>
+        <a href="#galeria" hidden>Galería</a>
+        <a href="#faq">FAQ</a>
+        <a href="support.html">Soporte</a>
+      </nav>
+
+      <div class="header-cta">
+        <a class="btn secondary" href="en/" lang="en" hreflang="en">English</a>
+        <a class="btn secondary" href="https://github.com/RogerOFG/Nubo" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="btn primary" href="https://github.com/RogerOFG/Nubo/releases/latest" target="_blank" rel="noopener noreferrer">Descargar</a>
+      </div>
+
+      <button
+        id="nav-toggle"
+        class="nav-toggle"
+        type="button"
+        aria-expanded="false"
+        aria-controls="mobile-drawer"
+        aria-label="Abrir menú de navegación"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <line x1="4" y1="7" x2="20" y2="7"></line>
+          <line x1="4" y1="12" x2="20" y2="12"></line>
+          <line x1="4" y1="17" x2="20" y2="17"></line>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="mobile-drawer" class="mobile-drawer" aria-hidden="true" aria-label="Menú móvil">
+    <a href="#caracteristicas">Características</a>
+    <a href="#integraciones">Integraciones</a>
+    <a href="#isla-visual">La isla</a>
+    <a href="#privacidad">Privacidad</a>
+    <a href="#galeria" hidden>Galería</a>
+    <a href="#faq">Preguntas frecuentes</a>
+    <a href="privacy.html">Política de privacidad</a>
+    <a href="support.html">Soporte y verificación</a>
+    <a href="en/" lang="en" hreflang="en">English</a>
+    <div class="drawer-actions">
+      <a class="btn primary" href="https://github.com/RogerOFG/Nubo/releases/latest" target="_blank" rel="noopener noreferrer">Descargar para Windows</a>
+      <a class="btn secondary" href="https://github.com/RogerOFG/Nubo" target="_blank" rel="noopener noreferrer">Ver en GitHub</a>
+    </div>
+  </div>
+
+  <main id="main-content">
+    <!-- 1. Hero principal + Simulador interactivo de escritorio -->
+    <section class="hero" aria-labelledby="hero-heading">
+      <div class="container">
+        <div class="hero-intro">
+          <span class="eyebrow">Windows 10 y Windows 11 · Gratuito y código abierto</span>
+
+          <h1 id="hero-heading" class="hero-title">Nubo, tu información siempre al alcance</h1>
+
+          <p class="hero-subtitle">
+            Una isla flotante personalizable para tu escritorio de Windows. Anclada en el borde que prefieras, reúne sesiones de Claude y Codex, música en Spotify con letras sincronizadas, tareas y textos rápidos sin interrumpir tu trabajo.
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn primary" href="https://github.com/RogerOFG/Nubo/releases/latest" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              Descargar para Windows
+            </a>
+            <a class="btn secondary" href="https://github.com/RogerOFG/Nubo" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0 1 12 6.844a9.59 9.59 0 0 1 2.504.337c1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.02 10.02 0 0 0 22 12.017C22 6.484 17.522 2 12 2Z"></path>
+              </svg>
+              Ver en GitHub
+            </a>
+          </div>
+
+          <p class="hero-meta-line">Sin cuenta · Sin publicidad ni telemetría · Guardado local</p>
+        </div>
+
+        <div id="simulador-hero" class="hero-sim-shell">
+          <div id="hero-sim-container">
+            <div class="sim-monitor-bezel">
+              <div id="sim-stage-sizer" class="sim-stage-sizer">
+                <div id="sim-iframe-scaler" class="sim-iframe-scaler">
+                  <iframe
+                    id="nubo-sim-frame"
+                    src="island-sandbox.html"
+                    title="Simulador interactivo de Nubo en escritorio Windows 11"
+                    loading="eager"
+                  ></iframe>
+                </div>
+              </div>
+            </div>
+
+            <p class="hero-meta-line">Demo interactiva con datos de ejemplo.</p>
+            <div class="scenario-director" aria-label="Controles rápidos del simulador">
+              <div class="scenario-group">
+                <span class="scenario-label">Posición</span>
+                <div class="scenario-pills">
+                  <button class="sim-pill" type="button" data-sim-preset="edge-top" aria-pressed="true">Superior</button>
+                  <button class="sim-pill" type="button" data-sim-preset="edge-right" aria-pressed="false">Lateral</button>
+                  <button class="sim-pill" type="button" data-sim-preset="edge-bottom" aria-pressed="false">Inferior</button>
+                  <button class="sim-pill" type="button" data-sim-preset="mode-compact" aria-pressed="false">Compacta</button>
+                </div>
+              </div>
+
+              <div class="scenario-group">
+                <span class="scenario-label">Probar</span>
+                <div class="scenario-pills">
+                  <button class="sim-pill sim-pill--event" type="button" data-sim-preset="event-permission">Permiso de Claude</button>
+                  <button class="sim-pill sim-pill--event" type="button" data-sim-preset="event-spotify">Música y letras</button>
+                  <button class="sim-pill sim-pill--event" type="button" data-sim-preset="event-drop">Soltar archivo</button>
+                  <button class="sim-pill sim-pill--event" type="button" data-sim-preset="event-desktop-nubo" aria-pressed="false">Nubo en escritorio</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <figure id="hero-real-capture" class="capture-frame" hidden>
+            <img
+              id="hero-capture-img"
+              src="assets/placeholders/placeholder-hero.svg"
+              alt="Captura real de Nubo en el escritorio de Windows"
+              width="1280"
+              height="720"
+            >
+            <figcaption class="capture-bar">
+              <span id="hero-capture-badge" class="capture-badge is-real">CAPTURA REAL</span>
+              <span class="capture-file">docs/assets/screenshots/screenshot-hero.png</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Sección de características (6 tarjetas limpias + personalización de Nubo y Armario) -->
+    <section id="caracteristicas" class="section" aria-labelledby="features-heading">
+      <div class="container">
+        <div class="section-header reveal">
+          <span class="eyebrow">Características reales</span>
+          <h2 id="features-heading" class="section-title">Todo lo que necesitas en una sola isla de escritorio</h2>
+          <p class="section-desc">
+            Diseñada con precisión para Windows 10 y Windows 11, con controles claros y sin servicios ocultos en la nube.
+          </p>
+        </div>
+
+        <div class="features-grid">
+          <article class="card card-wash reveal" style="--wash: rgba(56, 189, 248, 0.14); --accent: var(--cyan);">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="16" rx="3"></rect>
+                <line x1="8" y1="4" x2="16" y2="4" stroke-width="3"></line>
+              </svg>
+            </div>
+            <h3 class="card-title">Isla adaptable a cualquier borde de la pantalla</h3>
+            <p class="card-text">
+              Ancla Nubo en la parte superior, inferior, izquierda o derecha de tu monitor. En los laterales reorganiza sus tarjetas en vertical y se oculta en una tira discreta hasta acercar el cursor.
+            </p>
+          </article>
+
+          <article class="card card-wash reveal" style="--wash: rgba(245, 165, 36, 0.14); --accent: var(--amber);">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 11l3 3L22 4"></path>
+                <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+              </svg>
+            </div>
+            <h3 class="card-title">Tareas, notas y recordatorios</h3>
+            <p class="card-text">
+              Organiza tareas y notas rápidas con alertas únicas, diarias o a intervalos de minutos u horas. Incluye textos rápidos para copiar fragmentos frecuentes en un clic.
+            </p>
+          </article>
+
+          <article class="card card-wash reveal" style="--wash: rgba(139, 124, 247, 0.16); --accent: var(--lavender-soft);">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="4 17 10 11 4 5"></polyline>
+                <line x1="12" y1="19" x2="20" y2="19"></line>
+              </svg>
+            </div>
+            <h3 class="card-title">Alertas de Claude, Codex y otras herramientas</h3>
+            <p class="card-text">
+              Visualiza sesiones activas, aprueba permisos de Claude Code desde la isla, abre tu terminal en Windows Terminal, PowerShell, CMD o Warp, y detecta Claude Desktop sin configuraciones previas.
+            </p>
+          </article>
+
+          <article class="card card-wash reveal" style="--wash: rgba(29, 185, 84, 0.14); --accent: var(--green-2);">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 18V5l12-2v13"></path>
+                <circle cx="6" cy="18" r="3"></circle>
+                <circle cx="18" cy="16" r="3"></circle>
+              </svg>
+            </div>
+            <h3 class="card-title">Control de música y letras</h3>
+            <p class="card-text">
+              Gestiona la reproducción y el volumen de Spotify y los controles multimedia de Windows, con barras de audio reactivas y letras sincronizadas mediante LRCLIB activables cuando quieras.
+            </p>
+          </article>
+
+          <article class="card card-wash reveal" style="--wash: rgba(45, 212, 191, 0.14); --accent: var(--teal);">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="20" x2="18" y2="10"></line>
+                <line x1="12" y1="20" x2="12" y2="4"></line>
+                <line x1="6" y1="20" x2="6" y2="14"></line>
+              </svg>
+            </div>
+            <h3 class="card-title">Tarjetas de consumo de Claude y Codex</h3>
+            <p class="card-text">
+              Consulta el uso y los límites de tu plan de Claude y Codex de un vistazo desde las tarjetas de detalle y el indicador compacto integrado en la cabecera de la isla.
+            </p>
+          </article>
+
+          <article class="card card-wash reveal" style="--wash: rgba(192, 132, 252, 0.14); --accent: var(--purple);">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="6" width="18" height="7" rx="3.5"></rect>
+                <line x1="8" y1="9.5" x2="16" y2="9.5"></line>
+              </svg>
+            </div>
+            <h3 class="card-title">Vista compacta para ahorrar espacio</h3>
+            <p class="card-text">
+              Cuando no necesitas desplegar tarjetas, Nubo se contrae en una píldora estrecha con la hora, el estado del plan o la línea actual de la canción, liberando tu escritorio.
+            </p>
+          </article>
+
+          <!-- Card 7: Personalización real de Nubo y Armario -->
+          <article id="nubo-lab" class="card card-wash feature-card--wide reveal" style="--wash: rgba(139, 124, 247, 0.16); --accent: var(--lavender-soft);">
+            <div class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2l2.4 4.8L20 7.6l-4 3.9.9 5.5L12 14.4 7.1 17l.9-5.5-4-3.9 5.6-.8L12 2z"></path>
+              </svg>
+            </div>
+            <h3 class="card-title">Personajes, colores y accesorios personalizables</h3>
+            <p class="card-text">
+              Elige el tono lavanda clásico o cualquiera de los 10 colores oficiales para distinguir cada herramienta, y viste a Nubo con su armario estacional o manual.
+            </p>
+
+            <div class="nubo-customizer nubo-lab-grid" aria-label="Probador interactivo de color y vestuario de Nubo">
+              <div class="nubo-lab-stage-col">
+                <div class="nubo-stage nubo-stage--lg">
+                  <canvas id="customizer-nubo-canvas" width="480" height="496" aria-label="Personaje interactivo de Nubo"></canvas>
+                </div>
+                <p class="nubo-lab-hint">Mueve el cursor, arrástralo o haz clic sobre Nubo</p>
+              </div>
+
+              <div class="customizer-controls">
+                <div>
+                  <div class="control-label">
+                    <span>Color del personaje</span>
+                    <span id="nubo-color-name" class="capture-file">Lavanda Nubo (predeterminado)</span>
+                  </div>
+                  <div id="nubo-swatches" class="swatch-row" role="group" aria-label="Colores oficiales de Nubo"></div>
+                </div>
+
+                <div>
+                  <div class="control-label">
+                    <span>Accesorios y vestuario</span>
+                    <span id="nubo-outfit-name" class="capture-file">Auto (estacional)</span>
+                  </div>
+                  <div id="nubo-outfits" class="outfit-row outfit-row--icons" role="group" aria-label="Accesorios del armario de Nubo"></div>
+                </div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Sección de integraciones -->
+    <section id="integraciones" class="section" aria-labelledby="integrations-heading">
+      <div class="container">
+        <div class="section-header reveal">
+          <span class="eyebrow">Ecosistema conectado</span>
+          <h2 id="integrations-heading" class="section-title">Integraciones pensadas para tu entorno real</h2>
+          <p class="section-desc">
+            Cada integración indica con claridad qué hace y cómo se conecta: mediante detección automática, hooks locales, controles del sistema o claves almacenadas en tu equipo.
+          </p>
+        </div>
+
+        <div class="integrations-grid">
+          <article class="card reveal">
+            <div class="int-card-head">
+              <span class="pill-tag"><span class="dot" style="background: #D97757;"></span>Sin instalar hooks</span>
+              <canvas class="mini-bot-canvas" width="52" height="52" data-mini-bot-color="#D97757" data-mini-bot-state="idle" aria-hidden="true"></canvas>
+            </div>
+            <h3 class="card-title" style="margin-top: 12px;">Claude Desktop</h3>
+            <p class="card-text">
+              Detecta automáticamente sesiones lanzadas desde la aplicación oficial de Claude Desktop y puede seleccionarse como herramienta principal de la isla sin configuración previa.
+            </p>
+            <p class="integration-meta">Conexión: detección automática en tu equipo.</p>
+          </article>
+
+          <article class="card reveal">
+            <div class="int-card-head">
+              <span class="pill-tag"><span class="dot" style="background: #F5F6F8;"></span>Hooks locales</span>
+              <canvas class="mini-bot-canvas" width="52" height="52" data-mini-bot-color="#F5F6F8" data-mini-bot-state="working" aria-hidden="true"></canvas>
+            </div>
+            <h3 class="card-title" style="margin-top: 12px;">Claude Code</h3>
+            <p class="card-text">
+              Muestra sesiones activas en tiempo real, permite aprobar o denegar solicitudes de permisos desde la isla y abre terminales en Windows Terminal, PowerShell, CMD o Warp.
+            </p>
+            <p class="integration-meta">Conexión: hooks locales y tarjeta de consumo del plan.</p>
+          </article>
+
+          <article class="card reveal">
+            <div class="int-card-head">
+              <span class="pill-tag"><span class="dot" style="background: #2DD4BF;"></span>Hooks + consumo</span>
+              <canvas class="mini-bot-canvas" width="52" height="52" data-mini-bot-color="#2DD4BF" data-mini-bot-state="thinking" aria-hidden="true"></canvas>
+            </div>
+            <h3 class="card-title" style="margin-top: 12px;">Codex</h3>
+            <p class="card-text">
+              Supervisa tus sesiones de Codex en vivo dentro de la isla y muestra el estado del plan y el consumo disponible directamente en la cabecera y en las tarjetas de detalle.
+            </p>
+            <p class="integration-meta">Conexión: hooks de sesión y lectura local de límites del plan.</p>
+          </article>
+
+          <article class="card reveal">
+            <div class="int-card-head">
+              <span class="pill-tag"><span class="dot" style="background: #1DB954;"></span>Audio + LRCLIB</span>
+              <canvas class="mini-bot-canvas" width="52" height="52" data-mini-bot-color="#1DB954" data-mini-bot-state="finished" aria-hidden="true"></canvas>
+            </div>
+            <h3 class="card-title" style="margin-top: 12px;">Spotify</h3>
+            <p class="card-text">
+              Controla reproducción, pausa, cambio de pista y volumen, muestra barras reactivas al sonido y sincroniza letras con LRCLIB tanto en vista compacta como ampliada.
+            </p>
+            <p class="integration-meta">Conexión: controles multimedia de Windows; consulta LRCLIB solo si activas letras.</p>
+          </article>
+
+          <article class="card reveal">
+            <div class="int-card-head">
+              <span class="pill-tag"><span class="dot" style="background: var(--cyan);"></span>Sistema operativo</span>
+              <canvas class="mini-bot-canvas" width="52" height="52" data-mini-bot-color="#38BDF8" data-mini-bot-state="idle" aria-hidden="true"></canvas>
+            </div>
+            <h3 class="card-title" style="margin-top: 12px;">Controles multimedia de Windows</h3>
+            <p class="card-text">
+              Integración nativa con los controles multimedia del sistema en Windows 10 y Windows 11 para gestionar reproducción y volumen desde la isla sin cambiar de ventana.
+            </p>
+            <p class="integration-meta">Conexión: sesión multimedia nativa de Windows.</p>
+          </article>
+
+          <article class="card reveal">
+            <div class="int-card-head">
+              <span class="pill-tag"><span class="dot" style="background: var(--indigo);"></span>Extensible</span>
+              <canvas class="mini-bot-canvas" width="52" height="52" data-mini-bot-color="#818CF8" data-mini-bot-state="searching" aria-hidden="true"></canvas>
+            </div>
+            <h3 class="card-title" style="margin-top: 12px;">Otras integraciones disponibles</h3>
+            <p class="card-text">
+              Compatible con Cursor, Antigravity, Gemini CLI, Copilot CLI, OpenCode, Amp, Hermes y Muse Code; chat con Ollama, LM Studio, Anthropic, OpenAI y Google AI; y servicios como GitHub, GitLab, Gitea, Vercel, Notion, Cal.com, n8n, Resend, Stripe, Outlook clásico y WhatsApp local.
+            </p>
+            <p class="integration-meta">Conexión: hooks locales, servidor en tu equipo o claves propias.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Sección visual de la isla -->
+    <section id="isla-visual" class="section" aria-labelledby="island-visual-heading">
+      <div class="container">
+        <div class="island-controls-bar reveal">
+          <div class="section-header" style="margin-bottom: 0;">
+            <span class="eyebrow">Comportamiento espacial</span>
+            <h2 id="island-visual-heading" class="section-title">Explora cómo se adapta la isla</h2>
+            <p class="section-desc">
+              Cambia de estado para consultar cómo se adapta Nubo en cada posición junto al espacio reservado para su captura real.
+            </p>
+          </div>
+
+          <div id="island-demo-tabs" class="island-tabs" role="tablist" aria-label="Estados visuales de la isla">
+            <button id="tab-top" class="island-tab" type="button" role="tab" aria-selected="true" aria-controls="island-demo-panel" data-state="top" tabindex="0">
+              Isla en la parte superior
+            </button>
+            <button id="tab-side" class="island-tab" type="button" role="tab" aria-selected="false" aria-controls="island-demo-panel" data-state="side" tabindex="-1">
+              Isla en un lateral
+            </button>
+            <button id="tab-compact" class="island-tab" type="button" role="tab" aria-selected="false" aria-controls="island-demo-panel" data-state="compact" tabindex="-1">
+              Isla en modo compacto
+            </button>
+          </div>
+        </div>
+
+        <div id="island-demo-panel" class="island-state-grid reveal" role="tabpanel" aria-labelledby="tab-top">
+          <div class="card island-state-card">
+            <span id="demo-state-tag" class="pill-tag">Vista superior o inferior</span>
+            <h3 id="demo-state-title" class="card-title" style="margin-top: 14px;">Isla en la parte superior</h3>
+            <p id="demo-state-desc" class="card-text">
+              En el borde superior o inferior de tu monitor, Nubo despliega tarjetas horizontales para tus sesiones de Claude Code, Codex, Spotify con letras o tareas.
+            </p>
+            <div style="margin-top: 20px;">
+              <button id="demo-try-in-sim" class="btn secondary" type="button">
+                Probar en vivo arriba ↑
+              </button>
+            </div>
+          </div>
+
+          <figure class="capture-frame">
+            <img
+              id="demo-capture-img"
+              src="assets/placeholders/placeholder-top.svg"
+              alt="Espacio reservado para captura real de la isla en la parte superior"
+              width="1280"
+              height="720"
+            >
+            <figcaption class="capture-bar">
+              <span id="demo-capture-badge" class="capture-badge">ESPACIO RESERVADO · PLACEHOLDER</span>
+              <span id="demo-capture-file" class="capture-file">docs/assets/screenshots/screenshot-state-top.png</span>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Sección de privacidad -->
+    <section id="privacidad" class="section" aria-labelledby="privacy-heading">
+      <div class="container">
+        <div class="section-header reveal">
+          <span class="eyebrow">Privacidad por diseño</span>
+          <h2 id="privacy-heading" class="section-title">Tus datos permanecen en tu ordenador</h2>
+          <p class="section-desc">
+            Nubo funciona sin servidores propios ni cuentas obligatorias. Tú decides qué conexiones externas activar y en qué momento.
+          </p>
+        </div>
+
+        <div class="privacy-grid">
+          <article class="card reveal">
+            <h3 class="card-title">Sin cuenta, anuncios ni telemetría</h3>
+            <p class="card-text">
+              No exige registro, no muestra publicidad y no incluye rastreadores ni analítica de uso en segundo plano.
+            </p>
+          </article>
+
+          <article class="card reveal">
+            <h3 class="card-title">Almacenamiento local</h3>
+            <p class="card-text">
+              Tus tareas, notas, recordatorios, textos rápidos y transcripciones locales se guardan en tu propio equipo (<code class="capture-file">%APPDATA%\Nubo</code>).
+            </p>
+          </article>
+
+          <article class="card reveal">
+            <h3 class="card-title">Funciones externas opcionales y resúmenes BYOK</h3>
+            <p class="card-text">
+              Al activar las letras, LRCLIB recibe el título y el artista de la canción, y el álbum y la duración cuando están disponibles. Si pides o habilitas resúmenes con IA usando tu propia clave API, se envía únicamente el texto transcrito al endpoint configurado; el audio nunca se sube para resumir.
+            </p>
+          </article>
+        </div>
+
+        <div class="privacy-actions reveal">
+          <a class="btn secondary" href="privacy.html">Leer Política de privacidad completa</a>
+          <a class="btn ghost" href="support.html">Ver Soporte y verificación SHA-256</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Galería -->
+    <section id="galeria" class="section" aria-labelledby="gallery-heading" hidden>
+      <div class="container">
+        <div class="gallery-toolbar reveal">
+          <div class="section-header" style="margin-bottom: 0;">
+            <span class="eyebrow">Capturas del producto</span>
+            <h2 id="gallery-heading" class="section-title">Galería de vistas</h2>
+            <p class="section-desc">
+              Vistas de Nubo funcionando en Windows.
+            </p>
+          </div>
+
+          <div class="gallery-nav" aria-label="Controles de la galería">
+            <button id="gallery-prev" class="gallery-nav-btn" type="button" aria-label="Captura anterior">
+              <span aria-hidden="true">←</span> Anterior
+            </button>
+            <span id="gallery-counter" class="capture-file" aria-live="polite">1 / 4</span>
+            <button id="gallery-next" class="gallery-nav-btn" type="button" aria-label="Captura siguiente">
+              Siguiente <span aria-hidden="true">→</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="gallery-stage reveal" style="margin-top: 24px;">
+          <figure class="capture-frame">
+            <img
+              id="gallery-main-img"
+              src="assets/placeholders/placeholder-top.svg"
+              alt="Espacio reservado para captura real screenshot-top.png (isla superior)"
+              width="1280"
+              height="720"
+            >
+            <figcaption class="capture-bar">
+              <div>
+                <strong id="gallery-main-title" style="color: var(--ink); display: block;">Isla superior expandida</strong>
+                <span id="gallery-main-caption">Espacio reservado para captura real de Nubo anclado en la parte superior de Windows.</span>
+              </div>
+              <div style="text-align: right;">
+                <span id="gallery-main-badge" class="capture-badge" style="display: block;">ESPACIO RESERVADO · PLACEHOLDER</span>
+                <span id="gallery-main-file" class="capture-file">docs/assets/screenshots/screenshot-top.png</span>
+              </div>
+            </figcaption>
+          </figure>
+
+          <div class="gallery-thumbs" role="tablist" aria-label="Miniaturas de capturas">
+            <button class="gallery-thumb" type="button" role="tab" aria-selected="true" tabindex="0">
+              <img src="assets/placeholders/placeholder-top.svg" alt="Miniatura isla superior" width="320" height="180">
+              <span class="gallery-thumb-title">1. Isla superior</span>
+              <span class="gallery-thumb-file">screenshot-top.png</span>
+            </button>
+            <button class="gallery-thumb" type="button" role="tab" aria-selected="false" tabindex="-1">
+              <img src="assets/placeholders/placeholder-side.svg" alt="Miniatura isla lateral" width="320" height="180">
+              <span class="gallery-thumb-title">2. Isla lateral</span>
+              <span class="gallery-thumb-file">screenshot-side.png</span>
+            </button>
+            <button class="gallery-thumb" type="button" role="tab" aria-selected="false" tabindex="-1">
+              <img src="assets/placeholders/placeholder-lyrics.svg" alt="Miniatura Spotify y letras" width="320" height="180">
+              <span class="gallery-thumb-title">3. Spotify y letras</span>
+              <span class="gallery-thumb-file">screenshot-lyrics.png</span>
+            </button>
+            <button class="gallery-thumb" type="button" role="tab" aria-selected="false" tabindex="-1">
+              <img src="assets/placeholders/placeholder-tasks.svg" alt="Miniatura tareas y notas" width="320" height="180">
+              <span class="gallery-thumb-title">4. Tareas y notas</span>
+              <span class="gallery-thumb-file">screenshot-tasks.png</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. Preguntas frecuentes (FAQ) -->
+    <section id="faq" class="section" aria-labelledby="faq-heading">
+      <div class="container">
+        <div class="section-header center reveal">
+          <span class="eyebrow">Respuestas directas</span>
+          <h2 id="faq-heading" class="section-title">Preguntas frecuentes</h2>
+        </div>
+
+        <div class="faq-list reveal">
+          <div class="faq-item">
+            <button id="faq-q1" class="faq-trigger" type="button" aria-expanded="true" aria-controls="faq-a1">
+              <span>¿Nubo es gratuito?</span>
+              <svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div id="faq-a1" class="faq-panel" role="region" aria-labelledby="faq-q1">
+              <p>Sí. Nubo es totalmente gratuito y de código abierto bajo licencia MIT, sin planes de pago, anuncios ni suscripciones obligatorias.</p>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button id="faq-q2" class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-a2">
+              <span>¿Necesita una cuenta?</span>
+              <svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div id="faq-a2" class="faq-panel" role="region" aria-labelledby="faq-q2" hidden>
+              <p>No. Puedes descargar, instalar y utilizar todas las funciones principales de Nubo sin crear ninguna cuenta.</p>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button id="faq-q3" class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-a3">
+              <span>¿Dónde se guardan mis datos?</span>
+              <svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div id="faq-a3" class="faq-panel" role="region" aria-labelledby="faq-q3" hidden>
+              <p>Tus tareas, notas, recordatorios, textos rápidos, ajustes y transcripciones locales se almacenan directamente en tu ordenador dentro de <code class="capture-file">%APPDATA%\Nubo</code>.</p>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button id="faq-q4" class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-a4">
+              <span>¿Qué integraciones soporta?</span>
+              <svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div id="faq-a4" class="faq-panel" role="region" aria-labelledby="faq-q4" hidden>
+              <p>Integra Claude Desktop, Claude Code, Codex, Spotify con letras LRCLIB y controles multimedia de Windows. También ofrece soporte mediante hooks para Cursor, Antigravity, Gemini CLI, Copilot CLI, OpenCode, Amp, Hermes y Muse Code; chat con Ollama, LM Studio, Anthropic, OpenAI y Google AI; y servicios opcionales como GitHub, GitLab, Gitea, Vercel, Notion, Cal.com, n8n, Resend, Stripe, Outlook clásico en Windows y WhatsApp local experimental.</p>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button id="faq-q5" class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-a5">
+              <span>¿Funciona en los laterales de la pantalla?</span>
+              <svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div id="faq-a5" class="faq-panel" role="region" aria-labelledby="faq-q5" hidden>
+              <p>Sí. Puedes colocar la isla en el borde superior, inferior, izquierdo o derecho de tu pantalla. Al situarla en un lateral, cambia automáticamente a una distribución vertical adaptada.</p>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button id="faq-q6" class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-a6">
+              <span>¿Funciona en Windows 10 y Windows 11?</span>
+              <svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div id="faq-a6" class="faq-panel" role="region" aria-labelledby="faq-q6" hidden>
+              <p>Sí. Nubo es compatible con Windows 10 y Windows 11, tanto mediante el instalador oficial de GitHub Releases como en el paquete MSIX preparado para Microsoft Store.</p>
+            </div>
+          </div>
+
+          <div class="faq-item">
+            <button id="faq-q7" class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-a7">
+              <span>¿Puedo personalizar los personajes?</span>
+              <svg class="faq-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div id="faq-a7" class="faq-panel" role="region" aria-labelledby="faq-q7" hidden>
+              <p>Sí. Puedes elegir cualquiera de los 10 colores oficiales de la paleta de Nubo para cada herramienta y seleccionar accesorios de vestuario (modo automático según la época del año o manual: auriculares, gafas de sol, gafas redondas, corona, gorro, bufanda, lazo, calabaza, sombrero de bruja, gorro navideño, gorro de fiesta y orejas de conejo).</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. Descarga y soporte -->
+    <section id="descarga" class="section" aria-labelledby="download-heading">
+      <div class="container">
+        <div class="cta-box reveal">
+          <span class="eyebrow">Gratis · Open Source (MIT)</span>
+          <h2 id="download-heading" class="section-title">Empieza a usar Nubo en Windows</h2>
+          <p class="section-desc">
+            Nubo es completamente gratuito. Descarga la última versión para Windows 10 y Windows 11 desde GitHub Releases y comprueba su integridad SHA-256 en nuestra página de soporte.
+          </p>
+
+          <div class="cta-buttons">
+            <a class="btn primary" href="https://github.com/RogerOFG/Nubo/releases/latest" target="_blank" rel="noopener noreferrer">
+              Descargar para Windows
+            </a>
+            <a class="btn secondary" href="https://github.com/RogerOFG/Nubo" target="_blank" rel="noopener noreferrer">
+              Repositorio en GitHub
+            </a>
+          </div>
+
+          <div class="cta-sublinks">
+            <a class="inline-link" href="support.html">Soporte, verificación SHA-256 y ayuda</a>
+            <a class="inline-link" href="privacy.html">Política de privacidad</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- 9. Pie de página -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <a class="brand" href="./">
+          <img src="assets/icons/32x32.png" alt="Logotipo de Nubo" width="24" height="24">
+          <span>Nubo</span>
+        </a>
+
+        <nav class="footer-links" aria-label="Enlaces del pie de página">
+          <a href="https://github.com/RogerOFG/Nubo" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="support.html">Soporte</a>
+          <a href="privacy.html">Política de privacidad</a>
+        </nav>
+      </div>
+
+      <div class="footer-meta">
+        <span>Copyright © 2026 RogerOFG.</span>
+        <span>Licencia MIT · Fork basado en <a class="inline-link" href="https://github.com/Louis-CFM/coucou" target="_blank" rel="noopener noreferrer">Coucou</a> de Louis Raillé (ver <a class="inline-link" href="https://github.com/RogerOFG/Nubo/blob/main/NOTICE.md" target="_blank" rel="noopener noreferrer">NOTICE.md</a>).</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/compiled/nubo-engine.js" defer></script>
+  <script src="js/nubo-bot.js" defer></script>
+  <script src="js/island-demo.js" defer></script>
+  <script src="js/gallery.js" defer></script>
+  <script src="js/main.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nubo Support and Installer Verification</title>
+  <meta name="description" content="Windows requirements, installer verification, updates and support for Nubo.">
+  <link rel="canonical" href="https://rogerofg.github.io/Nubo/en/support.html">
+  <link rel="alternate" hreflang="en" href="https://rogerofg.github.io/Nubo/en/support.html">
+  <link rel="alternate" hreflang="es" href="https://rogerofg.github.io/Nubo/support.html">
+  <link rel="icon" href="../assets/icons/32x32.png" type="image/png">
+  <link rel="stylesheet" href="../css/tokens.css">
+  <link rel="stylesheet" href="../css/base.css">
+  <link rel="stylesheet" href="../css/components.css">
+  <link rel="stylesheet" href="../css/sections.css">
+</head>
+<body>
+  <header class="site-header"><nav class="container header-inner" aria-label="Navigation"><a class="brand" href="./">Nubo</a><a class="btn secondary" href="../support.html" lang="es" hreflang="es">Español</a></nav></header>
+  <main class="section"><div class="container doc-article">
+    <h1 class="section-title">Nubo Support</h1>
+    <article class="doc-card"><h2>Install on Windows</h2><p>Nubo supports 64-bit Windows 10 and 11. Get the Windows installer from <a class="inline-link" href="https://github.com/RogerOFG/Nubo/releases/latest">GitHub Releases</a>. Certain integrations need their companion app or a provider account.</p></article>
+    <article class="doc-card"><h2>Verify a GitHub download</h2><p>In PowerShell, run the following from your download folder using the name of the installer you downloaded. Compare the value with the SHA-256 digest published for the matching release asset.</p><pre class="code-block"><code>Get-FileHash .\Nubo-Windows-0.5.14-setup.exe -Algorithm SHA256</code></pre></article>
+    <article class="doc-card"><h2>Updates</h2><p>Use Nubo's update controls for the GitHub installer edition. For the Microsoft Store edition, manage updates through the Store.</p></article>
+    <article class="doc-card"><h2>Get help</h2><p>Open a <a class="inline-link" href="https://github.com/RogerOFG/Nubo/issues">GitHub issue</a> with your Nubo version, Windows version and steps to reproduce the problem. Send security reports privately via <a class="inline-link" href="https://github.com/RogerOFG/Nubo/security/advisories/new">GitHub Security Advisories</a>. See the <a class="inline-link" href="privacy.html">privacy policy</a> for details about data handling.</p></article>
+  </div></main>
+</body>
+</html>

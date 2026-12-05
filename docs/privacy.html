@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Política de privacidad — Nubo para Windows</title>
+  <meta name="description" content="Política de privacidad oficial de Nubo para Windows 10 y Windows 11: almacenamiento local, cero telemetría, sin cuentas y conexiones externas opcionales.">
+  <meta name="theme-color" content="#07080a">
+  <link rel="canonical" href="https://rogerofg.github.io/Nubo/privacy.html">
+  <link rel="alternate" hreflang="es" href="https://rogerofg.github.io/Nubo/privacy.html">
+  <link rel="alternate" hreflang="en" href="https://rogerofg.github.io/Nubo/en/privacy.html">
+
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/icons/32x32.png">
+  <link rel="icon" href="assets/icons/icon.ico">
+  <link rel="apple-touch-icon" href="assets/icons/128x128@2x.png">
+
+  <meta property="og:title" content="Política de privacidad — Nubo">
+  <meta property="og:description" content="Cómo protege Nubo tu privacidad en Windows: datos locales, sin telemetría, sin publicidad y servicios externos opcionales.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://rogerofg.github.io/Nubo/privacy.html">
+  <meta property="og:locale" content="es_ES">
+  <meta property="og:image" content="https://rogerofg.github.io/Nubo/assets/icons/og-card.svg">
+
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/sections.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Saltar al contenido principal</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./" aria-label="Nubo inicio">
+        <img src="assets/icons/32x32.png" alt="Logotipo de Nubo" width="28" height="28">
+        <span>Nubo</span>
+        <span class="brand-version">v0.5.14</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Navegación principal">
+        <a href="./#caracteristicas">Características</a>
+        <a href="./#integraciones">Integraciones</a>
+        <a href="./#isla-visual">La isla</a>
+        <a href="privacy.html" aria-current="page">Privacidad</a>
+        <a href="support.html">Soporte</a>
+      </nav>
+
+      <div class="header-cta">
+        <a class="btn secondary" href="en/privacy.html" lang="en" hreflang="en">English</a>
+        <a class="btn secondary" href="https://github.com/RogerOFG/Nubo" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a class="btn primary" href="https://github.com/RogerOFG/Nubo/releases/latest" target="_blank" rel="noopener noreferrer">Descargar</a>
+      </div>
+
+      <button
+        id="nav-toggle"
+        class="nav-toggle"
+        type="button"
+        aria-expanded="false"
+        aria-controls="mobile-drawer"
+        aria-label="Abrir menú de navegación"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <line x1="4" y1="7" x2="20" y2="7"></line>
+          <line x1="4" y1="12" x2="20" y2="12"></line>
+          <line x1="4" y1="17" x2="20" y2="17"></line>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="mobile-drawer" class="mobile-drawer" aria-hidden="true" aria-label="Menú móvil">
+    <a href="./">Inicio</a>
+    <a href="./#caracteristicas">Características</a>
+    <a href="./#integraciones">Integraciones</a>
+    <a href="privacy.html" aria-current="page">Política de privacidad</a>
+    <a href="support.html">Soporte y verificación</a>
+    <a href="en/privacy.html" lang="en" hreflang="en">English</a>
+    <div class="drawer-actions">
+      <a class="btn primary" href="https://github.com/RogerOFG/Nubo/releases/latest" target="_blank" rel="noopener noreferrer">Descargar para Windows</a>
+    </div>
+  </div>
+
+  <main id="main-content">
+    <section class="subpage-hero">
+      <div class="container">
+        <nav class="breadcrumb" aria-label="Ruta de navegación">
+          <a class="inline-link" href="./">Inicio</a>
+          <span aria-hidden="true">/</span>
+          <span>Política de privacidad</span>
+        </nav>
+        <h1 class="section-title">Política de privacidad de Nubo</h1>
+        <p class="section-desc">
+          Última actualización: diciembre de 2026 · Aplicable a Nubo para Windows (instalador de GitHub Releases y paquete MSIX para Microsoft Store).
+        </p>
+      </div>
+    </section>
+
+    <div class="container doc-layout">
+      <aside class="doc-toc" aria-label="Índice de privacidad">
+        <h2>Contenido</h2>
+        <a href="#sin-telemetria">1. Cero telemetría y sin cuenta</a>
+        <a href="#almacenamiento">2. Almacenamiento local</a>
+        <a href="#lrclib">3. Letras de canciones (LRCLIB)</a>
+        <a href="#resumenes-ia">4. Resúmenes con IA y chat (BYOK)</a>
+        <a href="#integraciones-opcionales">5. Integraciones y actualizaciones</a>
+        <a href="#codigo-abierto">6. Transparencia MIT y contacto</a>
+      </aside>
+
+      <div class="doc-article">
+        <article id="sin-telemetria" class="doc-card">
+          <h2>1. Cero telemetría, cero anuncios y sin cuenta obligatoria</h2>
+          <p>
+            Nubo no requiere registro ni creación de cuentas para funcionar. El autor del proyecto no recopila estadísticas de uso, identificadores de dispositivo, métricas de comportamiento ni información personal a través de servidores propios.
+          </p>
+          <p>
+            La aplicación no contiene publicidad, redes publicitarias ni SDKs de seguimiento o analítica de terceros.
+          </p>
+        </article>
+
+        <article id="almacenamiento" class="doc-card">
+          <h2>2. Almacenamiento local de tus datos</h2>
+          <p>
+            Toda la información personal que gestionas dentro de Nubo permanece almacenada localmente en tu equipo bajo Windows (carpeta de datos <code class="capture-file">%APPDATA%\Nubo</code> y archivos locales configurados):
+          </p>
+          <ul class="doc-list">
+            <li>Tareas, notas, alertas programadas y recordatorios recurrentes.</li>
+            <li>Textos rápidos (fragmentos guardados para copiar al portapapeles).</li>
+            <li>Preferencias de interfaz (borde de pantalla, colores de personajes, vestuario y ajustes).</li>
+            <li>Transcripciones locales generadas por la función de notas de reunión (Notetaker transcribe de forma local en el equipo).</li>
+            <li>Claves API o tokens opcionales que introduzcas manualmente para tus integraciones, guardados en el almacén de credenciales del sistema operativo cuando corresponde.</li>
+          </ul>
+        </article>
+
+        <article id="lrclib" class="doc-card">
+          <h2>3. Consulta opcional de letras mediante LRCLIB</h2>
+          <p>
+            Las letras sincronizadas de Spotify están desactivadas hasta que el usuario las activa expresamente mediante el botón correspondiente.
+          </p>
+          <p>
+            Cuando activas las letras, Nubo consulta a <a class="inline-link" href="https://lrclib.net" target="_blank" rel="noopener noreferrer">LRCLIB</a> con el título y el artista de la canción y, cuando están disponibles, el álbum y la duración. Si desactivas las letras, Nubo deja de hacer nuevas consultas para esa función.
+          </p>
+        </article>
+
+        <article id="resumenes-ia" class="doc-card">
+          <h2>4. Resúmenes de IA y chat bajo tu propia clave (BYOK)</h2>
+          <p>
+            Si solicitas un resumen de una transcripción o activas los resúmenes automáticos con Claude, Nubo envía únicamente el texto de la transcripción al endpoint de Anthropic configurado utilizando tu propia clave API.
+          </p>
+          <p>
+            <strong>El audio de las reuniones nunca se sube ni se envía para generar resúmenes.</strong> Del mismo modo, las conversaciones en el chat de Nubo solo se comunican con el servidor local (como Ollama o LM Studio en tu equipo) o con el proveedor en la nube (Anthropic, OpenAI o Google AI) que tú mismo configures con tu clave.
+          </p>
+        </article>
+
+        <article id="integraciones-opcionales" class="doc-card">
+          <h2>5. Integraciones opcionales y comprobación de actualizaciones</h2>
+          <ul class="doc-list">
+            <li><strong>Integraciones de desarrollo y servicios:</strong> Claude Code, Codex y otros agentes locales se comunican mediante hooks en tu propio ordenador. Servicios opcionales (GitHub, GitLab, Gitea, Vercel, Notion, Cal.com, n8n, Resend o Stripe) solo realizan peticiones si tú los activas y aportas tus credenciales.</li>
+            <li><strong>Actualizaciones en GitHub Releases:</strong> La edición distribuida mediante instalador consulta <code class="capture-file">api.github.com/repos/RogerOFG/Nubo/releases</code> para detectar nuevas versiones publicadas y verifica el hash SHA-256 antes de ejecutar el instalador.</li>
+            <li><strong>Edición Microsoft Store (MSIX):</strong> En la versión distribuida por Microsoft Store, las actualizaciones se gestionan a través de la propia tienda de Windows.</li>
+          </ul>
+        </article>
+
+        <article id="codigo-abierto" class="doc-card">
+          <h2>6. Transparencia de código abierto y contacto</h2>
+          <p>
+            El código fuente completo de Nubo es auditable públicamente bajo licencia MIT en <a class="inline-link" href="https://github.com/RogerOFG/Nubo" target="_blank" rel="noopener noreferrer">github.com/RogerOFG/Nubo</a>. Nubo es un fork de <a class="inline-link" href="https://github.com/Louis-CFM/coucou" target="_blank" rel="noopener noreferrer">Coucou</a> de Louis Raillé (ver <a class="inline-link" href="https://github.com/RogerOFG/Nubo/blob/main/NOTICE.md" target="_blank" rel="noopener noreferrer">NOTICE.md</a>).
+          </p>
+          <p>
+            Si tienes dudas sobre privacidad o seguridad, consulta la página de <a class="inline-link" href="support.html">Soporte y verificación</a> o abre un aviso privado en <a class="inline-link" href="https://github.com/RogerOFG/Nubo/security/advisories/new" target="_blank" rel="noopener noreferrer">GitHub Security Advisories</a>.
+          </p>
+        </article>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <a class="brand" href="./">
+          <img src="assets/icons/32x32.png" alt="Logotipo de Nubo" width="24" height="24">
+          <span>Nubo</span>
+        </a>
+
+        <nav class="footer-links" aria-label="Enlaces del pie de página">
+          <a href="https://github.com/RogerOFG/Nubo" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="support.html">Soporte</a>
+          <a href="privacy.html">Política de privacidad</a>
+        </nav>
+      </div>
+
+      <div class="footer-meta">
+        <span>Copyright © 2026 RogerOFG.</span>
+        <span>Licencia MIT · Fork basado en <a class="inline-link" href="https://github.com/Louis-CFM/coucou" target="_blank" rel="noopener noreferrer">Coucou</a> de Louis Raillé.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/main.js" defer></script>
+</body>
+</html>

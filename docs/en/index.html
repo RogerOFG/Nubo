@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <base href="../">
+  <title>Nubo for Windows — Everything important within reach</title>
+  <meta name="description" content="Nubo is a free, open-source desktop island for Windows. Keep tasks, notes, Claude and Codex alerts, and music controls within reach.">
+  <meta name="theme-color" content="#07080a">
+  <link rel="canonical" href="https://rogerofg.github.io/Nubo/en/">
+  <link rel="alternate" hreflang="en" href="https://rogerofg.github.io/Nubo/en/">
+  <link rel="alternate" hreflang="es" href="https://rogerofg.github.io/Nubo/">
+  <link rel="icon" href="assets/icons/32x32.png" type="image/png">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Nubo for Windows">
+  <meta property="og:description" content="A free desktop island for tasks, notes, agent alerts and music on Windows.">
+  <meta property="og:url" content="https://rogerofg.github.io/Nubo/en/">
+  <meta property="og:image" content="https://rogerofg.github.io/Nubo/assets/icons/icon.png">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/base.css">
+  <link rel="stylesheet" href="css/components.css">
+  <link rel="stylesheet" href="css/sections.css">
+</head>
+<body>
+  <a class="skip-link" href="en/#main-content">Skip to main content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="en/" aria-label="Nubo home"><img src="assets/icons/32x32.png" width="32" height="32" alt="">Nubo</a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="en/#features">Features</a><a href="en/#demo">Live demo</a><a href="en/#faq">FAQ</a><a href="en/support.html">Support</a>
+      </nav>
+      <div class="header-cta">
+        <a class="btn secondary" href="./" lang="es" hreflang="es">Español</a>
+        <a class="btn primary" href="https://github.com/RogerOFG/Nubo/releases/latest">Download</a>
+      </div>
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="mobile-drawer" aria-label="Open navigation menu">☰</button>
+    </div>
+  </header>
+  <nav id="mobile-drawer" class="mobile-drawer" aria-label="Mobile navigation" aria-hidden="true">
+    <a href="en/#features">Features</a><a href="en/#demo">Live demo</a><a href="en/#faq">FAQ</a><a href="en/support.html">Support</a><a href="./" lang="es" hreflang="es">Español</a>
+  </nav>
+  <main id="main-content">
+    <section class="hero" aria-labelledby="hero-heading">
+      <div class="container">
+        <div class="hero-intro">
+          <span class="eyebrow">Windows 10 and 11 · Free and open source</span>
+          <h1 id="hero-heading" class="hero-title">Nubo, everything important within reach</h1>
+          <p class="hero-subtitle">A customizable desktop island that docks to any edge of your screen. See when Claude or Codex finishes, jot down a task and change the song from the same spot.</p>
+          <div class="hero-actions">
+            <a class="btn primary" href="https://github.com/RogerOFG/Nubo/releases/latest">Download for Windows</a>
+            <a class="btn secondary" href="https://github.com/RogerOFG/Nubo">View on GitHub</a>
+          </div>
+          <p class="hero-meta-line">No Nubo account · No ads or telemetry · Local storage</p>
+        </div>
+        <div id="demo" class="hero-sim-shell">
+          <div id="hero-sim-container">
+            <div class="sim-monitor-bezel">
+              <div id="sim-stage-sizer" class="sim-stage-sizer">
+                <div id="sim-iframe-scaler" class="sim-iframe-scaler">
+                  <iframe id="nubo-sim-frame" src="island-sandbox.html?lang=en" title="Interactive Nubo demo on a simulated Windows 11 desktop"></iframe>
+                </div>
+              </div>
+            </div>
+            <p class="hero-meta-line">Interactive demo with sample data.</p>
+            <div class="scenario-director" aria-label="Demo controls">
+              <div class="scenario-group">
+                <span class="scenario-label">Position</span>
+                <div class="scenario-pills">
+                  <button class="sim-pill" type="button" data-sim-preset="edge-top" aria-pressed="true">Top</button>
+                  <button class="sim-pill" type="button" data-sim-preset="edge-right" aria-pressed="false">Side</button>
+                  <button class="sim-pill" type="button" data-sim-preset="edge-bottom" aria-pressed="false">Bottom</button>
+                  <button class="sim-pill" type="button" data-sim-preset="mode-compact" aria-pressed="false">Compact</button>
+                </div>
+              </div>
+              <div class="scenario-group">
+                <span class="scenario-label">Try it</span>
+                <div class="scenario-pills">
+                  <button class="sim-pill sim-pill--event" type="button" data-sim-preset="event-permission">Claude approval</button>
+                  <button class="sim-pill sim-pill--event" type="button" data-sim-preset="event-spotify">Music and lyrics</button>
+                  <button class="sim-pill sim-pill--event" type="button" data-sim-preset="event-drop">Drop a file</button>
+                  <button class="sim-pill sim-pill--event" type="button" data-sim-preset="event-desktop-nubo" aria-pressed="false">Nubo on the desktop</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <figure id="hero-real-capture" class="capture-frame" hidden><img id="hero-capture-img" width="1280" height="720" alt="Nubo on the Windows desktop"></figure>
+        </div>
+      </div>
+    </section>
+    <section id="features" class="section" aria-labelledby="features-heading">
+      <div class="container">
+        <div class="section-head"><h2 id="features-heading" class="section-title">Make room for what you're working on</h2></div>
+        <div class="features-grid">
+          <article class="card"><h3>Dock to any edge</h3><p>Put Nubo at the top, bottom or either side. It switches to a vertical layout on the sides and folds into a compact island when you need the space.</p></article>
+          <article class="card"><h3>Tasks, notes and quick snippets</h3><p>Set one-time, daily or interval reminders. Save text you reuse and copy it in one click.</p></article>
+          <article class="card"><h3>Claude and Codex</h3><p>See session alerts and plan usage at a glance. Local hooks connect supported coding agents, including Claude Code, Codex and Antigravity.</p></article>
+          <article class="card"><h3>Spotify and media controls</h3><p>Pause, skip or adjust Spotify volume from the island. Turn on synced lyrics when you want them.</p></article>
+          <article class="card"><h3>Make Nubo yours</h3><p>Give each character its own color and accessory, from headphones to seasonal outfits.</p></article>
+          <article class="card"><h3>Privacy on your terms</h3><p>Your tasks, notes and transcripts stay on your device by default. Optional integrations connect to services you enable.</p><a class="inline-link" href="en/privacy.html">Read the privacy policy</a></article>
+        </div>
+      </div>
+    </section>
+    <section class="section" aria-labelledby="screenshots-heading" hidden>
+      <div class="container">
+        <h2 id="screenshots-heading" class="section-title">Nubo in action</h2>
+        <div class="features-grid" data-screenshot-grid>
+          <figure class="capture-frame" data-screenshot="screenshot-top.png" hidden><img alt="Expanded island at the top of Windows" loading="lazy" width="1280" height="720"></figure>
+          <figure class="capture-frame" data-screenshot="screenshot-side.png" hidden><img alt="Nubo docked to the side of the desktop" loading="lazy" width="1280" height="720"></figure>
+          <figure class="capture-frame" data-screenshot="screenshot-lyrics.png" hidden><img alt="Music controls and synced lyrics" loading="lazy" width="1280" height="720"></figure>
+          <figure class="capture-frame" data-screenshot="screenshot-tasks.png" hidden><img alt="Tasks and notes in Nubo" loading="lazy" width="1280" height="720"></figure>
+        </div>
+      </div>
+    </section>
+    <section id="faq" class="section" aria-labelledby="faq-heading">
+      <div class="container">
+        <h2 id="faq-heading" class="section-title">Frequently asked questions</h2>
+        <div class="faq-list">
+          <details class="doc-card"><summary>Is Nubo free?</summary><p>Yes. Nubo is free and open source under the MIT license. Third-party integrations may have their own account requirements or fees.</p></details>
+          <details class="doc-card"><summary>Do I need an account?</summary><p>There is no Nubo account. You can connect optional services using your own accounts or credentials.</p></details>
+          <details class="doc-card"><summary>Where is my data stored?</summary><p>Nubo keeps tasks, notes and transcripts on your computer. The <a class="inline-link" href="en/privacy.html">privacy policy</a> explains when optional features send data to an outside service.</p></details>
+          <details class="doc-card"><summary>What version of Windows do I need?</summary><p>Nubo is available for 64-bit Windows 10 and 11. See <a class="inline-link" href="en/support.html">support</a> for installation and verification instructions.</p></details>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer"><div class="container footer-inner">
+    <a class="brand" href="en/">Nubo</a>
+    <nav class="footer-links" aria-label="Footer links"><a href="https://github.com/RogerOFG/Nubo">GitHub</a><a href="en/support.html">Support</a><a href="en/privacy.html">Privacy</a><a href="./" lang="es" hreflang="es">Español</a></nav>
+    <p>MIT license · Based on <a href="https://github.com/Louis-CFM/coucou">Coucou</a> by Louis Raillé.</p>
+  </div></footer>
+  <script src="js/island-demo.js" defer></script>
+  <script src="js/main.js" defer></script>
+</body>
+</html>

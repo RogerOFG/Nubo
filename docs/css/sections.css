@@ -1,0 +1,472 @@
+/* Section-specific layouts and responsive breakpoints */
+
+/* ── 1. Hero ──────────────────────────────────────────────────────────────── */
+.hero {
+  padding-block: clamp(28px, 4vw, 48px) clamp(48px, 6vw, 80px);
+}
+
+.hero-title {
+  margin-top: 4px;
+  font-size: clamp(1.95rem, 4.2vw, 3.2rem);
+  line-height: 1.07;
+  letter-spacing: -0.032em;
+  font-weight: 750;
+  color: var(--ink);
+  background: linear-gradient(180deg, #ffffff 0%, #f5f6f8 64%, #c4cad8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-wrap: balance;
+}
+
+.hero-subtitle {
+  margin-top: 14px;
+  font-size: clamp(0.98rem, 1.35vw, 1.09rem);
+  line-height: 1.58;
+  color: var(--dim);
+  max-width: 60ch;
+  text-wrap: balance;
+}
+
+.hero-actions {
+  margin-top: 22px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+/* ── 2. Features (6 cards + full-width customizer card) ───────────────────── */
+.features-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.feature-card--wide {
+  grid-column: 1 / -1;
+}
+
+.feature-card--wide > .card-text {
+  max-width: 74ch;
+}
+
+/* ── 3. Integrations ──────────────────────────────────────────────────────── */
+.integrations-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.integrations-grid .card-text {
+  margin-bottom: 16px;
+}
+
+.integration-meta {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--dim-2);
+}
+
+/* ── 4. Visual Island Section ─────────────────────────────────────────────── */
+.island-controls-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 24px;
+}
+
+/* ── 5. Privacy ───────────────────────────────────────────────────────────── */
+.privacy-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.privacy-actions {
+  margin-top: 26px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+/* ── 8. Download & Support ────────────────────────────────────────────────── */
+.cta-box {
+  border-radius: 24px;
+  background:
+    radial-gradient(620px 280px at 50% 0%, rgba(139, 124, 247, 0.16), transparent 72%),
+    var(--card);
+  border: 1px solid var(--border-subtle);
+  padding: clamp(28px, 5vw, 52px);
+  text-align: center;
+  box-shadow: var(--shadow-card);
+}
+
+.cta-box .section-desc {
+  max-width: 60ch;
+  margin-inline: auto;
+}
+
+.cta-buttons {
+  margin-top: 26px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+.cta-sublinks {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 22px;
+  font-size: 14px;
+  color: var(--dim);
+}
+
+/* ── Legal & Support Subpages (privacy.html, support.html) ────────────────── */
+.subpage-hero {
+  padding-block: clamp(36px, 5vw, 60px) clamp(24px, 3vw, 36px);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.breadcrumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--dim);
+  margin-bottom: 14px;
+}
+
+.doc-layout {
+  padding-block: clamp(32px, 5vw, 56px);
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  gap: clamp(24px, 4vw, 48px);
+  align-items: start;
+}
+
+.doc-layout > * {
+  min-width: 0;
+}
+
+.doc-toc {
+  position: sticky;
+  top: calc(var(--header-h) + 20px);
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--card-flat);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--card-inset);
+}
+
+.doc-toc h2 {
+  font-size: 12.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--dim-2);
+  margin-bottom: 10px;
+}
+
+.doc-toc a {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  color: var(--dim);
+  transition: color var(--t-fast) var(--ease-out), background-color var(--t-fast) var(--ease-out);
+}
+
+.doc-toc a:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.doc-toc a:active {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.doc-article {
+  min-width: 0;
+  display: grid;
+  gap: 20px;
+}
+
+.doc-card {
+  min-width: 0;
+  border-radius: var(--radius-card);
+  background: var(--card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--card-inset);
+  padding: clamp(20px, 3vw, 28px);
+}
+
+.doc-card h2 {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 10px;
+}
+
+.doc-card h3 {
+  font-size: 1.02rem;
+  font-weight: 650;
+  color: var(--ink);
+  margin-top: 16px;
+  margin-bottom: 6px;
+}
+
+.doc-card p + p {
+  margin-top: 10px;
+}
+
+.doc-card p,
+.doc-card li {
+  color: var(--dim);
+  font-size: 0.96rem;
+  line-height: 1.65;
+}
+
+.doc-list {
+  margin-top: 10px;
+  display: grid;
+  gap: 8px;
+  padding-left: 18px;
+  list-style: disc;
+}
+
+.code-block {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #07080a;
+  border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+
+/* ── Responsive Breakpoints ───────────────────────────────────────────────── */
+@media (max-width: 1140px) {
+  .nav-links a {
+    padding: 7px 9px;
+    font-size: 13.2px;
+  }
+
+  .header-cta .btn {
+    padding: 7px 13px;
+    font-size: 13px;
+  }
+
+  .brand-version {
+    display: none;
+  }
+}
+
+@media (max-width: 1023px) {
+  .nav-links,
+  .header-cta {
+    display: none;
+  }
+
+  .nav-toggle {
+    display: inline-flex;
+  }
+
+  .brand-version {
+    display: inline-flex;
+  }
+
+  .island-state-grid,
+  .doc-layout,
+  .nubo-lab-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .scenario-label {
+    min-width: 72px;
+  }
+
+  .nubo-lab-stage-col {
+    max-width: 360px;
+    width: 100%;
+    margin-inline: auto;
+  }
+
+  .doc-toc {
+    position: static;
+  }
+
+  .features-grid,
+  .integrations-grid,
+  .privacy-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .feature-card--wide {
+    grid-column: 1 / -1;
+  }
+
+  .gallery-thumbs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .features-grid,
+  .integrations-grid,
+  .privacy-grid,
+  .gallery-thumbs,
+  .nubo-customizer {
+    grid-template-columns: 1fr;
+  }
+
+  .feature-card--wide {
+    grid-column: span 1;
+  }
+
+  .nubo-stage--lg {
+    width: 224px;
+    height: 232px;
+    margin-inline: auto;
+  }
+
+  .nubo-stage--lg canvas {
+    width: 224px;
+    height: 232px;
+  }
+
+  .swatch-row {
+    gap: 2px;
+  }
+
+  .swatch-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .swatch-btn::after {
+    width: 26px;
+    height: 26px;
+  }
+
+  .doc-toc a,
+  .footer-links a {
+    min-height: 44px;
+  }
+
+  .hero-actions .btn,
+  .cta-buttons .btn,
+  .privacy-actions .btn {
+    width: 100%;
+  }
+
+  .scenario-director {
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .scenario-group {
+    width: 100%;
+  }
+
+  .scenario-group + .scenario-group {
+    padding-top: 10px;
+    border-top: 1px solid var(--hairline);
+  }
+
+  .scenario-label {
+    min-width: 100%;
+  }
+
+  .sim-pill,
+  .outfit-btn--icon {
+    min-height: 44px;
+  }
+
+  .sim-pill {
+    padding: 8px 13px;
+    font-size: 13px;
+  }
+
+  .outfit-row--icons {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .island-tabs {
+    width: 100%;
+    border-radius: 16px;
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+
+  .island-tab {
+    width: 100%;
+    text-align: center;
+  }
+
+  .capture-bar > div:last-child {
+    text-align: left !important;
+  }
+
+  .gallery-nav {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .brand-version {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .container {
+    width: min(100% - 24px, var(--container-max));
+  }
+
+  .card {
+    padding: 20px;
+  }
+
+  .btn {
+    white-space: normal;
+    text-align: center;
+    padding: 10px 16px;
+  }
+
+  .faq-trigger {
+    padding: 14px 16px;
+    font-size: 0.96rem;
+  }
+
+  .faq-panel {
+    padding: 0 16px 16px;
+  }
+
+  .gallery-nav-btn {
+    padding: 0 12px;
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 360px) {
+  .outfit-row--icons {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (pointer: coarse) {
+  .sim-pill,
+  .outfit-btn--icon {
+    min-height: 44px;
+  }
+}
