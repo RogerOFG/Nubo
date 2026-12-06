@@ -1,4 +1,4 @@
-name: Microsoft Store release
+name: Microsoft Store MSIX
 
 on:
   release:
@@ -9,7 +9,6 @@ permissions:
   contents: read
 
 env:
-  STORE_PRODUCT_ID: 9MWG0XJP8NCX
   STORE_IDENTITY_NAME: RogerOFG.NuboApp
   STORE_PUBLISHER: CN=CD36AB84-122C-4C3F-AEDE-A671F3C6C73C
 
@@ -56,32 +55,3 @@ jobs:
           path: target/msix/Nubo-Windows-*-x64-store.msix
           if-no-files-found: error
           overwrite: true
-
-  submit:
-    if: github.event_name == 'release'
-    needs: package
-    runs-on: windows-2025
-    timeout-minutes: 30
-    environment: microsoft-store
-    concurrency:
-      group: nubo-microsoft-store
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: nubo-store-msix
-          path: store-package
-      - name: Submit MSIX for certification
-        env:
-          AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
-          AZURE_AD_APPLICATION_CLIENT_ID: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
-          AZURE_AD_APPLICATION_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
-        run: |
-          $packages = @(Get-ChildItem -LiteralPath store-package -File -Filter '*.msix')
-          if ($packages.Count -ne 1) { throw 'Expected exactly one MSIX artifact.' }
-          ./scripts/submit-store-msix.ps1 -PackagePath $packages[0].FullName `
-            -ProductId $env:STORE_PRODUCT_ID -IdentityName $env:STORE_IDENTITY_NAME `
-            -Publisher $env:STORE_PUBLISHER
