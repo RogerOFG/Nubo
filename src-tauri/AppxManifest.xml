@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+         xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+         xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+         xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+         xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+         IgnorableNamespaces="desktop rescap uap uap10">
+  <Identity Name="RogerOFG.Nubo.Dev" Publisher="CN=Nubo Development" Version="0.0.0.0" ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>Nubo</DisplayName>
+    <PublisherDisplayName>Nubo Development</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-US" />
+    <Resource Language="zh-Hans" />
+    <Resource Language="hi" />
+    <Resource Language="es" />
+    <Resource Language="ar" />
+    <Resource Language="fr" />
+    <Resource Language="bn" />
+    <Resource Language="pt-BR" />
+    <Resource Language="ru" />
+    <Resource Language="id" />
+    <Resource Language="de" />
+    <Resource Language="tr" />
+    <Resource Language="ko" />
+    <Resource Language="ja" />
+  </Resources>
+  <Applications>
+    <Application Id="Nubo" Executable="nubo.exe" uap10:RuntimeBehavior="packagedClassicApp" uap10:TrustLevel="mediumIL">
+      <uap:VisualElements DisplayName="Nubo" Description="Nubo is a desktop island for notifications, music, and reminders."
+                          BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png"
+                          Square44x44Logo="Assets\Square44x44Logo.png" />
+      <Extensions>
+        <desktop:Extension Category="windows.startupTask" Executable="nubo.exe" EntryPoint="Windows.FullTrustApplication">
+          <desktop:StartupTask TaskId="NuboStartup" Enabled="false" DisplayName="Nubo" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
