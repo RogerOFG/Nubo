@@ -18,6 +18,7 @@ pub struct AgyRules {
     /// The text inside each `command(...)` rule.
     pub allow: Vec<String>,
     pub deny: Vec<String>,
+    pub automatic_execution: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,7 @@ impl AgyRules {
         Self {
             allow: allow.iter().map(|s| s.to_string()).collect(),
             deny: deny.iter().map(|s| s.to_string()).collect(),
+            automatic_execution: false,
         }
     }
 
@@ -93,10 +95,13 @@ impl AgyRules {
         {
             rules.add_grants(&permissions);
         }
-        if let Some(grants) = read_object(&gemini.join("config").join("config.json"))
-            .and_then(|c| c.get("userSettings")?.get("globalPermissionGrants").filter(|g| g.is_object()).cloned())
-        {
-            rules.add_grants(&grants);
+        if let Some(config) = read_object(&gemini.join("config").join("config.json")) {
+            if let Some(settings) = config.get("userSettings") {
+                rules.automatic_execution = execution_policy(settings).unwrap_or(false);
+                if let Some(grants) = settings.get("globalPermissionGrants") {
+                    rules.add_grants(grants);
+                }
+            }
         }
         let projects_dir = gemini.join("config").join("projects");
         let mut files: Vec<_> = std::fs::read_dir(&projects_dir)
@@ -104,24 +109,46 @@ impl AgyRules {
             .unwrap_or_default();
         files.sort_by(|a, b| a.file_name().cmp(&b.file_name()));
         let mut in_project = false;
+        let mut project_policy = None;
         for file in files {
             let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             if file.extension().and_then(|e| e.to_str()) != Some("json") || name == "outside-of-project.json" {
                 continue;
             }
             let Some(project) = read_object(&file) else { continue };
-            if !project_folders(&project).iter().any(|f| folder_contains(f, cwd)) {
+            let Some(depth) = project_folders(&project).iter()
+                .filter(|folder| folder_contains(folder, cwd))
+                .map(String::len).max() else {
                 continue;
-            }
+            };
             in_project = true;
             rules.add_grants(&project_grants(&project));
+            if let Some(automatic) = project.get("settings").and_then(execution_policy) {
+                if project_policy.is_none_or(|(previous, _)| depth > previous) {
+                    project_policy = Some((depth, automatic));
+                }
+            }
         }
         if !in_project {
             if let Some(outside) = read_object(&projects_dir.join("outside-of-project.json")) {
                 rules.add_grants(&project_grants(&outside));
+                if let Some(automatic) = outside.get("settings").and_then(execution_policy) {
+                    rules.automatic_execution = automatic;
+                }
             }
         }
+        if let Some((_, automatic)) = project_policy {
+            rules.automatic_execution = automatic;
+        }
         rules
+    }
+}
+
+fn execution_policy(settings: &Value) -> Option<bool> {
+    match settings.get("autoExecutionPolicy")?.as_str()? {
+        "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER" => Some(true),
+        "CASCADE_COMMANDS_AUTO_EXECUTION_OFF" => Some(false),
+        _ => None,
     }
 }
 

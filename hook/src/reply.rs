@@ -9,10 +9,10 @@
 use serde_json::{json, Map, Value};
 
 /// The agents whose permission requests the island can answer: Claude Code
-/// (no `--agent`), Codex, Copilot CLI, Muse Code, Claude Desktop and OpenCode. Any
+/// (no `--agent`), Copilot CLI, Muse Code, Claude Desktop and OpenCode. Any
 /// decision for another agent is ignored here too, whatever the app sent.
 pub fn takes_decisions(agent: &str) -> bool {
-    matches!(agent, "" | "codex" | "copilot" | "muse" | "claude-desktop" | "opencode")
+    matches!(agent, "" | "copilot" | "muse" | "claude-desktop" | "opencode")
 }
 
 /// Antigravity's PreToolUse: Antigravity has no permission request and waits for
@@ -63,7 +63,6 @@ pub fn stdout(agent: &str, event: &str, decision: Option<&str>, question: Option
                 None => None,
             }
         }
-        // Claude Code, Claude Desktop and Codex share the documented hookSpecificOutput.
         // Claude Code and Claude Desktop can ask questions.
         "" | "claude-desktop" => decision.and_then(|d| decision_json(d, question)),
         _ => decision.and_then(|d| decision_json(d, None)),
@@ -201,12 +200,15 @@ mod tests {
     fn each_agent_gets_its_own_reply_shape() {
         let allow = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#;
         let deny = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied from Nubo"}}}"#;
-        for agent in ["", "codex", "claude-desktop", "opencode"] {
+        for agent in ["", "claude-desktop", "opencode"] {
             assert_eq!(stdout(agent, "PermissionRequest", Some("allow"), None).unwrap(), allow);
             assert_eq!(stdout(agent, "PermissionRequest", Some("always"), None).unwrap(), allow);
             assert_eq!(stdout(agent, "PermissionRequest", Some("deny"), None).unwrap(), deny);
             assert_eq!(stdout(agent, "PermissionRequest", None, None), None);
             assert_eq!(stdout(agent, "PreToolUse", None, None), None);
+        }
+        for decision in [None, Some("allow"), Some("deny")] {
+            assert_eq!(stdout("codex", "PermissionRequest", decision, None), None);
         }
         // OpenCode shares Claude Code's hookSpecificOutput, and unlike Copilot it
         // is not fail-closed: with no decision it stays silent and OpenCode asks

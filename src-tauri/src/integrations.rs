@@ -129,20 +129,11 @@ pub async fn poll_once(app: AppHandle, id: &str) {
 }
 
 // ── GitLab ───────────────────────────────────────────────────────────────────
-fn gitea_api_base() -> Option<String> {
-    let url = secrets::get("gitea-url")?;
-    let parsed = reqwest::Url::parse(url.trim()).ok()?;
-    if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-        return None;
-    }
-    Some(format!("{}/api/v1", parsed.as_str().trim_end_matches('/')))
-}
-
 async fn poll_gitea(app: AppHandle) {
     if PAUSED.load(Ordering::Relaxed) || !enabled(&app, "integration_gitea") { return; }
-    let (Some(token), Some(base)) = (secrets::get("gitea-token"), gitea_api_base()) else { return };
-    let Ok(http) = reqwest::Client::builder().timeout(TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none()).build() else { return };
+    let Some((instance, token)) = secrets::server_credentials_async("gitea-url").await else { return };
+    let Ok(http) = crate::net::client(&instance, TIMEOUT) else { return };
+    let base = crate::net::join(&instance, "api/v1");
     let user = http.get(format!("{base}/user")).header("Authorization", format!("token {token}")).send().await;
     let Ok(response) = user else { return };
     if !response.status().is_success() {
@@ -390,14 +381,10 @@ fn gitlab_activity(events: &[Value], fetched_at: u64) -> GitHubActivity {
 
 async fn poll_gitlab(app: AppHandle) {
     if PAUSED.load(Ordering::Relaxed) || !enabled(&app, "integration_gitlab") { return; }
-    let Some(token) = secrets::get("gitlab-token") else { return };
-    let instance = secrets::get("gitlab-url").unwrap_or_else(|| "https://gitlab.com".into());
-    let Ok(instance) = reqwest::Url::parse(instance.trim()) else { return };
-    if !matches!(instance.scheme(), "http" | "https") || instance.host_str().is_none() { return; }
+    let Some((instance, token)) = secrets::server_credentials_async("gitlab-url").await else { return };
     let base = instance.as_str().trim_end_matches('/').to_string();
     // PRIVATE-TOKEN must never follow an instance redirect to another server.
-    let Ok(http) = reqwest::Client::builder().timeout(TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none()).build() else { return };
+    let Ok(http) = crate::net::client(&instance, TIMEOUT) else { return };
     let headers = |request: reqwest::RequestBuilder| request.header("PRIVATE-TOKEN", &token);
     let user = headers(http.get(format!("{base}/api/v4/user"))).send().await;
     let Ok(user) = user else { return };
@@ -507,7 +494,7 @@ fn parse_stripe_balance(json: &Value) -> (i64, String) {
 }
 
 async fn poll_stripe(app: AppHandle) {
-    let Some(key) = secrets::get("stripe-api-key") else { return };
+    let Some(key) = secrets::get_async("stripe-api-key").await else { return };
     let auth = format!("Basic {}", crate::claude::base64_for(format!("{key}:").as_bytes()));
     let http = client();
 
@@ -612,7 +599,7 @@ async fn poll_stripe(app: AppHandle) {
 // ── GitHub ────────────────────────────────────────────────────────────────────
 
 async fn poll_github(app: AppHandle) {
-    let Some(token) = secrets::get("github-token") else { return };
+    let Some(token) = secrets::get_async("github-token").await else { return };
     let http = client();
 
     let user = http
@@ -810,7 +797,7 @@ async fn run_github_pulse(app: &AppHandle) -> bool {
     if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
         return false;
     }
-    let Some(token) = secrets::get("github-token") else { return false };
+    let Some(token) = secrets::get_async("github-token").await else { return false };
     let generation = GITHUB.generation.load(Ordering::SeqCst);
     GITHUB.pulse_busy.store(true, Ordering::SeqCst);
     let root = github_graphql(&token, github::PULSE_QUERY, "pulse").await;
@@ -839,7 +826,7 @@ async fn run_github_activity(app: &AppHandle) {
     if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
         return;
     }
-    let Some(token) = secrets::get("github-token") else { return };
+    let Some(token) = secrets::get_async("github-token").await else { return };
     let generation = GITHUB.generation.load(Ordering::SeqCst);
     GITHUB.activity_busy.store(true, Ordering::SeqCst);
     let root = github_graphql(&token, github::ACTIVITY_QUERY, "activity").await;
@@ -926,7 +913,7 @@ pub fn settings_saved(app: &AppHandle, active_integrations: &[String]) {
 // ── Vercel ────────────────────────────────────────────────────────────────────
 
 async fn poll_vercel(app: AppHandle) {
-    let Some(token) = secrets::get("vercel-token") else { return };
+    let Some(token) = secrets::get_async("vercel-token").await else { return };
     let response = client()
         .get("https://api.vercel.com/v6/deployments?limit=5")
         .header("Authorization", format!("Bearer {token}"))
@@ -998,7 +985,7 @@ async fn poll_vercel(app: AppHandle) {
 // ── Resend ────────────────────────────────────────────────────────────────────
 
 async fn poll_resend(app: AppHandle) {
-    let Some(key) = secrets::get("resend-api-key") else { return };
+    let Some(key) = secrets::get_async("resend-api-key").await else { return };
     let response = client()
         .get("https://api.resend.com/emails?limit=100")
         .header("Authorization", format!("Bearer {key}"))
@@ -1055,7 +1042,7 @@ async fn poll_resend(app: AppHandle) {
 // ── Notion ────────────────────────────────────────────────────────────────────
 
 async fn poll_notion(app: AppHandle) {
-    let Some(token) = secrets::get("notion-api-key") else { return };
+    let Some(token) = secrets::get_async("notion-api-key").await else { return };
     let response = client()
         .post("https://api.notion.com/v1/search")
         .header("Authorization", format!("Bearer {token}"))
@@ -1184,15 +1171,7 @@ fn extract_n8n_workflow_name(json: &Value) -> Option<String> {
 }
 
 pub fn n8n_base(raw: &str) -> Result<reqwest::Url, String> {
-    let error = || crate::i18n::t("Use HTTPS for n8n, or HTTP on this computer only.");
-    let url = reqwest::Url::parse(raw.trim()).map_err(|_| error())?;
-    if url.host_str().is_none() || !url.username().is_empty() || url.password().is_some()
-        || url.query().is_some() || url.fragment().is_some()
-        || !(url.scheme() == "https" || url.scheme() == "http" && crate::net::is_loopback_url(&url))
-    {
-        return Err(error());
-    }
-    Ok(url)
+    secrets::server_base(raw).ok_or_else(|| crate::i18n::t("Use HTTPS for n8n, or HTTP on this computer only."))
 }
 
 #[cfg(test)]
@@ -1209,21 +1188,9 @@ async fn poll_n8n(app: AppHandle) {
     if PAUSED.load(Ordering::Relaxed) || !enabled(&app, "integration_n8n") {
         return;
     }
-    let (Some(key), Some(raw_base)) = (secrets::get("n8n-api-key"), secrets::get("n8n-url")) else {
-        return;
-    };
-    let Ok(base) = n8n_base(&raw_base) else {
-        emit(&app, IntegrationUpdate { id: "integration_n8n", data: json!({}),
-            error: Some(crate::i18n::t("Use HTTPS for n8n, or HTTP on this computer only.")), event: None });
-        return;
-    };
+    let Some((base, key)) = secrets::server_credentials_async("n8n-url").await else { return };
     // Reqwest preserves custom headers on redirects, including X-N8N-API-KEY.
-    let mut builder = reqwest::Client::builder().timeout(TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none());
-    if crate::net::is_loopback_url(&base) {
-        builder = builder.no_proxy();
-    }
-    let Ok(http) = builder.build() else { return };
+    let Ok(http) = crate::net::client(&base, TIMEOUT) else { return };
     let base = base.as_str().trim_end_matches('/');
 
     // Same two shapes as the Swift poller: the public API first, then /rest.

@@ -31,7 +31,7 @@ import { updatesSection, updatesListener } from "./updates";
 import { colorDot } from "./colors";
 import { renderDiff, settingsCard, settingsField, statusDot } from "./parts";
 import {
-  LANGUAGES, N_, isRtl, language, onLanguageChange, resolveLanguage, setLanguage, systemLanguages, t, tn,
+  LANGUAGES, N_, isRtl, language, onLanguageChange, resolveLanguage, useLanguage, systemLanguages, t, tn,
 } from "../i18n/i18n";
 
 /** Where secrets.rs keeps the keys on this OS. */
@@ -41,6 +41,7 @@ const KEY_STORE = navigator.userAgent.includes("Windows")
 
 let settings: Settings = { ...DEFAULT_SETTINGS };
 let version = "";
+let packaged = false;
 
 const windowRoot = document.getElementById("hub")!;
 /** Where the Notch page being shown draws its sections. */
@@ -937,6 +938,12 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
     });
 
     const rows = h("div", { style: "display:flex;flex-direction:column;gap:6px;flex:1 1 auto;min-width:0" });
+    const refreshField = new Map<string, (stored: boolean) => void>();
+    const serverToken: Record<string, string> = {
+      "gitlab-url": "gitlab-token",
+      "gitea-url": "gitea-token",
+      "n8n-url": "n8n-api-key",
+    };
     for (const field of def.fields) {
       const input = h("input", {
         type: field.secret ? "password" : "text",
@@ -947,19 +954,26 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
       }) as HTMLInputElement;
       const saveBtn = h("button", { text: t("Save") });
       const dotEl = statusDot(present[field.key] ?? false);
-      const feedback = field.key === "n8n-url" ? h("div", { class: "hint", role: "status" }) : null;
+      const feedback = h("div", { class: "hint", role: "status", hidden: true });
+      const showStored = (stored: boolean) => {
+        present[field.key] = stored;
+        input.placeholder = stored ? CHAT_STRINGS.stored : field.placeholder;
+        dotEl.style.background = stored ? "#22c55e" : "#f4505e";
+      };
+      refreshField.set(field.key, showStored);
       saveBtn.addEventListener("click", async () => {
-        if (feedback) feedback.textContent = "";
+        feedback.hidden = true;
         const value = input.value.trim();
         try {
           await Bridge.secretSet(field.key, value);
-          present[field.key] = value.length > 0;
           input.value = "";
-          input.placeholder = value ? CHAT_STRINGS.stored : field.placeholder;
-          dotEl.style.background = value ? "#22c55e" : "#f4505e";
+          showStored(value.length > 0);
+          const token = serverToken[field.key];
+          if (token) refreshField.get(token)?.((await Bridge.secretPresent(token)) ?? false);
         } catch (error) {
           dotEl.style.background = "#f5a524";
-          if (feedback) feedback.textContent = String(error);
+          feedback.textContent = String(error);
+          feedback.hidden = false;
         }
       });
       rows.append(
@@ -968,7 +982,7 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
           input, saveBtn, dotEl,
         ),
       );
-      if (feedback) rows.append(feedback);
+      rows.append(feedback);
     }
 
     if (def.hint) rows.append(h("div", { class: "hint", text: t(def.hint) }));
@@ -1233,10 +1247,17 @@ function generalSection(): HTMLElement {
     settingsCard(t("System"),
       settingsField(t("Terminal for new sessions"), terminalPick,
         t("Applies when Nubo starts Claude Code. Automatic uses Windows Terminal if available, then PowerShell.")),
-      settingsField(t("Launch at startup"), autostart),
+      packaged
+        ? h("p", { class: "hint", text: t("Manage startup in Windows Settings → Apps → Startup.") })
+        : settingsField(t("Launch at startup"), autostart),
       languageRow(),
     ),
     updatesSection(toggle, version),
+    settingsCard(t("Island tutorial"),
+      h("div", { class: "general-actions" },
+        h("button", { text: t("Replay tutorial"), onclick: () => void Bridge.replayTutorial() }),
+      ),
+    ),
     recapSection(),
   );
 }
@@ -1484,9 +1505,45 @@ function recapSection(): HTMLElement {
     about: t("Counts and project names only — never commands, files or prompts. Kept on this computer for 12 weeks."),
   };
   const feedback = h("span", { class: "hint" });
-  const sw = toggle(true, (v) => { void Bridge.recapSetEnabled(v); });
+  const scheduleFeedback = h("span", { class: "hint", role: "status" });
+  const days = [t("Monday"), t("Tuesday"), t("Wednesday"), t("Thursday"), t("Friday"), t("Saturday"), t("Sunday")];
+  const notificationDay = h("select", {},
+    h("option", { value: "-1", text: t("Off") }),
+    ...days.map((day, index) => h("option", { value: String(index), text: day })),
+  ) as HTMLSelectElement;
+  let historyEnabled = false;
+  let savingSchedule = false;
+  let savedDay = "0";
+  notificationDay.value = savedDay;
+  notificationDay.disabled = true;
+  const sw = toggle(true, (v) => {
+    historyEnabled = v;
+    notificationDay.disabled = !v || savingSchedule;
+    void Bridge.recapSetEnabled(v);
+  });
   void Bridge.recapPrefs().then((prefs) => {
-    if (prefs) setSwitch(sw, prefs.enabled);
+    if (!prefs) return;
+    setSwitch(sw, prefs.enabled);
+    historyEnabled = prefs.enabled;
+    savedDay = String(prefs.notificationDay ?? 0);
+    notificationDay.value = savedDay;
+    notificationDay.disabled = !historyEnabled || savingSchedule;
+  });
+  notificationDay.addEventListener("change", async () => {
+    const selected = notificationDay.value;
+    savingSchedule = true;
+    notificationDay.disabled = true;
+    scheduleFeedback.textContent = "";
+    try {
+      await Bridge.recapSetNotificationDay(Number(selected));
+      savedDay = selected;
+    } catch (error) {
+      notificationDay.value = savedDay;
+      scheduleFeedback.textContent = t("Could not save: {error}", { error: String(error) });
+    } finally {
+      savingSchedule = false;
+      notificationDay.disabled = !historyEnabled;
+    }
   });
   const clearBtn = h("button", {
     class: "danger",
@@ -1503,6 +1560,9 @@ function recapSection(): HTMLElement {
   }) as HTMLButtonElement;
   return settingsCard(T.label,
     settingsField(T.keep, sw, T.about),
+    settingsField(t("Weekly notification"), notificationDay,
+      t("Nubo shows the previous week's recap from 8 am on the selected day. If you're away, it shows it when you return that week.")),
+    scheduleFeedback,
     h("div", { class: "general-actions" }, clearBtn, feedback),
   );
 }
@@ -1517,7 +1577,7 @@ let shortcutsListener: { report(fresh: ShortcutsReport): void; settingsChanged()
  * where it was scrolled to: nothing reloads, nothing is written.
  */
 function applyLanguage() {
-  setLanguage(resolveLanguage(settings.language, systemLanguages()));
+  return useLanguage(resolveLanguage(settings.language, systemLanguages()));
 }
 
 function applyDirection() {
@@ -1532,8 +1592,9 @@ async function main() {
   if (boot) {
     settings = { ...settings, ...boot.settings };
     version = boot.version;
+    packaged = boot.packaged;
   }
-  setLanguage(resolveLanguage(settings.language, systemLanguages()));
+  await applyLanguage();
   applyDirection();
   hub = await startHub(windowRoot, {
     version,

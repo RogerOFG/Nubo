@@ -1,0 +1,66 @@
+.tutorial-card {
+  background: radial-gradient(ellipse at 14% 55%, #282546, transparent 55%), var(--card, #16171a);
+}
+
+.tutorial-stack {
+  gap: 10px;
+  padding: 13px 17px 13px 106px;
+}
+
+.tutorial-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tutorial-progress {
+  color: #b2aafa;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.tutorial-skip {
+  flex: 0 0 auto;
+  font-size: 11px;
+}
+
+.tutorial-stack h2,
+.tutorial-copy {
+  margin: 0;
+}
+
+.tutorial-copy {
+  margin-top: 4px;
+  color: var(--dim-2, #b1b3bc);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.tutorial-example {
+  background: rgba(53, 211, 177, .075);
+  border: 1px solid rgba(53, 211, 177, .28);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.tutorial-example.reminder {
+  background: rgba(139, 128, 250, .09);
+  border-color: rgba(139, 128, 250, .32);
+}
+
+.tutorial-example-label {
+  display: block;
+  font-size: 10px;
+  color: var(--dim-2, #b1b3bc);
+  margin-bottom: 4px;
+}
+
+.tutorial-actions {
+  flex-wrap: wrap;
+}
+
+.dock-lateral .tutorial-stack {
+  padding-inline: 76px 14px;
+}

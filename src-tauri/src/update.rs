@@ -335,6 +335,7 @@ pub struct Status {
     phase: Phase,
     check: CheckState,
     platform: &'static str,
+    managed_by_store: bool,
 }
 
 struct Inner {
@@ -393,6 +394,9 @@ fn save_prefs(prefs: &Prefs) {
 pub fn this_install() -> InstallKind {
     #[cfg(windows)]
     {
+        if crate::platform::is_packaged() {
+            return InstallKind::Manual;
+        }
         let Ok(exe) = std::env::current_exe() else { return InstallKind::Manual };
         let has_uninstaller = exe.parent().is_some_and(|d| d.join("uninstall.exe").is_file());
         let env = |k: &str| std::env::var(k).ok();
@@ -413,6 +417,18 @@ fn can_install(latest: Option<&Release>) -> bool {
 }
 
 pub fn status() -> Status {
+    if crate::platform::is_packaged() {
+        return Status {
+            consent: None,
+            current: current_version().to_string(),
+            latest: None,
+            can_install: false,
+            phase: Phase::Idle,
+            check: CheckState::None,
+            platform: "windows",
+            managed_by_store: true,
+        };
+    }
     let s = state();
     let latest = s.latest.as_ref().filter(|r| is_newer(&r.version, current_version()));
     Status {
@@ -427,6 +443,7 @@ pub fn status() -> Status {
         phase: s.phase.clone(),
         check: s.check,
         platform: if cfg!(windows) { "windows" } else { "linux" },
+        managed_by_store: false,
     }
 }
 
@@ -441,7 +458,9 @@ fn changed(app: &AppHandle) {
 /// island opens it only when nothing else waits there, and says so with
 /// `update_shown`.
 fn offer(app: &AppHandle, kind: &str) {
-    let _ = app.emit_to(WINDOW_LABEL, "update-offer", kind.to_string());
+    if !crate::platform::is_packaged() {
+        let _ = app.emit_to(WINDOW_LABEL, "update-offer", kind.to_string());
+    }
 }
 
 fn set_phase(app: &AppHandle, phase: Phase) {
@@ -454,6 +473,9 @@ fn set_phase(app: &AppHandle, phase: Phase) {
 /// At launch: a first look 30 s in, then every hour (GitHub only every 6 h).
 /// The task sleeps in between: nothing runs while nothing is due.
 pub fn start(app: AppHandle) {
+    if crate::platform::is_packaged() {
+        return;
+    }
     remove_old_downloads();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_TICK).await;
@@ -468,7 +490,9 @@ pub fn start(app: AppHandle) {
 
 async fn tick(app: &AppHandle, launch: bool) {
     // Paused means paused: no call out, no card.
-    if crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed) {
+    if !background_checks_allowed(crate::platform::is_packaged(),
+        crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed))
+    {
         return;
     }
     let (consent, asked_at, last_check) = {
@@ -481,6 +505,18 @@ async fn tick(app: &AppHandle, launch: bool) {
         Some(true) => announce_if_due(app),
         _ => {}
     }
+}
+
+fn background_checks_allowed(packaged: bool, paused: bool) -> bool {
+    !packaged && !paused
+}
+
+#[cfg(test)]
+#[test]
+fn github_background_updates_stay_off_for_msix_or_while_paused() {
+    assert!(!background_checks_allowed(true, false));
+    assert!(!background_checks_allowed(false, true));
+    assert!(background_checks_allowed(false, false));
 }
 
 fn announce_if_due(app: &AppHandle) {
@@ -537,6 +573,9 @@ async fn fetch_latest() -> Result<Option<Release>, String> {
 /// One look at GitHub. `manual`: "Check now" in Settings, which opens the card
 /// when a new version is out.
 pub async fn check(app: &AppHandle, manual: bool) {
+    if crate::platform::is_packaged() {
+        return;
+    }
     {
         let mut s = state();
         if s.busy() || s.check == CheckState::Checking {
@@ -599,6 +638,9 @@ fn remove_old_downloads() {
 
 /// "Update now": downloads, checks and runs the installer, then quits.
 pub fn install(app: &AppHandle) {
+    if crate::platform::is_packaged() {
+        return;
+    }
     let kind = this_install();
     let release = {
         let mut s = state();
@@ -644,15 +686,19 @@ async fn run(app: &AppHandle, release: &Release, kind: InstallKind) -> Result<()
     }
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos()).unwrap_or(0);
     let dir = std::env::temp_dir().join(format!("nubo-update-{}-{nonce}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|_| t("The download failed. Try again, or get the new version on GitHub."))?;
+    tokio::fs::create_dir_all(&dir).await.map_err(|_| t("The download failed. Try again, or get the new version on GitHub."))?;
     let path = dir.join(&asset.name);
 
-    let got = download(app, asset, &path).await.inspect_err(|_| {
-        let _ = std::fs::remove_dir_all(&dir);
-    })?;
+    let got = match download(app, asset, &path).await {
+        Ok(got) => got,
+        Err(error) => {
+            let _ = tokio::fs::remove_dir_all(&dir).await;
+            return Err(error);
+        }
+    };
     set_phase(app, Phase::Verifying);
     if got != expected {
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = tokio::fs::remove_dir_all(&dir).await;
         return Err(t("The download isn't the file GitHub published for this version, so nothing was installed."));
     }
 
@@ -669,7 +715,7 @@ async fn run(app: &AppHandle, release: &Release, kind: InstallKind) -> Result<()
 /// Streams the asset to `path` from GitHub only, hashing as it comes, with the
 /// progress on the card. Returns the SHA-256 of exactly `asset.size` bytes.
 async fn download(app: &AppHandle, asset: &Asset, path: &Path) -> Result<String, String> {
-    use std::io::Write;
+    use tokio::io::AsyncWriteExt;
     let failed = || t("The download failed. Try again, or get the new version on GitHub.");
     if !allowed_url(&asset.url) {
         return Err(failed());
@@ -683,7 +729,7 @@ async fn download(app: &AppHandle, asset: &Asset, path: &Path) -> Result<String,
     if response.status().as_u16() != 200 || response.url().scheme() != "https" || !allowed_host(response.url().host_str()) {
         return Err(failed());
     }
-    let mut out = std::fs::File::create(path).map_err(|_| failed())?;
+    let mut out = tokio::fs::File::create(path).await.map_err(|_| failed())?;
     let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
     let mut got: u64 = 0;
     let mut last_emit = std::time::Instant::now();
@@ -693,14 +739,14 @@ async fn download(app: &AppHandle, asset: &Asset, path: &Path) -> Result<String,
             return Err(t("The download isn't the file GitHub published for this version, so nothing was installed."));
         }
         // Defender holding or removing the file shows up here.
-        out.write_all(&chunk).map_err(|_| t("Windows blocked the installer. Get the new version from its release page instead."))?;
+        out.write_all(&chunk).await.map_err(|_| t("Windows blocked the installer. Get the new version from its release page instead."))?;
         hash.update(&chunk);
         if last_emit.elapsed() > Duration::from_millis(250) {
             last_emit = std::time::Instant::now();
             set_phase(app, Phase::Downloading { fraction: got as f64 / asset.size as f64 });
         }
     }
-    out.flush().map_err(|_| failed())?;
+    out.flush().await.map_err(|_| failed())?;
     drop(out);
     if got != asset.size {
         return Err(failed());
@@ -718,6 +764,9 @@ pub fn update_status() -> Status {
 /// The island's question, or Settings' toggle.
 #[tauri::command]
 pub fn update_set_consent(app: AppHandle, allowed: bool) {
+    if crate::platform::is_packaged() {
+        return;
+    }
     {
         let mut s = state();
         s.prefs.consent = Some(allowed);
@@ -740,6 +789,9 @@ pub async fn update_check(app: AppHandle) -> Status {
 /// coming back, the announced version a day before it is announced again.
 #[tauri::command]
 pub fn update_shown(kind: String) {
+    if crate::platform::is_packaged() {
+        return;
+    }
     let mut s = state();
     match kind.as_str() {
         "ask" => s.prefs.asked_at = Some(now()),

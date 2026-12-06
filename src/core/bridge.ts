@@ -34,6 +34,9 @@ export interface BootInfo {
   screen: { x: number; y: number; width: number; height: number; scale: number };
   version: string;
   hookPath: string;
+  packaged: boolean;
+  paused?: boolean;
+  tutorialPending?: boolean;
   /** False where the OS has no global cursor (Wayland): see Island.followPageCursor. */
   cursorPoll: boolean;
 }
@@ -222,6 +225,7 @@ export const Bridge = {
   /** Folds the window to `width`×`height` (the closed island) or grows it back to the panel. */
   setCollapsed: (collapsed: boolean, width?: number, height?: number) =>
     call<void>("set_collapsed", { collapsed, width: width ?? null, height: height ?? null }),
+  setIslandEconomy: (low: boolean) => call<void>("set_island_economy", { low }),
 
   /**
    * Pushes the island shape in window coordinates. Rust flips click-through from
@@ -295,7 +299,10 @@ export const Bridge = {
 
   quit: () => call<void>("quit_app"),
 
-  openSettingsWindow: () => call<void>("open_settings_window"),
+  openSettingsWindow: (page?: "general" | "agents" | "integrations") =>
+    call<void>("open_settings_window", { page: page ?? null }),
+  finishTutorial: () => call<void>("finish_tutorial"),
+  replayTutorial: () => call<void>("replay_tutorial"),
 
   /** Writes to %LOCALAPPDATA%\Nubo\nubo.log, next to the Rust lines. */
   log: (message: string) => call<void>("log_line", { message }),
@@ -456,6 +463,7 @@ export const Bridge = {
   recapPrefs: () => call<RecapPrefs>("recap_prefs"),
   recapSetEnabled: (enabled: boolean) => call<void>("recap_set_enabled", { enabled }),
   recapSetHideProjects: (hide: boolean) => call<void>("recap_set_hide_projects", { hide }),
+  recapSetNotificationDay: (day: number) => callOrThrow<void>("recap_set_notification_day", { day }),
   /** `week` is the Monday (YYYY-MM-DD) the recap opened on its own for. */
   recapMarkShown: (week: string) => call<void>("recap_mark_shown", { week }),
   recapClear: () => call<void>("recap_clear"),

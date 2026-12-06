@@ -26,6 +26,7 @@ export type IslandViewName =
   | "wardrobe"
   | "update"
   | "whatsNew"
+  | "tutorial"
   | "launch"
   | "snippets"
   | "tasks";
@@ -93,10 +94,8 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
   note: { height: 160, botX: 60, botY: null, botDiameter: 50, agentMode: "column" },
   settings: { height: 160, botX: 54, botY: null, botDiameter: 46, agentMode: "none" },
   greeting: { height: 150, botX: 320, botY: 90, botDiameter: 0, agentMode: "none" },
-  // Mac: 160. The extra 24 hold the two lines with top agent, project, busiest
-  // day, longest session, permissions and questions, which the Mac card leaves
-  // to the shared image.
-  recap: { height: 184, botX: 62, botY: null, botDiameter: 58, agentMode: "column" },
+  // The counters and the detail grid need room above the share and close actions.
+  recap: { height: 280, botX: 62, botY: null, botDiameter: 58, agentMode: "column" },
   wardrobe: { height: 160, botX: 68, botY: null, botDiameter: 58, agentMode: "none" },
   // New version: Nubo on the left, the version and Update now (Mac: .update).
   update: { height: 160, botX: 62, botY: null, botDiameter: 58, agentMode: "none" },
@@ -104,6 +103,7 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
   // Taller than a card, for two rows of items with their line (and, on the
   // second step, the Botan line under the thanks).
   whatsNew: { height: 248, botX: 62, botY: null, botDiameter: 58, agentMode: "none" },
+  tutorial: { height: 224, botX: 57, botY: null, botDiameter: 52, agentMode: "none" },
   // A new Claude Code session: Nubo on the left, the project and the prompt (Mac: .launch).
   launch: { height: 160, botX: 58, botY: null, botDiameter: 52, agentMode: "none" },
   // Quick texts: Nubo on the left, the chips (and their editor) to his right.

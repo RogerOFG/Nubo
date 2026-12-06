@@ -299,12 +299,17 @@ fn find_rollout(root: &std::path::Path, hint: &std::path::Path, session: &str) -
 /// internal result shape, and only if there is no saved rollout for the ID.
 pub fn ignore_hook(payload: &Value) -> bool {
     let event = payload["hook_event_name"].as_str().unwrap_or_default();
+    // Legacy installations may still send this pre-routing event. Close the
+    // relay without a decision so Codex can pick its own reviewer immediately.
+    if event == "PermissionRequest" {
+        return true;
+    }
     let session = payload["session_id"].as_str().unwrap_or_default();
     let path = payload["transcript_path"].as_str().unwrap_or_default();
     if is_guardian(path, session) {
         return true;
     }
-    if event == "PermissionRequest" || !path.is_empty() {
+    if !path.is_empty() {
         return false;
     }
     let without_transcript = payload.get("transcript_path").is_some_and(|value| {
@@ -341,7 +346,7 @@ fn codex_ignores_unpersisted_internal_alerts() {
     assert!(!ignore_hook(&ordinary));
     ordinary["hook_event_name"] = json!("PermissionRequest");
     ordinary["transcript_path"] = Value::Null;
-    assert!(!ignore_hook(&ordinary));
+    assert!(ignore_hook(&ordinary));
     assert!(!is_suggestions_result(r#"{"suggestions": [], "answer": "Done"}"#));
 }
 

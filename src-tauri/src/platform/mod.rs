@@ -5,6 +5,11 @@
 
 use std::path::PathBuf;
 
+#[cfg(not(windows))]
+pub fn is_packaged() -> bool {
+    false
+}
+
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]

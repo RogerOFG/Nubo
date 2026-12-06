@@ -28,6 +28,8 @@ export interface RecapDecision {
 export interface RecapPrefs {
   enabled: boolean;
   hideProjects: boolean;
+  /** Monday = 0, Sunday = 6, or -1 for manual only. */
+  notificationDay?: number;
   /** Monday (YYYY-MM-DD) of the week the recap last opened on its own. */
   lastShownWeek: string;
 }
@@ -58,7 +60,7 @@ export interface WeeklySummary {
   longestSessionMinutes: number;
 }
 
-export const DEFAULT_PREFS: RecapPrefs = { enabled: true, hideProjects: false, lastShownWeek: "" };
+export const DEFAULT_PREFS: RecapPrefs = { enabled: true, hideProjects: false, notificationDay: 0, lastShownWeek: "" };
 
 // ── Weeks (ISO 8601: Monday to Sunday, local time) ────────────────────────────
 
@@ -84,11 +86,15 @@ export function dayKey(d: Date): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-/** The Monday recap opens on its own once per week, from 8 am on. */
+/** The recap is eligible from 8 am on the chosen day until the week ends. */
 export const RECAP_HOUR = 8;
 
-export function shouldAutoShow(now: Date, lastShownWeek: string): boolean {
-  return now.getDay() === 1 && now.getHours() >= RECAP_HOUR && dayKey(mondayOf(now)) !== lastShownWeek;
+export function shouldAutoShow(now: Date, lastShownWeek: string, notificationDay = 0): boolean {
+  if (!Number.isInteger(notificationDay) || notificationDay < 0 || notificationDay > 6) return false;
+  const monday = mondayOf(now);
+  const due = addDays(monday, notificationDay);
+  due.setHours(RECAP_HOUR);
+  return now >= due && dayKey(monday) !== lastShownWeek;
 }
 
 // ── Aggregation ───────────────────────────────────────────────────────────────

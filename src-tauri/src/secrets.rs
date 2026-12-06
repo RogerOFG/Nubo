@@ -63,6 +63,11 @@ pub fn get(key: &str) -> Option<String> {
     }
 }
 
+/// The platform credential store may block on the OS or Secret Service.
+pub async fn get_async(key: &'static str) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || get(key)).await.ok().flatten()
+}
+
 pub fn set(key: &str, value: &str) -> Result<(), String> {
     let entry = entry(key).ok_or_else(|| format!("unknown key {key}"))?;
     if value.is_empty() {
@@ -91,6 +96,91 @@ pub fn present(key: &str) -> bool {
         return known;
     }
     get(key).is_some()
+}
+
+const SERVER_KEYS: [(&str, &str, Option<&str>); 3] = [
+    ("gitlab-url", "gitlab-token", Some("https://gitlab.com")),
+    ("gitea-url", "gitea-token", None),
+    ("n8n-url", "n8n-api-key", None),
+];
+static SERVER_CREDENTIALS: Mutex<()> = Mutex::new(());
+const SERVER_TOKEN_PREFIX: &str = "nubo-server-token-v1:";
+
+pub fn server_base(raw: &str) -> Option<reqwest::Url> {
+    let url = reqwest::Url::parse(raw.trim()).ok()?;
+    let local = url.host_str().is_some_and(|host| {
+        host == "localhost" || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+    });
+    (url.host_str().is_some() && url.username().is_empty() && url.password().is_none()
+        && url.query().is_none() && url.fragment().is_none()
+        && (url.scheme() == "https" || url.scheme() == "http" && local)).then_some(url)
+}
+
+fn saved_base(url_key: &str, default: Option<&str>) -> Option<reqwest::Url> {
+    server_base(&get(url_key).or_else(|| default.map(str::to_string))?)
+}
+
+fn same_base(a: &reqwest::Url, b: &reqwest::Url) -> bool {
+    a.as_str().trim_end_matches('/') == b.as_str().trim_end_matches('/')
+}
+
+#[cfg(test)]
+#[test]
+fn integration_servers_keep_their_security_boundary() {
+    let base = server_base("https://git.example/team").unwrap();
+    assert!(same_base(&base, &server_base("https://git.example/team/").unwrap()));
+    assert!(!same_base(&base, &server_base("https://git.example/other").unwrap()));
+    assert!(!same_base(&base, &server_base("https://other.example/team").unwrap()));
+    assert!(server_base("http://[::1]:3000/").is_some());
+    assert!(server_base("http://git.example/team").is_none());
+    assert!(server_base("http://0.0.0.0:3000/").is_none());
+}
+
+fn store_server_token(key: &str, base: &reqwest::Url, token: &str) -> Result<(), String> {
+    let record = serde_json::to_string(&(base.as_str(), token)).map_err(|e| e.to_string())?;
+    set(key, &format!("{SERVER_TOKEN_PREFIX}{record}"))
+}
+
+pub fn server_credentials(url_key: &str) -> Option<(reqwest::Url, String)> {
+    let _guard = SERVER_CREDENTIALS.lock().unwrap();
+    let (_, token_key, default) = SERVER_KEYS.into_iter().find(|(url, _, _)| *url == url_key)?;
+    let base = saved_base(url_key, default)?;
+    let value = get(token_key)?;
+    if let Some(record) = value.strip_prefix(SERVER_TOKEN_PREFIX) {
+        let (bound, token): (String, String) = serde_json::from_str(record).ok()?;
+        return same_base(&base, &server_base(&bound)?).then_some((base, token));
+    }
+    // Bind existing tokens to the saved address before their first use.
+    store_server_token(token_key, &base, &value).ok()?;
+    Some((base, value))
+}
+
+pub async fn server_credentials_async(url_key: &'static str) -> Option<(reqwest::Url, String)> {
+    tauri::async_runtime::spawn_blocking(move || server_credentials(url_key)).await.ok().flatten()
+}
+
+pub fn write_from_settings(key: &str, value: &str) -> Result<(), String> {
+    let _guard = SERVER_CREDENTIALS.lock().unwrap();
+    for (url_key, token_key, default) in SERVER_KEYS {
+        if key == url_key {
+            let next = if value.trim().is_empty() {
+                default.and_then(server_base)
+            } else {
+                Some(server_base(value).ok_or("Use HTTPS for remote servers, or HTTP on this computer.")?)
+            };
+            let previous = saved_base(url_key, default);
+            if !matches!((&previous, &next), (Some(a), Some(b)) if same_base(a, b)) {
+                clear(token_key)?;
+            }
+            return if value.trim().is_empty() { clear(key) } else { set(key, value.trim()) };
+        }
+        if key == token_key && !value.is_empty() {
+            let base = saved_base(url_key, default).ok_or("Set a valid server address before saving its credential.")?;
+            return store_server_token(key, &base, value);
+        }
+    }
+    if value.is_empty() { clear(key) } else { set(key, value) }
 }
 
 /// Looks every key up once, off the main thread, so the settings open on known answers.
@@ -122,6 +212,7 @@ pub const INTERNAL_KEYS: &[&str] = &[
     // the webhook's signing secret: set from Settings through whatsapp_save_gateway, read by Rust only.
     "whatsapp-url",
     "whatsapp-api-key",
+    "whatsapp-managed-gowa-auth",
     "whatsapp-webhook-secret",
 ];
 

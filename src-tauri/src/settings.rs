@@ -127,6 +127,8 @@ pub struct Settings {
     /// (agy_approvals.rs). Off by default; owned by the Rust side like `phone_link`, so
     /// what a webview sends back is ignored. The Mac's key is the same.
     pub agy_approvals_enabled: bool,
+    /// None for settings saved before the tutorial was introduced.
+    pub tutorial_pending: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -204,6 +206,7 @@ impl Default for Settings {
             show_clock: false,
             closed_island: "nubo".into(),
             agy_approvals_enabled: false,
+            tutorial_pending: None,
         }
     }
 }
@@ -216,6 +219,36 @@ pub fn hook_exe_path() -> PathBuf {
 
 fn settings_path() -> PathBuf {
     config_dir().join("settings.json")
+}
+
+pub fn load_at_launch() -> Settings {
+    load_with_tutorial(&settings_path())
+}
+
+fn load_with_tutorial(path: &Path) -> Settings {
+    let fresh_install = matches!(path.try_exists(), Ok(false));
+    let mut settings = load_from(path);
+    settings.tutorial_pending.get_or_insert(fresh_install);
+    settings
+}
+
+#[cfg(test)]
+#[test]
+fn tutorial_launch_distinguishes_new_existing_and_finished_profiles() {
+    let folder = std::env::temp_dir().join(format!("nubo-tutorial-{}", crate::flow::text::new_id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("settings.json");
+    let fresh = load_with_tutorial(&path);
+    assert_eq!(fresh.tutorial_pending, Some(true));
+    save_to(&path, &fresh).unwrap();
+    assert_eq!(load_with_tutorial(&path).tutorial_pending, Some(true));
+    let finished = Settings { tutorial_pending: Some(false), ..fresh };
+    save_to(&path, &finished).unwrap();
+    assert_eq!(load_with_tutorial(&path).tutorial_pending, Some(false));
+    std::fs::write(&path, "{}").unwrap();
+    assert_eq!(load_with_tutorial(&path).tutorial_pending, Some(false));
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_dir(folder);
 }
 
 pub fn load() -> Settings {
@@ -518,7 +551,8 @@ mod tests {
   "phoneRelayUrl": "wss://relay.example.workers.dev",
   "showClock": true,
   "closedIsland": "music",
-  "agyApprovalsEnabled": true
+  "agyApprovalsEnabled": true,
+  "tutorialPending": true
 }"##;
 
     fn custom() -> Value {
@@ -1063,6 +1097,7 @@ mod tests {
                 "showClock",
                 "closedIsland",
                 "agyApprovalsEnabled",
+                "tutorialPending",
             ]
         );
         let _ = std::fs::remove_dir_all(&dir);

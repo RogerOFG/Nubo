@@ -5,7 +5,9 @@
 // hostile server (a local model address can point anywhere) cannot make the
 // app hold an unbounded amount of memory.
 
+use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use reqwest::Url;
@@ -112,13 +114,29 @@ pub fn anthropic_endpoint(raw: &str) -> Result<Url, String> {
 /// A client for `url`: requests to this machine skip any system proxy, which
 /// would otherwise see (and usually fail) a loopback address.
 pub fn client(url: &Url, timeout: Duration) -> Result<reqwest::Client, String> {
+    type Profile = (bool, Duration);
+    static CLIENTS: Mutex<VecDeque<(Profile, reqwest::Client)>> = Mutex::new(VecDeque::new());
+    let profile = (is_loopback_url(url), timeout);
+    let mut clients = CLIENTS.lock().unwrap();
+    if let Some(index) = clients.iter().position(|(key, _)| *key == profile) {
+        let entry = clients.remove(index).unwrap();
+        let client = entry.1.clone();
+        clients.push_back(entry);
+        return Ok(client);
+    }
     let mut builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10).min(timeout))
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout);
-    if is_loopback_url(url) {
+    if profile.0 {
         builder = builder.no_proxy();
     }
-    builder.build().map_err(|e| e.to_string())
+    let client = builder.build().map_err(|e| e.to_string())?;
+    if clients.len() == 16 {
+        clients.pop_front();
+    }
+    clients.push_back((profile, client.clone()));
+    Ok(client)
 }
 
 /// The body of `response`, refused past `limit` bytes.

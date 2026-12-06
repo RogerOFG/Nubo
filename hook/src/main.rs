@@ -235,6 +235,11 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
         .unwrap_or_else(|| args.event.clone());
     normalize::fields(map, env);
     let name = normalize::refine(normalize::event(&raw_event), map);
+    // An already-open Codex session may still invoke our removed permission
+    // hook. Return silently so Codex can choose its own reviewer.
+    if args.agent == "codex" && name == "PermissionRequest" {
+        return None;
+    }
     map.insert("hook_event_name".into(), Value::String(name.clone()));
 
     for field in DROPPED_FIELDS {
@@ -474,6 +479,13 @@ mod tests {
         assert_eq!(agent_tag("gemini", &desktop).as_deref(), Some("gemini"));
         assert_eq!(agent_tag("", &env_of(&[("CLAUDE_CODE_ENTRYPOINT", "cli")])), None);
         assert_eq!(agent_tag("", &env_of(&[])), None);
+    }
+
+    #[test]
+    fn legacy_codex_permission_requests_are_not_forwarded() {
+        let args = Args { agent: "codex".into(), event: String::new() };
+        let raw = br#"{"hook_event_name":"PermissionRequest","tool_name":"Bash"}"#;
+        assert!(prepare(raw, &args, &|_| None, "").is_none());
     }
 
     #[test]

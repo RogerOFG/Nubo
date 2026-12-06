@@ -10,7 +10,7 @@ import { Bridge, onEvent, reloadOnResume } from "../core/bridge";
 import { FlowBridge, clock, type PillState } from "../core/flow";
 import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../nubo/engine";
-import { resolveLanguage, setLanguage, systemLanguages, t } from "../i18n/i18n";
+import { resolveLanguage, useLanguage, systemLanguages, t } from "../i18n/i18n";
 import { HUB_ICONS, keyLabel } from "../hub/ui";
 
 const RESTING_LENGTH = 44;
@@ -515,7 +515,7 @@ async function say(s: Say) {
 async function main() {
   reloadOnResume();
   const boot = await Bridge.boot();
-  setLanguage(resolveLanguage(boot?.settings.language, systemLanguages()));
+  await useLanguage(resolveLanguage(boot?.settings.language, systemLanguages()));
   const status = await FlowBridge.status();
   if (status) platform = status.platform;
   state = (await FlowBridge.pillState()) ?? state;
@@ -545,8 +545,9 @@ async function main() {
   });
   void onEvent<Say>("voice-say", (s) => void say(s));
   void onEvent<Settings>("settings-changed", (s) => {
-    setLanguage(resolveLanguage(s.language, systemLanguages()));
-    render();
+    void useLanguage(resolveLanguage(s.language, systemLanguages())).then((changed) => {
+      if (changed) render();
+    });
   });
 }
 

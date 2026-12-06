@@ -12,9 +12,21 @@ pub struct Pages {
 
 /// Cuts `pdf` into `dir/p1.pdf`, `dir/p2.pdf`…
 pub fn split(pdf: &Path, dir: &Path) -> Result<Pages, String> {
-    let doc = lopdf::Document::load(pdf).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    use std::io::Read;
+    const MAX_BYTES: u64 = 25 * 1024 * 1024;
+    const MAX_PAGES: usize = 200;
+    let mut bytes = Vec::new();
+    std::fs::File::open(pdf).and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err("PDF exceeds 25 MiB".into());
+    }
+    let doc = lopdf::Document::load_mem(&bytes).map_err(|e| e.to_string())?;
     let numbers: Vec<u32> = doc.get_pages().keys().copied().collect();
+    if numbers.len() > MAX_PAGES {
+        return Err("PDF exceeds 200 pages".into());
+    }
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let mut files = Vec::new();
     let mut texts = Vec::new();
     for &n in &numbers {

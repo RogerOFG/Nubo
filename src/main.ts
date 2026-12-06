@@ -18,11 +18,12 @@ import { SPOTIFY_ID } from "./core/spotify";
 import { Recap } from "./recap/recap";
 import { Updates } from "./island/update";
 import { WhatsNew } from "./whats-new/controller";
-import { onLanguageChange, resolveLanguage, setLanguage, systemLanguages } from "./i18n/i18n";
+import { Tutorial } from "./island/tutorial";
+import { onLanguageChange, resolveLanguage, useLanguage, systemLanguages } from "./i18n/i18n";
 
 /** Shows the language Settings asks for ("" = the system's, when Nubo has it). */
 function applyLanguage() {
-  setLanguage(resolveLanguage(State.settings.language, systemLanguages()));
+  return useLanguage(resolveLanguage(State.settings.language, systemLanguages()));
 }
 
 async function main() {
@@ -50,12 +51,13 @@ async function main() {
   const boot = await Bridge.boot();
   if (boot) {
     State.settings = { ...State.settings, ...boot.settings };
+    State.paused = boot.paused ?? false;
   }
   // A language change redraws the island in place: the texts given as tl(…)
   // relabel themselves (views/dom.ts) and the views redraw the rest on this
   // sync. Nothing is rebuilt, so tasks, steps and the chat stay as they are.
   onLanguageChange(() => State.notify());
-  applyLanguage();
+  await applyLanguage();
   // Rust shows the tray and its errors in the same language as the webview.
   void Bridge.setSystemLanguages(systemLanguages());
   island.applySettings();
@@ -73,6 +75,7 @@ async function main() {
     if (State.paused === on) return;
     State.paused = on;
     void Bridge.setPaused(on);
+    State.notify();
   };
 
   await onEvent<string>("tray", (what) => {
@@ -113,7 +116,7 @@ async function main() {
 
   await onEvent<{ edge: IslandEdge; anchor: number }>("island-frame", (frame) => island.setDockFrame(frame));
   await onEvent<[IslandEdge, number] | null>("island-move-preview", (preview) => island.previewDock(preview));
-  await onEvent<boolean>("island-move-end", (clicked) => island.finishDockMove(clicked));
+  await onEvent<boolean>("island-move-end", (clicked) => island.finishDockMove(clicked, true));
   void Bridge.reposition();
 
   await onEvent<null>("screen-changed", async () => {
@@ -156,14 +159,15 @@ async function main() {
 
   // The settings window writes preferences; apply them here without a restart.
   await onEvent<Settings>("settings-changed", (s) => {
-    const previousMain = State.mainPillId;
-    // Wardrobe saves are acknowledged separately. Other windows may have emitted an older snapshot.
-    State.settings = { ...State.settings, ...s, pillOutfits: State.settings.pillOutfits };
-    applyLanguage();
-    island.applySettings();
-    State.loadIntegrationTasks();
-    // A new main tool comes to the front, as on macOS.
-    if (State.mainPillId !== previousMain) State.setFocus(State.mainPillId);
+    State.batch(() => {
+      const previousMain = State.mainPillId;
+      // Wardrobe saves are acknowledged separately; this snapshot may be older.
+      State.settings = { ...State.settings, ...s, pillOutfits: State.settings.pillOutfits };
+      island.applySettings();
+      State.loadIntegrationTasks();
+      if (State.mainPillId !== previousMain) State.setFocus(State.mainPillId);
+    });
+    void applyLanguage();
     void refreshConfigured();
   });
 
@@ -178,11 +182,11 @@ async function main() {
   // New versions: Rust offers the card, the island opens it when nothing else waits.
   await Updates.register(island);
   // Rust may have read Spotify before this page listened: ask once.
-  if (State.settings.activeIntegrations.includes(SPOTIFY_ID)) {
+  if (!State.paused && State.settings.activeIntegrations.includes(SPOTIFY_ID)) {
     void Bridge.spotifyRefresh().then((s) => s && applySpotify(island, s));
   }
 
-  // Monday recap: app start (greeting over), an agent starting work, waking up.
+  // Check both on activity and while idle so an already running app can notify.
   const checkRecap = () => void Recap.check(island);
   // What's new, once after an update: when the greeting is over, or a few
   // seconds in when there is no greeting (the card waits for a quiet island).
@@ -194,8 +198,28 @@ async function main() {
   window.setTimeout(whatsNew, 8000);
   island.onWake = checkRecap;
   await onEvent<null>("recap-check", checkRecap);
+  if (IS_TAURI) window.setInterval(checkRecap, 60_000);
 
+  let tutorialCheckQueued = false;
+  const tryTutorial = () => {
+    if (tutorialCheckQueued || !Tutorial.requested) return;
+    tutorialCheckQueued = true;
+    queueMicrotask(() => {
+      tutorialCheckQueued = false;
+      Tutorial.tryOpen(island);
+    });
+  };
+  State.subscribe(tryTutorial);
+  await onEvent("tutorial-replay", () => {
+    Tutorial.request();
+    setPaused(false);
+    tryTutorial();
+  });
+  if (boot?.tutorialPending || (!IS_TAURI && new URLSearchParams(window.location.search).has("tutorial"))) {
+    Tutorial.request();
+  }
   island.launch();
+  tryTutorial();
 
   // In a plain browser there is no wake strip behind the cursor: make the whole
   // page wake the island so the visuals can be checked with `npm run dev`.

@@ -587,11 +587,14 @@ async fn save_attachments(m: &Message, only: Option<&str>) -> Vec<String> {
     }
 }
 
-fn expand(path: &str) -> String {
-    match path.strip_prefix('~') {
-        Some(rest) => format!("{}{}", crate::platform::home_dir().to_string_lossy(), rest),
-        None => path.to_string(),
+fn dropped_mail_file(path: &str) -> Option<String> {
+    let inbox = crate::files::inbox_dir();
+    let canonical_inbox = inbox.canonicalize().ok()?;
+    let file = std::path::Path::new(path).canonicalize().ok()?;
+    if file.parent() != Some(canonical_inbox.as_path()) || !file.is_file() {
+        return None;
     }
+    Some(inbox.join(file.file_name()?).to_string_lossy().into_owned())
 }
 
 async fn prepare(plan: Plan) -> PlanRun {
@@ -617,9 +620,11 @@ async fn prepare(plan: Plan) -> PlanRun {
                     run.replies.push((m, body));
                 }
             }
-            Step::SaveAttachments(n, folder) => {
+            Step::SaveAttachments(n) => {
                 if let Some(m) = message(n, &mut run) {
-                    run.saves.push((m, expand(&folder)));
+                    let folder = crate::settings::local_dir().join("mail-attachments").join(new_id());
+                    let folder = folder.to_string_lossy().into_owned();
+                    run.saves.push((m, folder));
                 }
             }
             Step::Send(out) => {
@@ -627,13 +632,17 @@ async fn prepare(plan: Plan) -> PlanRun {
                 if let Some(m) = out.attachments_from.and_then(|n| message(n, &mut run)) {
                     files.extend(save_attachments(&m, None).await);
                 }
+                let mut missing = false;
                 for f in &out.files {
-                    let p = expand(f);
-                    if std::path::Path::new(&p).is_file() {
+                    if let Some(p) = dropped_mail_file(f) {
                         files.push(p);
                     } else {
                         run.notes.push(PlanNote { kind: "fileMissing", value: f.clone() });
+                        missing = true;
                     }
+                }
+                if missing {
+                    continue;
                 }
                 let bad = out.to.iter().chain(&out.cc).any(|a| !plan::valid_address(a));
                 run.mails.push(PreparedMail {
@@ -658,8 +667,7 @@ async fn prepare_merge(merge: plan::Merge, source: Option<Message>, run: &mut Pl
     // The PDF: a file on this computer, or one of a message's attachments.
     let mut pdf: Option<String> = None;
     if let Some(file) = &merge.file {
-        let p = expand(file);
-        if std::path::Path::new(&p).is_file() {
+        if let Some(p) = dropped_mail_file(file) {
             pdf = Some(p);
         } else {
             run.notes.push(PlanNote { kind: "fileMissing", value: file.clone() });
@@ -675,6 +683,9 @@ async fn prepare_merge(merge: plan::Merge, source: Option<Message>, run: &mut Pl
         if pdf.is_none() {
             run.notes.push(PlanNote { kind: "noPdf", value: String::new() });
         }
+    }
+    if pdf.is_none() && (merge.file.is_some() || merge.from_message.is_some()) {
+        return;
     }
     let mut pages = pdf::Pages { files: Vec::new(), texts: Vec::new() };
     if let (Some(path), true) = (&pdf, merge.split_pages) {

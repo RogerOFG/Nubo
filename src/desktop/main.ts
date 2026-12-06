@@ -3,9 +3,8 @@
 // DesktopBotView + the mouse half of DesktopNuboController (DesktopNubo.swift).
 //
 // What he shows comes from the island (DESKTOP_EVENTS.state), where he is from
-// Rust. The page draws only while the window is on screen, at 30 fps awake
-// like the Mac, and a few frames a second asleep — with no cursor polling at
-// all while he sleeps.
+// Rust. The page draws at up to 30 fps while Nubo is awake and holds the last
+// pose while asleep or paused, without polling the cursor during sleep.
 
 import { Bridge, emitToWindow, onEvent, reloadOnResume, type DesktopMode } from "../core/bridge";
 import type { BotEmoteName } from "../core/layout";
@@ -26,9 +25,7 @@ const ISLAND = "island";
  */
 const DRAW_W = PANEL_SIZE * 0.8;
 const SIDE = (PANEL_SIZE - DRAW_W) / 2;
-/** Frame pacing: TimelineView(minimumInterval: 1/30) awake; asleep, barely. */
 const AWAKE_FRAME_MS = 1000 / 30;
-const ASLEEP_FRAME_MS = 250;
 
 class DesktopNubo {
   private engine = new BotEngine();
@@ -103,13 +100,15 @@ class DesktopNubo {
   // ── State ───────────────────────────────────────────────────────────────────
 
   private onSnapshot(s: DesktopSnapshot) {
+    const now = performance.now();
     this.snap = s;
     this.informed = true;
     Sound.setEnabled(s.soundEnabled);
     Sound.setVolume(s.soundVolume);
     if (agentActive(s.state)) this.lastAgentActive = performance.now();
     if (!this.asleep) this.engine.setState(s.state);
-    this.updateSleep(performance.now());
+    this.updateSleep(now);
+    if (this.visible && (this.asleep || s.paused)) this.draw(0, now);
     this.schedule();
   }
 
@@ -123,6 +122,8 @@ class DesktopNubo {
       this.asleep = false;
       this.engine.setState(this.snap.state, true);
       this.engine.setOutfit(this.snap.outfit, false);
+      this.updateSleep(this.lastAgentActive);
+      if (this.asleep || this.snap.paused) this.draw(0, this.lastAgentActive);
       this.schedule();
       return;
     }
@@ -145,7 +146,7 @@ class DesktopNubo {
       (this.snap.paused || shouldSleep((now - this.lastAgentActive) / 1000, distance));
     if (sleep === this.asleep) return;
     this.asleep = sleep;
-    this.engine.setState(sleep ? "sleeping" : this.snap.state);
+    this.engine.setState(sleep ? "sleeping" : this.snap.state, sleep);
     // Asleep, Rust stops the cursor poll; his whole little window then listens
     // for the pointer, and the first move over it wakes him.
     void Bridge.desktopSetAsleep(sleep);
@@ -169,25 +170,18 @@ class DesktopNubo {
   // ── Frames ──────────────────────────────────────────────────────────────────
 
   private schedule() {
-    if (this.timer != null || !this.visible) return;
-    const wait = this.asleep ? ASLEEP_FRAME_MS : AWAKE_FRAME_MS;
-    const due = Math.max(0, this.lastDraw + wait - performance.now());
+    if (this.timer != null || !this.visible || this.asleep || this.snap.paused) return;
+    const due = Math.max(0, this.lastDraw + AWAKE_FRAME_MS - performance.now());
     this.timer = window.setTimeout(() => {
-      // Awake, frames line up with the display; asleep, a timer is enough.
-      if (this.asleep) {
+      requestAnimationFrame((t) => {
         this.timer = null;
-        this.frame(performance.now());
-      } else {
-        requestAnimationFrame((t) => {
-          this.timer = null;
-          this.frame(t);
-        });
-      }
+        this.frame(t);
+      });
     }, due);
   }
 
   private frame(now: number) {
-    if (!this.visible) return;
+    if (!this.visible || this.asleep || this.snap.paused) return;
     const dt = Math.min(0.05, Math.max(0, (now - this.lastDraw) / 1000));
     this.lastDraw = now;
     this.updateSleep(now);

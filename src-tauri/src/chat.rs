@@ -214,7 +214,7 @@ pub async fn send(
     if let Some(p) = openai_compat::provider(provider) {
         return openai_compat::send(chat, p, &model, query, context).await;
     }
-    if let Some(server) = local_chat::server(settings, provider) {
+    if let Some(server) = local_chat::server_async(settings, provider).await {
         return local_chat::send(app, chat, &server, &model, query, context).await;
     }
     Err(format!("Unknown chat provider: {provider}"))
@@ -240,7 +240,7 @@ pub async fn send_for_phone(
     if let Some(p) = openai_compat::provider(provider) {
         return openai_compat::send(chat, p, model, query, None).await;
     }
-    if let Some(server) = local_chat::server(settings, provider) {
+    if let Some(server) = local_chat::server_async(settings, provider).await {
         return local_chat::send_with(chat, &server, model, query, None, on_delta).await;
     }
     Err(format!("Unknown chat provider: {provider}"))
@@ -258,10 +258,10 @@ pub async fn models(settings: &Settings, provider: &str) -> Result<Vec<ModelInfo
         return claude::available_models().await;
     }
     if let Some(p) = openai_compat::provider(provider) {
-        let key = secrets::get(p.key).ok_or_else(no_key)?;
+        let key = secrets::get_async(p.key).await.ok_or_else(no_key)?;
         return openai_compat::models(p, &key).await;
     }
-    if let Some(server) = local_chat::server(settings, provider) {
+    if let Some(server) = local_chat::server_async(settings, provider).await {
         return local_chat::models(&server).await;
     }
     Err(format!("Unknown chat provider: {provider}"))

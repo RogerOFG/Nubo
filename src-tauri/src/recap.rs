@@ -98,13 +98,15 @@ pub struct Prefs {
     pub enabled: bool,
     /// Leave the project name out of the shared image.
     pub hide_projects: bool,
+    /// Monday = 0, Sunday = 6, or -1 for manual only.
+    pub notification_day: i8,
     /// Monday (YYYY-MM-DD) of the week the recap was last shown on its own.
     pub last_shown_week: String,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { enabled: true, hide_projects: false, last_shown_week: String::new() }
+        Self { enabled: true, hide_projects: false, notification_day: 0, last_shown_week: String::new() }
     }
 }
 
@@ -352,6 +354,19 @@ impl Recap {
     pub fn set_hide_projects(&mut self, hide: bool) {
         self.history.prefs.hide_projects = hide;
         self.save();
+    }
+
+    pub fn set_notification_day(&mut self, day: i8) -> Result<(), String> {
+        if !(-1..=6).contains(&day) {
+            return Err("invalid weekly recap notification day".into());
+        }
+        let previous = self.history.prefs.notification_day;
+        self.history.prefs.notification_day = day;
+        if let Err(err) = write_history(&self.path, &self.history) {
+            self.history.prefs.notification_day = previous;
+            return Err(err.to_string());
+        }
+        Ok(())
     }
 
     /// `week` is the Monday the recap was shown for, as YYYY-MM-DD.
@@ -738,6 +753,11 @@ pub fn recap_set_hide_projects(store: State<Store>, hide: bool) {
 }
 
 #[tauri::command]
+pub fn recap_set_notification_day(store: State<Store>, day: i8) -> Result<(), String> {
+    store.lock().set_notification_day(day)
+}
+
+#[tauri::command]
 pub fn recap_mark_shown(store: State<Store>, week: String) {
     store.lock().mark_shown(&week);
 }
@@ -977,12 +997,14 @@ mod tests {
         r.observe(&event("UserPromptSubmit", "s", json!({})), T0);
         r.observe(&event("Stop", "s", json!({})), T0 + 60);
         r.set_hide_projects(true);
+        r.set_notification_day(2).unwrap();
+        assert!(r.set_notification_day(7).is_err());
         r.mark_shown("2026-10-05");
         r.mark_shown("not a week");
         r.clear();
         assert!(r.view(0).turns.is_empty());
         let reloaded = Recap::load(file.clone(), T0);
-        assert_eq!(reloaded.prefs(), &Prefs { enabled: true, hide_projects: true, last_shown_week: "2026-10-05".into() });
+        assert_eq!(reloaded.prefs(), &Prefs { enabled: true, hide_projects: true, notification_day: 2, last_shown_week: "2026-10-05".into() });
 
         r.set_enabled(false);
         r.observe(&event("UserPromptSubmit", "s", json!({})), T0);

@@ -147,6 +147,9 @@ fn key_id(key: logic::FlowKey, combo: &[String]) -> String {
 }
 
 fn enable(app: &AppHandle, flow: &Arc<Flow>) {
+    if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+        return;
+    }
     let mut running = flow.running.lock().unwrap();
     if running.is_some() {
         return;
@@ -179,6 +182,16 @@ fn enable(app: &AppHandle, flow: &Arc<Flow>) {
     speech::preload();
     pill::update(app, |s| s.enabled = true);
     crate::log::line(format!("flow dictation on ({})", prefs.key.label(&prefs.key_combo)));
+}
+
+pub fn sync_pause(app: &AppHandle, paused: bool) {
+    let Some(flow) = get(app) else { return };
+    let enabled = flow.store.lock().unwrap().prefs.enabled;
+    if paused {
+        disable(app, &flow);
+    } else if enabled {
+        enable(app, &flow);
+    }
 }
 
 fn disable(app: &AppHandle, flow: &Arc<Flow>) {
@@ -298,6 +311,8 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 }
             }
         }
+        #[cfg(windows)]
+        os::set_dictation_active(logic.is_active());
         // The pill's dots, about 30 times a second while you speak.
         if let Some(l) = &listening {
             let levels = l.take.lock().unwrap().meter.levels;

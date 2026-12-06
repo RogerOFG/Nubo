@@ -48,6 +48,40 @@ named `windows-vX.Y.Z` with the installer attached as
 `Nubo-Windows-X.Y.Z-setup.exe`. It checks the downloaded installer's SHA-256
 against GitHub's release digest before starting it.
 
+### Microsoft Store package
+
+The Windows SDK's MakeAppx tool can package the x64 release as an MSIX.
+Run the following PowerShell command from the repository root to build and
+verify a development package.
+
+```powershell
+.\scripts\pack-msix-windows.ps1
+```
+
+The script builds Nubo and the agent relay, then packs and verifies them in
+`target\msix`. For a Store submission, use the reserved app name and copy
+the three product identity values from Partner Center into this command.
+
+```powershell
+.\scripts\pack-msix-windows.ps1 -Store -DisplayName 'Nubo' `
+  -IdentityName '<Package/Identity/Name>' `
+  -Publisher '<Package/Identity/Publisher>' `
+  -PublisherDisplayName '<Package/Properties/PublisherDisplayName>'
+```
+
+Pick **Free** in Partner Center. Microsoft Store signs and updates the
+published MSIX. In the MSIX build, startup is opt-in from Windows Settings.
+The MSIX version adds one to the app's major version and sets the fourth
+component to zero, so Nubo 0.5.14 has the package version 1.5.14.0.
+
+Before submission, test install and uninstall on a clean Windows VM with
+WebView2, confirm that Claude Code can invoke the staged relay from outside
+the package, and run Windows App Certification Kit. Check the startup
+toggle, notifications, file drag and drop, and whether settings from the
+GitHub build are picked up as intended. The Store listing also needs a
+public privacy policy, screenshots and the age rating questionnaire.
+See [Microsoft's MSIX readiness checklist](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist).
+
 ## Privacy
 
 No telemetry and no account. Lyrics ask `lrclib.net` for the song's title and

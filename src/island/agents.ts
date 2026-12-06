@@ -25,7 +25,7 @@ export const KNOWN_AGENTS: Record<string, KnownAgent> = {
  * Must match `takes_decisions` in the relay (hook/src/reply.rs): any other
  * agent's request is handed straight back to its terminal.
  */
-export const APPROVAL_AGENTS = new Set(["codex", "copilot", "muse", "claude-desktop", "opencode"]);
+export const APPROVAL_AGENTS = new Set(["copilot", "muse", "claude-desktop", "opencode"]);
 
 /**
  * Antigravity has no permission request: Nubo itself turns a command it is about

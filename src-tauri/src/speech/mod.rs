@@ -9,9 +9,9 @@
 
 pub mod audio;
 
-use std::io::Write;
+use tokio::io::AsyncWriteExt;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -212,10 +212,10 @@ async fn download_all(app: &AppHandle) -> Result<(), String> {
     let mut last_emit = Instant::now();
     for set in [&PARAKEET, &DIARIZER] {
         let dir = set.dir();
-        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
         for file in set.files {
             let path = dir.join(file.name);
-            if std::fs::metadata(&path).map(|m| m.len() == file.size).unwrap_or(false) {
+            if tokio::fs::metadata(&path).await.map(|m| m.len() == file.size).unwrap_or(false) {
                 done += file.size;
                 continue;
             }
@@ -224,11 +224,11 @@ async fn download_all(app: &AppHandle) -> Result<(), String> {
             if !response.status().is_success() {
                 return Err(format!("{} — HTTP {}", file.name, response.status().as_u16()));
             }
-            let mut out = std::fs::File::create(&part).map_err(|e| e.to_string())?;
+            let mut out = tokio::fs::File::create(&part).await.map_err(|e| e.to_string())?;
             let mut hash = ring::digest::Context::new(&ring::digest::SHA256);
             let mut got: u64 = 0;
             while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
-                out.write_all(&chunk).map_err(|e| e.to_string())?;
+                out.write_all(&chunk).await.map_err(|e| e.to_string())?;
                 hash.update(&chunk);
                 got += chunk.len() as u64;
                 if got > file.size {
@@ -240,15 +240,15 @@ async fn download_all(app: &AppHandle) -> Result<(), String> {
                     emit_status(app);
                 }
             }
-            out.flush().map_err(|e| e.to_string())?;
+            out.flush().await.map_err(|e| e.to_string())?;
             drop(out);
             let digest = hash.finish();
             let hex: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
             if got != file.size || hex != file.sha256 {
-                let _ = std::fs::remove_file(&part);
+                let _ = tokio::fs::remove_file(&part).await;
                 return Err(format!("{}: the file that came in is not the expected one", file.name));
             }
-            std::fs::rename(&part, &path).map_err(|e| e.to_string())?;
+            tokio::fs::rename(&part, &path).await.map_err(|e| e.to_string())?;
             done += file.size;
         }
     }
@@ -266,9 +266,55 @@ pub fn remove(app: &AppHandle) {
 
 // ── Recognition ───────────────────────────────────────────────────────────────
 
-fn recognizer_slot() -> &'static Mutex<Option<Arc<OfflineRecognizer>>> {
-    static R: OnceLock<Mutex<Option<Arc<OfflineRecognizer>>>> = OnceLock::new();
-    R.get_or_init(|| Mutex::new(None))
+const MODEL_IDLE: Duration = Duration::from_secs(5 * 60);
+
+struct RecognizerSlot {
+    model: Option<Arc<OfflineRecognizer>>,
+    touched: Instant,
+    generation: u64,
+    reaping: bool,
+}
+
+fn recognizer_slot() -> &'static (Mutex<RecognizerSlot>, Condvar) {
+    static SLOT: OnceLock<(Mutex<RecognizerSlot>, Condvar)> = OnceLock::new();
+    SLOT.get_or_init(|| (Mutex::new(RecognizerSlot {
+        model: None,
+        touched: Instant::now(),
+        generation: 0,
+        reaping: false,
+    }), Condvar::new()))
+}
+
+fn cached_recognizer() -> Option<Arc<OfflineRecognizer>> {
+    let mut slot = recognizer_slot().0.lock().unwrap();
+    let model = slot.model.clone()?;
+    slot.touched = Instant::now();
+    Some(model)
+}
+
+fn reap_recognizer() {
+    let (lock, changed) = recognizer_slot();
+    let mut slot = lock.lock().unwrap();
+    loop {
+        let Some(model) = &slot.model else { break };
+        let mut remaining = MODEL_IDLE.saturating_sub(slot.touched.elapsed());
+        if remaining.is_zero() {
+            if Arc::strong_count(model) == 1 {
+                let expired = slot.model.take();
+                slot.reaping = false;
+                drop(slot);
+                drop(expired);
+                crate::log::line("Parakeet released after inactivity");
+                return;
+            }
+            // A transcription owns a reference. Check again after its lease
+            // ends without ever unloading the recognizer under a decoder.
+            remaining = Duration::from_secs(15);
+        }
+        let (next, _) = changed.wait_timeout(slot, remaining).unwrap();
+        slot = next;
+    }
+    slot.reaping = false;
 }
 
 /// Serialises loading: two callers never load the 650 MB model twice.
@@ -282,17 +328,18 @@ fn threads() -> i32 {
 }
 
 /// The loaded recognizer, loading it on first use (about 2 s).
-pub fn recognizer() -> Option<Arc<OfflineRecognizer>> {
-    if let Some(r) = recognizer_slot().lock().unwrap().clone() {
+fn recognizer() -> Option<Arc<OfflineRecognizer>> {
+    if let Some(r) = cached_recognizer() {
         return Some(r);
     }
     if !PARAKEET.is_present() {
         return None;
     }
     let _guard = load_lock().lock().unwrap();
-    if let Some(r) = recognizer_slot().lock().unwrap().clone() {
+    if let Some(r) = cached_recognizer() {
         return Some(r);
     }
+    let generation = recognizer_slot().0.lock().unwrap().generation;
     let mut config = OfflineRecognizerConfig::default();
     config.model_config.transducer = OfflineTransducerModelConfig {
         encoder: Some(PARAKEET.path("encoder.int8.onnx")),
@@ -308,13 +355,21 @@ pub fn recognizer() -> Option<Arc<OfflineRecognizer>> {
         Some(_) => crate::log::line(format!("Parakeet loaded in {:?}", started.elapsed())),
         None => crate::log::line("Parakeet could not be loaded"),
     }
-    *recognizer_slot().lock().unwrap() = r.clone();
+    let mut slot = recognizer_slot().0.lock().unwrap();
+    if r.is_some() && generation == slot.generation {
+        slot.model = r.clone();
+        slot.touched = Instant::now();
+        if !slot.reaping {
+            slot.reaping = std::thread::Builder::new().name("nubo-model-idle".into())
+                .spawn(reap_recognizer).is_ok();
+        }
+    }
     r
 }
 
 /// Loads the model in the background, so the first dictation is not slowed down.
 pub fn preload() {
-    if !PARAKEET.is_present() || recognizer_slot().lock().unwrap().is_some() {
+    if !PARAKEET.is_present() || recognizer_slot().0.lock().unwrap().model.is_some() {
         return;
     }
     std::thread::spawn(|| {
@@ -324,7 +379,13 @@ pub fn preload() {
 
 /// Frees the model's memory (dictation turned off, models removed).
 pub fn unload() {
-    *recognizer_slot().lock().unwrap() = None;
+    let (lock, changed) = recognizer_slot();
+    let mut slot = lock.lock().unwrap();
+    slot.generation = slot.generation.wrapping_add(1);
+    let model = slot.model.take();
+    changed.notify_one();
+    drop(slot);
+    drop(model);
 }
 
 /// What was said, and each word with its place in the audio.
@@ -388,6 +449,10 @@ pub fn transcribe(samples: &[f32]) -> Option<Transcript> {
             out.text.push_str(text);
         }
         out.words.extend(words);
+    }
+    let mut slot = recognizer_slot().0.lock().unwrap();
+    if slot.model.as_ref().is_some_and(|model| Arc::ptr_eq(model, &rec)) {
+        slot.touched = Instant::now();
     }
     Some(out)
 }

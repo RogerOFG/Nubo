@@ -126,7 +126,22 @@ pub fn linux_spawn(terminal: &str, shell: &str, folder: &str, prompt: &str) -> S
 /// PowerShell's single quotes: 'it''s' for it's.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn ps_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    const SMART_QUOTES: [char; 4] = ['\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'];
+    let literal = |part: &str| format!("'{}'", part.replace('\'', "''"));
+    if !s.contains(SMART_QUOTES) {
+        return literal(s);
+    }
+    // PowerShell also treats these Unicode characters as single-quote delimiters.
+    let mut expression = String::from("(");
+    let mut start = 0;
+    for (offset, ch) in s.match_indices(SMART_QUOTES) {
+        expression.push_str(&literal(&s[start..offset]));
+        expression.push_str(&format!(" + [char]{} + ", ch.chars().next().unwrap() as u32));
+        start = offset + ch.len();
+    }
+    expression.push_str(&literal(&s[start..]));
+    expression.push(')');
+    expression
 }
 
 /// The prompt as it is written to the file on Windows. `claude` there is
@@ -223,7 +238,9 @@ pub fn warp_config(folder: &str, batch: &str) -> String {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn windows_spawn(wt: Option<&str>, shell: &str, folder: &str, prompt_file: Option<&str>) -> Spawn {
     let script = powershell_script(prompt_file);
-    match wt {
+    // Windows Terminal parses semicolons in its own argument list. For paths
+    // that contain one, start the shell directly with the same working directory.
+    match wt.filter(|_| !folder.contains(';')) {
         Some(wt) => Spawn {
             program: wt.to_string(),
             args: vec![
@@ -365,8 +382,9 @@ fn launch_here(folder: &str, prompt: &str) -> Result<String, String> {
     if choice != "powershell" {
         if let Some(wt) = platform::windows_terminal() {
             let spawn = windows_spawn(Some(&wt.to_string_lossy()), shell, folder, file.as_deref());
-            match start(&spawn, false) {
-                Ok(()) => return Ok("Windows Terminal".into()),
+            let direct = spawn.program == shell;
+            match start(&spawn, direct) {
+                Ok(()) => return Ok(if direct { "PowerShell" } else { "Windows Terminal" }.into()),
                 Err(err) => crate::log::line(format!("launch: Windows Terminal didn't start: {err}")),
             }
         }
@@ -432,6 +450,9 @@ pub async fn pick_folder(app: tauri::AppHandle, start: Option<String>) -> Option
 /// window wasn't found, or the keystroke was refused); "failed".
 #[tauri::command]
 pub async fn drop_into_session(session_id: String, path: Option<String>, paths: Vec<String>) -> String {
+    if paths.iter().any(|p| p.chars().any(char::is_control)) {
+        return "failed".into();
+    }
     let paths: Vec<String> = paths.into_iter().filter(|p| Path::new(p).is_absolute()).take(32).collect();
     if paths.is_empty() {
         return "failed".into();
@@ -557,6 +578,19 @@ mod tests {
         assert_eq!(ps_quote(r"C:\Users\O'Brien\AppData\Local\Temp\p.txt"), r"'C:\Users\O''Brien\AppData\Local\Temp\p.txt'");
         assert_eq!(windows_prompt(r#"fix the "login" bug & exit"#), "fix the 'login' bug & exit");
         assert_eq!(wt_escape("a; b; c"), r"a\; b\; c");
+    }
+
+    #[test]
+    fn powershell_keeps_typographic_quotes_as_data() {
+        assert_eq!(ps_quote("A‘’‚‛B"), "('A' + [char]8216 + '' + [char]8217 + '' + [char]8218 + '' + [char]8219 + 'B')");
+    }
+
+    #[test]
+    fn a_project_with_a_semicolon_uses_the_shell_directly() {
+        let folder = r"C:\work\Design; Notes";
+        let spawn = windows_spawn(Some("wt.exe"), "powershell.exe", folder, None);
+        assert_eq!(spawn.program, "powershell.exe");
+        assert_eq!(spawn.dir, folder);
     }
 
     #[test]

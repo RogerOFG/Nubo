@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { calls, internals, sent } from "./tauri.mjs";
-import { Recap } from "../src/recap/recap.ts";
+import { RecapController } from "../src/recap/recap.ts";
 import { sampleHistory, previousWeekStart } from "../src/recap/summary.ts";
 import { State } from "../src/core/state.ts";
 
@@ -14,12 +14,14 @@ const original = internals.invoke;
 let prefs;
 let history;
 let shown;
+let Recap;
 const host = { alert: (view) => shown.push(view) };
 
 beforeEach(() => {
   mock.timers.enable({ apis: ["setTimeout"] });
   calls.length = 0;
   shown = [];
+  Recap = new RecapController();
   prefs = { enabled: true, hideProjects: false, lastShownWeek: "" };
   history = sampleHistory(previousWeekStart(MONDAY_9AM));
   internals.invoke = async (cmd, args) => {
@@ -45,6 +47,7 @@ test("on Monday morning the recap opens once, after a short delay", async () => 
   await Recap.check(host, MONDAY_9AM);
   assert.deepEqual(shown, []);
   mock.timers.tick(1500);
+  await settle();
   assert.deepEqual(shown, ["recap"]);
   assert.deepEqual(sent("recap_mark_shown"), [{ week: "2026-10-05" }]);
   assert.equal(Recap.summary.sessionCount, 6);
@@ -52,14 +55,32 @@ test("on Monday morning the recap opens once, after a short delay", async () => 
   assert.equal(sent("recap_history")[0].since, previousWeekStart(MONDAY_9AM).getTime() / 1000);
 });
 
-test("not twice in the same week, not on Tuesday, not before 8", async () => {
+test("not twice in the same week and not before the chosen day at 8", async () => {
   prefs.lastShownWeek = "2026-10-05";
   await Recap.check(host, MONDAY_9AM);
   prefs.lastShownWeek = "";
+  prefs.notificationDay = 2;
   await Recap.check(host, new Date(2026, 9, 6, 9));
-  await Recap.check(host, new Date(2026, 9, 5, 7, 30));
+  await Recap.check(host, new Date(2026, 9, 7, 7, 30));
   mock.timers.tick(5000);
   assert.deepEqual(shown, []);
+});
+
+test("manual only leaves the tray available, and a missed day catches up once", async () => {
+  prefs.notificationDay = -1;
+  await Recap.check(host, MONDAY_9AM);
+  mock.timers.tick(1500);
+  assert.deepEqual(shown, []);
+
+  prefs.notificationDay = 2;
+  const thursday = new Date(2026, 9, 8, 7);
+  await Recap.check(host, thursday);
+  await Recap.check(host, thursday);
+  mock.timers.tick(1500);
+  await settle();
+  await Recap.check(host, thursday);
+  mock.timers.tick(1500);
+  assert.deepEqual(shown, ["recap"]);
 });
 
 test("an empty week or a disabled history shows nothing", async () => {

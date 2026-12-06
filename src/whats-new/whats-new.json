@@ -147,6 +147,116 @@
       ]
     },
     {
+      "version": "0.5.15",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": {
+            "en": "Guided island tour",
+            "zh-Hans": "岛屿引导教程",
+            "hi": "आइलैंड का निर्देशित दौरा",
+            "es": "Tutorial guiado en la isla",
+            "ar": "جولة إرشادية في الجزيرة",
+            "fr": "Visite guidée de l’île",
+            "bn": "আইল্যান্ডের নির্দেশিত ট্যুর",
+            "pt-BR": "Tutorial guiado na ilha",
+            "ru": "Обучение на острове",
+            "id": "Tur panduan island",
+            "de": "Geführte Inseltour",
+            "tr": "Rehberli ada turu",
+            "ko": "아일랜드 둘러보기",
+            "ja": "アイランドのガイドツアー"
+          },
+          "detail": {
+            "en": "Try sample alerts and replay the tour from Settings.",
+            "zh-Hans": "体验示例提醒，也可在设置中重播教程。",
+            "hi": "नमूना अलर्ट आज़माएँ और सेटिंग्स से दौरा फिर शुरू करें।",
+            "es": "Prueba alertas de ejemplo y repite el tutorial desde Ajustes.",
+            "ar": "جرّب التنبيهات النموذجية وأعد الجولة من الإعدادات.",
+            "fr": "Essaie les alertes d’exemple et relance la visite dans les réglages.",
+            "bn": "নমুনা সতর্কতা দেখুন ও সেটিংস থেকে ট্যুর আবার চালান।",
+            "pt-BR": "Experimente alertas de exemplo e repita o tutorial nos Ajustes.",
+            "ru": "Попробуйте примеры уведомлений и повторите обучение в настройках.",
+            "id": "Coba contoh notifikasi dan ulangi tur dari Pengaturan.",
+            "de": "Probiere Beispielmeldungen aus und wiederhole die Tour in den Einstellungen.",
+            "tr": "Örnek uyarıları dene ve turu Ayarlar’dan yeniden başlat.",
+            "ko": "예시 알림을 체험하고 설정에서 둘러보기를 다시 시작하세요.",
+            "ja": "サンプル通知を試し、設定からツアーを再開できます。"
+          }
+        },
+        {
+          "icon": "bell",
+          "title": {
+            "en": "Weekly recap reminders",
+            "zh-Hans": "每周总结提醒",
+            "hi": "साप्ताहिक सारांश के रिमाइंडर",
+            "es": "Aviso del resumen semanal",
+            "ar": "تذكير بالملخص الأسبوعي",
+            "fr": "Rappel du bilan hebdomadaire",
+            "bn": "সাপ্তাহিক সারাংশের রিমাইন্ডার",
+            "pt-BR": "Lembrete do resumo semanal",
+            "ru": "Напоминание о недельном отчёте",
+            "id": "Pengingat ringkasan mingguan",
+            "de": "Erinnerung an die Wochenübersicht",
+            "tr": "Haftalık özet hatırlatması",
+            "ko": "주간 요약 알림",
+            "ja": "週間サマリーのリマインダー"
+          },
+          "detail": {
+            "en": "Choose the day Nubo shows your weekly coding recap.",
+            "zh-Hans": "选择 Nubo 显示每周编程总结的日期。",
+            "hi": "वह दिन चुनें जब Nubo आपका साप्ताहिक कोडिंग सारांश दिखाए।",
+            "es": "Elige el día en que Nubo te muestra tu resumen de código.",
+            "ar": "اختر اليوم الذي يعرض فيه Nubo ملخص البرمجة الأسبوعي.",
+            "fr": "Choisis le jour où Nubo affiche ton bilan d’activité de code.",
+            "bn": "Nubo কোন দিন সাপ্তাহিক কোডিং সারাংশ দেখাবে তা বেছে নিন।",
+            "pt-BR": "Escolha o dia em que Nubo mostra seu resumo semanal de código.",
+            "ru": "Выберите день, когда Nubo покажет отчёт о программировании.",
+            "id": "Pilih hari Nubo menampilkan ringkasan coding mingguan.",
+            "de": "Wähle den Tag, an dem Nubo deine Programmierwoche zusammenfasst.",
+            "tr": "Nubo’nun kodlama özetini göstereceği günü seç.",
+            "ko": "Nubo가 주간 코딩 요약을 보여 줄 요일을 고르세요.",
+            "ja": "Nubo が週間コーディングサマリーを表示する曜日を選べます。"
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "en": "More reliable alerts",
+            "zh-Hans": "更可靠的提醒",
+            "hi": "ज़्यादा भरोसेमंद अलर्ट",
+            "es": "Alertas más fiables",
+            "ar": "تنبيهات أكثر موثوقية",
+            "fr": "Des alertes plus fiables",
+            "bn": "আরও নির্ভরযোগ্য সতর্কতা",
+            "pt-BR": "Alertas mais confiáveis",
+            "ru": "Более надёжные уведомления",
+            "id": "Notifikasi lebih andal",
+            "de": "Zuverlässigere Meldungen",
+            "tr": "Daha güvenilir uyarılar",
+            "ko": "더 안정적인 알림",
+            "ja": "より確実な通知"
+          },
+          "detail": {
+            "en": "Fewer stale Codex and Antigravity prompts, plus security fixes.",
+            "zh-Hans": "减少过期的 Codex 和 Antigravity 请求，并修复安全问题。",
+            "hi": "Codex और Antigravity के पुराने अनुरोध कम और सुरक्षा सुधार।",
+            "es": "Menos solicitudes caducadas de Codex y Antigravity, con correcciones de seguridad.",
+            "ar": "طلبات منتهية أقل من Codex وAntigravity مع إصلاحات أمنية.",
+            "fr": "Moins de demandes périmées de Codex et d’Antigravity, et des correctifs de sécurité.",
+            "bn": "Codex ও Antigravity-এর মেয়াদোত্তীর্ণ অনুরোধ কম, সঙ্গে নিরাপত্তা সংশোধন।",
+            "pt-BR": "Menos pedidos expirados do Codex e do Antigravity, com correções de segurança.",
+            "ru": "Меньше устаревших запросов Codex и Antigravity и исправления безопасности.",
+            "id": "Lebih sedikit permintaan kedaluwarsa dari Codex dan Antigravity, serta perbaikan keamanan.",
+            "de": "Weniger veraltete Anfragen von Codex und Antigravity sowie Sicherheitskorrekturen.",
+            "tr": "Daha az eski Codex ve Antigravity isteği, ayrıca güvenlik düzeltmeleri.",
+            "ko": "Codex와 Antigravity의 만료된 요청을 줄이고 보안을 개선했어요.",
+            "ja": "Codex と Antigravity の期限切れリクエストを減らし、セキュリティも修正しました。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.5.14",
       "items": [
         {

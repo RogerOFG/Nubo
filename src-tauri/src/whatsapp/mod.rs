@@ -41,6 +41,7 @@ const WEBHOOK_PATH: &str = "/whatsapp";
 /// Credential store entries, Rust-only (secrets.rs INTERNAL_KEYS): the webview never reads them.
 pub const URL_KEY: &str = "whatsapp-url";
 pub const CREDENTIAL_KEY: &str = "whatsapp-api-key";
+const MANAGED_GOWA_KEY: &str = "whatsapp-managed-gowa-auth";
 pub const SECRET_KEY: &str = "whatsapp-webhook-secret";
 
 const ISLAND_EVENT: &str = "whatsapp";
@@ -238,7 +239,7 @@ impl Ctl {
     }
 
     fn should_run(&self) -> bool {
-        self.prefs.enabled && self.pill_active
+        self.prefs.enabled && self.pill_active && !crate::integrations::PAUSED.load(Ordering::Relaxed)
     }
 
     fn filters(&self) -> Filters {
@@ -321,10 +322,29 @@ fn spawn<F: std::future::Future<Output = ()> + Send + 'static>(f: F) {
 fn sync_gowa(c: &Ctl) {
     let wanted = c.prefs.auto_start && c.kind() == Kind::Gowa;
     let (binary, url) = (c.prefs.gowa_path.clone(), c.effective_url());
-    let credential = if wanted { crate::secrets::get_internal(CREDENTIAL_KEY).unwrap_or_default() } else { String::new() };
+    let credential = provider::parse_base(&url)
+        .filter(|base| wanted && process::local_port(base).is_some())
+        .and_then(|base| gateway_credential(c, &base).ok().flatten())
+        .unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
         process::sync(wanted, &binary, &url, &credential);
     });
+}
+
+fn gateway_credential(c: &Ctl, base: &reqwest::Url) -> Result<Option<String>, String> {
+    use crate::secrets::{get_internal, set_internal};
+    if !(c.prefs.auto_start && c.kind() == Kind::Gowa && process::local_port(base).is_some()) {
+        return Ok(get_internal(CREDENTIAL_KEY));
+    }
+    if let Some(credential) = get_internal(MANAGED_GOWA_KEY) {
+        return Ok(Some(credential));
+    }
+    use ring::rand::{SecureRandom, SystemRandom};
+    let mut bytes = [0u8; 32];
+    SystemRandom::new().fill(&mut bytes).map_err(|_| "GOWA credential generation failed")?;
+    let credential = format!("nubo:{}", gateway::hex(&bytes));
+    set_internal(MANAGED_GOWA_KEY, &credential)?;
+    Ok(Some(credential))
 }
 
 /// The webhook's signing secret, made once (random, 64 hex characters), kept in the credential store.
@@ -371,6 +391,15 @@ pub fn sync(active_integrations: &[String]) {
     }
 }
 
+pub fn pause_changed() {
+    if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+        stop(false);
+        changed();
+    } else {
+        update();
+    }
+}
+
 /// Nubo quits: GOWA goes with it, and so does everything in memory.
 pub fn shutdown() {
     {
@@ -393,7 +422,7 @@ fn update() {
     if run && !running {
         begin();
     } else if !run && running {
-        stop(true);
+        stop(!crate::integrations::PAUSED.load(Ordering::Relaxed));
         changed();
     } else {
         changed();
@@ -402,7 +431,10 @@ fn update() {
 
 /// Settings changed (on/off, gateway, URL, credentials, port): start over.
 fn settings_changed() {
-    let forget = !ctl().should_run();
+    let forget = {
+        let c = ctl();
+        !c.prefs.enabled || !c.pill_active
+    };
     stop(forget);
     update();
 }
@@ -418,8 +450,10 @@ fn begin() {
             changed();
             return;
         };
-        let credential = crate::secrets::get_internal(CREDENTIAL_KEY);
-        let Ok(provider) = Provider::new(kind, base, credential) else {
+        let provider = gateway_credential(&c, &base).ok()
+            .and_then(|credential| Provider::new(kind, base, credential).ok());
+        let Some(provider) = provider else {
+            sync_gowa(&c);
             c.link = LinkState::Unreachable;
             drop(c);
             changed();
@@ -666,7 +700,8 @@ async fn test_connection() -> TestResult {
             Some(p) => p,
             None => {
                 let Some(base) = provider::parse_base(&c.effective_url()) else { return TestResult::BadUrl };
-                match Provider::new(c.kind(), base, crate::secrets::get_internal(CREDENTIAL_KEY)) {
+                let Ok(credential) = gateway_credential(&c, &base) else { return TestResult::Unreachable };
+                match Provider::new(c.kind(), base, credential) {
                     Ok(p) => Arc::new(p),
                     Err(_) => return TestResult::Unreachable,
                 }
@@ -1340,13 +1375,13 @@ mod tests {
 
     #[test]
     fn the_gateways_secrets_never_reach_a_webview() {
-        for key in [URL_KEY, CREDENTIAL_KEY, SECRET_KEY] {
+        for key in [URL_KEY, CREDENTIAL_KEY, SECRET_KEY, MANAGED_GOWA_KEY] {
             assert!(crate::secrets::is_internal(key), "{key}");
             assert!(!crate::secrets::KNOWN_KEYS.contains(&key), "{key}");
             assert!(crate::secrets::set(key, "x").is_err(), "{key}: secret_set must refuse it");
             assert!(!crate::secrets::present(key), "{key}");
         }
-        assert_eq!(crate::secrets::INTERNAL_KEYS.iter().filter(|k| k.starts_with("whatsapp-")).count(), 3);
+        assert_eq!(crate::secrets::INTERNAL_KEYS.iter().filter(|k| k.starts_with("whatsapp-")).count(), 4);
     }
 
     #[test]

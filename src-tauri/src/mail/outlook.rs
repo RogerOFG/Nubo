@@ -53,9 +53,9 @@ pub struct Listing {
     pub messages: Vec<Message>,
 }
 
-/// A string inside PowerShell single quotes (nothing is expanded there; ' is doubled).
+/// A PowerShell expression that evaluates to the original string.
 pub fn ps(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "''"))
+    crate::launch::ps_quote(s)
 }
 
 /// Attaches to the running Outlook, or prints {"error":"notRunning"} and stops. JSON goes
@@ -253,11 +253,21 @@ pub fn save_attachments_script(entry_id: &str, store_id: &str, folder: &str, onl
     let test = only.map_or("$true".to_string(), |n| format!("$a.FileName -eq {}", ps(n)));
     script(&format!(
         r#"$i = Nubo-Item {e} {s}
-$dir = {d}
-$null = New-Item -ItemType Directory -Force -Path $dir
+$dir = [IO.Path]::GetFullPath({d})
+$null = [IO.Directory]::CreateDirectory($dir)
+$prefix = $dir.TrimEnd([char[]]@('\', '/')) + [IO.Path]::DirectorySeparatorChar
 $saved = @()
 foreach ($a in $i.Attachments) {{
-  if ({test}) {{ $a.SaveAsFile((Join-Path $dir $a.FileName)); $saved += [string]$a.FileName }}
+  if (-not ({test})) {{ continue }}
+  try {{ $name = [IO.Path]::GetFileName([string]$a.FileName) }} catch {{ continue }}
+  if ([string]::IsNullOrWhiteSpace($name) -or $name -ne $name.TrimEnd([char[]]@(' ', '.')) -or
+      $name.IndexOfAny([IO.Path]::GetInvalidFileNameChars()) -ge 0 -or
+      $name -match '^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)') {{ continue }}
+  $target = [IO.Path]::GetFullPath([IO.Path]::Combine($dir, $name))
+  if (-not $target.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+      (Test-Path -LiteralPath $target)) {{ continue }}
+  $a.SaveAsFile($target)
+  $saved += $name
 }}
 [pscustomobject]@{{ saved = @($saved) }} | ConvertTo-Json -Depth 3 -Compress"#,
         e = ps(entry_id),

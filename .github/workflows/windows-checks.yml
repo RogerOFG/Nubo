@@ -30,6 +30,32 @@ jobs:
           "SHERPA_ONNX_LIB_DIR=$lib" >> $env:GITHUB_ENV
       - run: cargo build --locked --release -p nubo-hook
       - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked
+
+  linux-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libpulse-dev libdbus-1-dev libxkbcommon-dev libudev-dev dbus-x11
+      - run: npm ci
+      - run: npx --no-install tsc --noEmit
+      - run: node --import ./tests/setup.mjs --test --test-force-exit "tests/**/*.test.mjs"
+      - run: |
+          lib="$(node scripts/verify-native.mjs)"
+          printf 'SHERPA_ONNX_LIB_DIR=%s\n' "$lib" >> "$GITHUB_ENV"
+      - run: cargo build --locked --release -p nubo-hook
+      - run: cargo test --workspace --locked
+      - run: cargo clippy --workspace --all-targets --locked
+      # The pre-existing workspace is not formatted uniformly. Start by enforcing
+      # rustfmt on the extracted Spotify backends without reformatting the project.
+      - run: rustfmt --edition 2021 --check src-tauri/src/spotify/linux.rs src-tauri/src/spotify/win.rs
 
   dependency-audit:
     runs-on: ubuntu-24.04
@@ -43,9 +69,6 @@ jobs:
       - name: Audit JavaScript dependencies
         run: npm audit --audit-level=moderate
       - run: cargo install cargo-audit --locked --version 0.23.0
-      # The workspace lockfile also includes Linux-only and build-only packages.
-      # Keep their advisories visible while the transitive dependencies are addressed.
       - name: Audit Rust dependencies
         if: always()
-        continue-on-error: true
         run: cargo audit

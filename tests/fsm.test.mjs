@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { IslandStateMachine } from "../src/island/fsm.ts";
+import { alertCloseDelay, IslandStateMachine } from "../src/island/fsm.ts";
 
 let fsm;
 let transitions;
@@ -439,5 +439,45 @@ test("a pending task reminder stays open and can still be closed explicitly", ()
   seconds(20);
   assert.equal(fsm.state, "home");
   fsm.forcePetit();
+  assert.equal(fsm.state, "petit");
+});
+
+test("reading cards keep their own time regardless of the normal one-second delay", () => {
+  fsm.homeToPetitDelay = 1;
+  for (const [view, delay] of [["whatsNew", 45], ["recap", 45], ["update", 30], ["finished", 10], ["error", 10]]) {
+    fsm.alertHomeDelay = () => alertCloseDelay(view);
+    fsm.forceHome();
+    fsm.mouseLeft();
+    assert.equal(fsm.homeCollapseDurationMs, delay * 1000, view);
+    seconds(delay - 1);
+    assert.equal(fsm.state, "home", view);
+    seconds(1);
+    assert.equal(fsm.state, "petit", view);
+  }
+  fsm.alertHomeDelay = () => alertCloseDelay("overview");
+  fsm.forceHome();
+  fsm.mouseLeft();
+  seconds(1);
+  assert.equal(fsm.state, "petit");
+});
+
+test("an update can hold the island open then give its result its full reading time", () => {
+  fsm.homeToPetitDelay = 1;
+  fsm.alertHomeDelay = () => alertCloseDelay("update");
+  let working = false;
+  fsm.keepHomeOpen = () => working;
+  fsm.forceHome();
+  fsm.mouseLeft();
+  seconds(25);
+  working = true;
+  fsm.mouseLeft();
+  assert.equal(fsm.homeCollapseDueAt, null);
+  seconds(60);
+  assert.equal(fsm.state, "home");
+  working = false;
+  fsm.mouseLeft();
+  seconds(29);
+  assert.equal(fsm.state, "home");
+  seconds(1);
   assert.equal(fsm.state, "petit");
 });

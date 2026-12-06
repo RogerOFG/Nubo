@@ -145,6 +145,18 @@ impl PollGate {
     pub(crate) fn is_active(&self) -> bool {
         *self.active.lock().unwrap()
     }
+
+    pub(crate) fn pause_changed(&self) {
+        let _guard = self.active.lock().unwrap();
+        self.cv.notify_all();
+    }
+
+    fn wait_while_paused(&self) {
+        let mut guard = self.active.lock().unwrap();
+        while crate::integrations::PAUSED.load(Ordering::Relaxed) {
+            guard = self.cv.wait(guard).unwrap();
+        }
+    }
 }
 
 pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -544,8 +556,12 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
             // not the webview delivers the pointer to such a small window.
             let mut parked_ticks: u8 = 0;
             loop {
+                gate.wait_while_paused();
                 if gate.wait_active_for(Duration::from_millis(250)) {
                     break;
+                }
+                if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+                    continue;
                 }
                 if platform::CURSOR_POLL && gate.collapsed.load(Ordering::Relaxed) {
                     wake_if_hovered(&app, &gate);
@@ -561,7 +577,7 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
             let mut far = false;
             while gate.is_active() {
                 std::thread::sleep(Duration::from_millis(if far { FAR_PERIOD_MS } else { period }));
-                if !gate.is_active() {
+                if !gate.is_active() || crate::integrations::PAUSED.load(Ordering::Relaxed) {
                     break;
                 }
 

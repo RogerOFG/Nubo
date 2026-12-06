@@ -52,7 +52,7 @@ pub enum Step {
     Reply(usize, String),
     Send(Outgoing),
     Merge(Merge),
-    SaveAttachments(usize, String),
+    SaveAttachments(usize),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -177,7 +177,7 @@ pub fn decode(json: &str) -> Result<Plan, String> {
                     file: a.get("file").and_then(Value::as_str).map(String::from),
                 })
             }
-            "save_attachments" | "save" => Step::SaveAttachments(message()?, need("folder")?),
+            "save_attachments" | "save" => Step::SaveAttachments(message()?),
             other => return Err(format!("action {index} has an unknown type \"{other}\"")),
         };
         steps.push(step);
@@ -268,7 +268,8 @@ Actions:
 - {\"type\": \"reply\", \"message\": n, \"body\": \"...\"} : a reply draft opened in Outlook, not sent
 - {\"type\": \"send\", \"to\": [\"address\"], \"cc\": [], \"subject\": \"...\", \"body\": \"...\", \"attachments_from\": n (optional: that message's attachments), \"files\": [\"C:\\\\path\"] (optional)}
 - {\"type\": \"merge\", \"from_message\": n, \"attachment\": \"name of a PDF in that message\", \"split_pages\": true, \"match\": \"key\" or \"order\", \"recipients\": [{\"email\": \"...\", \"name\": \"...\", \"key\": \"what is written on their page, like a city\"}], \"subject\": \"... {key} ...\", \"body\": \"Hello {name}, ...\"} : one mail per recipient, each with the PDF page that contains their key (or the page in the same order)
-- {\"type\": \"save_attachments\", \"message\": n, \"folder\": \"C:\\\\Users\\\\...\"}
+- {\"type\": \"save_attachments\", \"message\": n} : saves to Nubo's attachment folder
+For files in a send or merge plan, use only paths supplied by Nubo for files the user dropped into the chat. Ask the user to drop any other files before proposing the plan.
 Rules: nothing happens until the user clicks Run under your plan, so never say it is done. Never invent an address: use only addresses the user gave, found in their messages, or in a file they shared. If something is missing (the recipients' addresses, which message), ask instead of writing a plan. A question about their mail gets an answer, without a plan. Plain text bodies, in the user's language.";
 
 pub struct Line {
@@ -360,7 +361,7 @@ mod tests {
         let Step::Merge(m) = &plan.steps[4] else { panic!() };
         assert_eq!(m.recipients[1].key, "Lyon");
         assert!(m.match_by_key && m.split_pages);
-        assert_eq!(plan.steps[5], Step::SaveAttachments(1, "C:\\Plans".into()));
+        assert_eq!(plan.steps[5], Step::SaveAttachments(1));
         // Still streaming, broken, and an action that does not exist.
         assert_eq!(extract("Ok\n```nubo-mail\n{\"actions\": ["), ("Ok".into(), None, None));
         assert!(extract("```nubo-mail\n{\"actions\": [{\"type\": \"send\"}]}\n```").2.unwrap().contains("needs \"to\""));

@@ -11,6 +11,7 @@ import { Sound } from "../core/sound";
 import { State, type ApprovalInfo, type AskedQuestion } from "../core/state";
 import { pillDefinition } from "../core/pills";
 import { agentColor, agentName, takesCard, validateAgent } from "./agents";
+import { RESPONSE_ALERT_SECONDS } from "./fsm";
 import type { Island } from "./island";
 import { parseClaudePlan, restorePlanUsage } from "../core/plan";
 import { setClaudePlanUsage, storedClaudePlanUsage } from "../views/usage";
@@ -20,7 +21,6 @@ import { SPOTIFY_ID } from "../core/spotify";
 
 const CLAUDE_ID = "integration_claude";
 const CURSOR_ID = "agent_cursor";
-export const RESPONSE_ALERT_SECONDS = 10;
 /** Stop runs before other hooks have had their chance to continue the turn. */
 const CODEX_STOP_SETTLE_MS = 2_000;
 const CODEX_WORK_EVENTS = new Set([
@@ -143,10 +143,12 @@ export function settledElsewhere(
   sessionId: string,
   tool: string | undefined,
   input: Record<string, unknown> | undefined,
+  toolCallId?: string,
 ): boolean {
   if (pending.pillId !== agentId || pending.sessionId !== sessionId) return false;
   if (TURN_OVER.has(name)) return true;
   if (name !== "PostToolUse" && name !== "PostToolUseFailure") return false;
+  if (pending.toolCallId && toolCallId) return pending.toolCallId === toolCallId;
   const t = tool ?? "Tool";
   return t === pending.tool && approvalTarget(t, input ?? {}) === pending.command;
 }
@@ -183,6 +185,8 @@ interface HookPayload {
   /** Stop: the turn's final answer (Markdown) — Claude Code's, Hermes's, Codex's. */
   last_assistant_message?: string;
   tool_name?: string;
+  tool_use_id?: string;
+  toolCall?: { id?: string };
   tool_input?: Record<string, unknown>;
   /** Set by the relay when an edit was too big to forward whole (> 256 KB). */
   nubo_diff_truncated?: boolean;
@@ -446,6 +450,12 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
   const isExternalAgent = validAgent !== null;
   const sessionId = payload.session_id ?? "";
   const isCodex = validAgent === "codex";
+  // Release unsupported permission hooks before they can affect session state.
+  // This includes Codex sessions with an older copy of Nubo's hook loaded.
+  if (name === "PermissionRequest" && !takesCard(validAgent, payload.nubo_kind)) {
+    if (payload.request_id) void Bridge.approvalDecline(payload.request_id);
+    return;
+  }
   if (isCodex) {
     const current = State.tasks.find((task) => task.id === agentId);
     const differentSession = !!(sessionId && current?.sessionId && current.sessionId !== sessionId);
@@ -532,18 +542,21 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
     }
   };
 
-  // Requests of a turn that is over still in line are moot: released at once,
-  // before the card below goes, so none of them can take its place.
-  if (TURN_OVER.has(name)) {
-    const moot = dropQueued((x) => x.pillId === agentId && x.sessionId === (payload.session_id ?? ""));
-    for (const x of moot) if (x.requestId) void Bridge.approvalDecline(x.requestId);
+  // Clear resolved requests from the queue before dismissing the visible card,
+  // so a permission answered elsewhere cannot be promoted to the front.
+  const toolCallId = payload.tool_use_id || payload.toolCall?.id;
+  const settled = (approval: ApprovalInfo) => settledElsewhere(
+    approval, name, agentId, sessionId, payload.tool_name, payload.tool_input, toolCallId,
+  );
+  for (const approval of dropQueued(settled)) {
+    if (approval.requestId) void Bridge.approvalDecline(approval.requestId);
   }
 
   // The turn that asked for a permission is over — answered in the terminal,
   // interrupted, or a new prompt — so the card would be lying. It goes, and the
   // relay is released without a decision. Same rule as the Mac.
   const pending = State.pendingApproval;
-  if (pending && settledElsewhere(pending, name, agentId, sessionId, payload.tool_name, payload.tool_input)) {
+  if (pending && settled(pending)) {
     if (pending.requestId) void Bridge.approvalDecline(pending.requestId);
     dropPendingCard(island);
   }
@@ -736,15 +749,6 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       break;
 
     case "PermissionRequest": {
-      // Only Claude Code and the agents the relay can answer for (Codex, Copilot
-      // CLI, Muse Code, and Antigravity's commands when that is turned on — same
-      // as the Mac) get a card. Anyone else's request is declined at once, so the
-      // agent asks in its own terminal.
-      if (isExternalAgent && !takesCard(validAgent, payload.nubo_kind)) {
-        if (payload.request_id) void Bridge.approvalDecline(payload.request_id);
-        break;
-      }
-
       const requestId = payload.request_id ?? "";
       // If this exact request is already showing or queued, ack again and leave it alone
       if (State.pendingApproval?.requestId === requestId || State.approvalQueue.some((x) => x.requestId === requestId)) {
@@ -774,6 +778,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       const info: ApprovalInfo = {
         requestId,
         sessionId,
+        ...(toolCallId ? { toolCallId } : {}),
         pillId: agentId,
         tool,
         command: approvalTarget(tool, input),

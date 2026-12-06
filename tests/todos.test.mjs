@@ -1,9 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { counts, dayOf, dueTasks, firstIntervalReminder, isDone, isOverdue, markReminded, minutesOf, pendingReminder, postponeReminder, tasksFor } from "../src/core/todos.ts";
+import { counts, dayOf, dueTasks, firstIntervalReminder, isDone, isOverdue, markReminded, minutesOf, nextReminderTime, pendingReminder, postponeReminder, tasksFor } from "../src/core/todos.ts";
 
 const task = (over = {}) => ({ id: "a", title: "T", time: "", daily: false, doneDay: "", notifiedDay: "", ...over });
 const at = (day, h, m) => new Date(`${day}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00`);
+
+test("the reminder timer sleeps until the first outstanding alarm", () => {
+  const day = "2026-11-21";
+  const now = at(day, 10, 30);
+  const next = at(day, 10, 45).getTime();
+  const repeated = task({ repeatMinutes: 45, nextReminderAt: next });
+  const snoozed = task({ time: "10:00", snoozedUntil: at(day, 10, 35).getTime() });
+  assert.equal(nextReminderTime([task()], now), null);
+  assert.equal(nextReminderTime([task({ time: "12:00" }), repeated], now), next);
+  assert.equal(nextReminderTime([repeated, snoozed], now), snoozed.snoozedUntil);
+  assert.equal(nextReminderTime([task({ time: "09:00", daily: true, notifiedDay: day })], now),
+    at("2026-11-22", 9, 0).getTime());
+});
 
 test("hourly reminders keep the chosen minute and fire more than once per day", () => {
   const day = "2026-11-21";

@@ -21,7 +21,7 @@ import { onLanguageChange, t, tl, type Msg } from "../i18n/i18n";
 const T = {
   get title() { return t("Weekly recap"); },
   get noActivity() { return t("No activity last week"); },
-  get noActivitySub() { return t("Nubo counts your agent sessions as they happen — check back next Monday."); },
+  get noActivitySub() { return t("Nubo counts your agent sessions as they happen. Check back next week."); },
   get coding() { return t("coding"); },
   get session() { return t("session"); },
   get sessions() { return t("sessions"); },
@@ -55,15 +55,13 @@ function chip(value: string, label: string): HTMLElement {
   );
 }
 
-/** "Label value · Label value" — values in white, like the who-row. */
-function metaLine(pairs: [string, string][]): HTMLElement | null {
+function metaGrid(pairs: [string, string][]): HTMLElement | null {
   if (pairs.length === 0) return null;
-  const el = h("div", { class: "recap-meta" });
-  pairs.forEach(([label, value], i) => {
-    if (i > 0) el.append(h("span", { class: "sep", text: "·" }));
-    el.append(h("span", { text: label }), h("span", { class: "n", text: value }));
-  });
-  return el;
+  return h("dl", { class: "recap-meta" }, ...pairs.map(([label, value]) =>
+    h("div", { class: "recap-meta-item" },
+      h("dt", { text: label }), h("dd", { text: value, title: value }),
+    ),
+  ));
 }
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
@@ -97,16 +95,15 @@ export function buildRecap(actions: ViewActions): ViewHost {
     }
     if (s.commandsRun > 0) chips.append(chip(formatCount(s.commandsRun), T.commands));
 
-    const first: [string, string][] = [];
-    if (s.topAgent) first.push([T.topAgent, s.topAgent]);
-    if (s.topProject) first.push([T.topProject, s.topProject]);
-    if (s.busiestDay) first.push([T.busiestDay, t(s.busiestDay)]);
-    const second: [string, string][] = [];
-    if (s.longestSessionMinutes > 1) second.push([T.longest, formatDuration(s.longestSessionMinutes)]);
+    const details: [string, string][] = [];
+    if (s.topAgent) details.push([T.topAgent, s.topAgent]);
+    if (s.topProject) details.push([T.topProject, s.topProject]);
+    if (s.busiestDay) details.push([T.busiestDay, t(s.busiestDay)]);
+    if (s.longestSessionMinutes > 1) details.push([T.longest, formatDuration(s.longestSessionMinutes)]);
     if (s.permissionsAllowed + s.permissionsDenied > 0) {
-      second.push([T.permissions, T.allowedDenied(s.permissionsAllowed, s.permissionsDenied)]);
+      details.push([T.permissions, T.allowedDenied(s.permissionsAllowed, s.permissionsDenied)]);
     }
-    if (s.questions > 0) second.push([T.questions, formatCount(s.questions)]);
+    if (s.questions > 0) details.push([T.questions, formatCount(s.questions)]);
 
     return h("div", { class: "stack recap-stack" },
       h("div", { class: "recap-head" },
@@ -115,8 +112,7 @@ export function buildRecap(actions: ViewActions): ViewHost {
         h("span", { class: "recap-range", text: weekRangeLabel(s) }),
       ),
       chips,
-      metaLine(first),
-      metaLine(second),
+      metaGrid(details),
       h("div", { class: "actions" },
         btn(T.shareImage, "primary", () => showShare(s)),
         btn(T.ok, "secondary", () => actions.collapse()),

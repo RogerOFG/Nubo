@@ -32,6 +32,7 @@ beforeEach(() => {
   State.paused = false;
   State.isPinned = false;
   State.pendingApproval = null;
+  State.approvalQueue = [];
   State.settings = { ...DEFAULT_SETTINGS };
   State.loadIntegrationTasks();
 });
@@ -83,6 +84,18 @@ test("another call's result (a subagent alongside) or another session's never co
   hook({ hook_event_name: "PreToolUse", session_id: "s1", cwd: "C:\\p\\proj", tool_name: "Bash", tool_input: { command: "npm test" } });
   assert.equal(State.pendingApproval?.requestId, "r1");
   assert.deepEqual(sent("approval_decline"), []);
+});
+
+test("a resolved Copilot approval is removed from the queue by its tool call ID", () => {
+  ask("visible");
+  const copilot = { nubo_agent: "copilot", tool_use_id: "call-1" };
+  ask("resolved", copilot);
+  ask("still-pending", { ...copilot, tool_use_id: "call-2" });
+  hook({ ...copilot, hook_event_name: "PostToolUse", session_id: "s1", tool_name: "Bash", tool_input: { command: "npm test" } });
+  assert.deepEqual(State.approvalQueue.map((x) => x.requestId), ["still-pending"]);
+  assert.deepEqual(sent("approval_decline"), [{ requestId: "resolved" }]);
+  emit("approval-expired", "visible");
+  assert.equal(State.pendingApproval?.requestId, "still-pending");
 });
 
 test("settledElsewhere: the turn ending, or the same call's result or failure", () => {

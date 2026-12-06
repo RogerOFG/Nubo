@@ -1,6 +1,33 @@
 import { defineConfig, type Plugin } from "vite";
 import { existsSync, mkdirSync, readdirSync, copyFileSync, createReadStream } from "node:fs";
 import { resolve, join, extname } from "node:path";
+import { localeSources } from "./scripts/locales.mjs";
+
+function interfaceLocales(): Plugin {
+  let catalog = localeSources(__dirname);
+  return {
+    name: "nubo-interface-locales",
+    resolveId(id) {
+      return catalog.sources.has(id) ? "\0" + id : undefined;
+    },
+    load(id) {
+      const source = id.startsWith("\0") && catalog.sources.get(id.slice(1));
+      if (!source) return;
+      for (const path of catalog.paths) this.addWatchFile(path);
+      return source;
+    },
+    handleHotUpdate({ file, server }) {
+      if (!catalog.paths.includes(resolve(file))) return;
+      catalog = localeSources(__dirname);
+      for (const id of catalog.sources.keys()) {
+        const module = server.moduleGraph.getModuleById("\0" + id);
+        if (module) server.moduleGraph.invalidateModule(module);
+      }
+      server.ws.send({ type: "full-reload" });
+      return [];
+    },
+  };
+}
 
 // ───────────────────────────────────────────────────────────────────────────────
 // THE one and only place the shared sound folder is declared.
@@ -45,7 +72,7 @@ function sharedSounds(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [sharedSounds()],
+  plugins: [interfaceLocales(), sharedSounds()],
   clearScreen: false,
   server: {
     port: 1420,
@@ -68,14 +95,6 @@ export default defineConfig({
         nubo: resolve(__dirname, "nubo.html"),
         pill: resolve(__dirname, "pill.html"),
       },
-      output: {
-        // The interface's strings in every language (src/i18n/*.json) make a
-        // chunk of their own, kept apart from the code that changes more often.
-        manualChunks: (id) => (/[\\/]src[\\/]i18n[\\/][^\\/]+\.json$/.test(id) ? "i18n" : undefined),
-      },
     },
-    // That chunk is about 0.8 MB and loaded from disk, never downloaded: the
-    // default 500 kB warning is meant for web pages.
-    chunkSizeWarningLimit: 1200,
   },
 });

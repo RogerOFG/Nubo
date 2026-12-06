@@ -62,6 +62,16 @@ pub const HOME_VAR: &str = "USERPROFILE";
 /// Keeps spawned helpers from flashing a console window.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Whether Windows launched this process with an MSIX package identity.
+pub fn is_packaged() -> bool {
+    use ::windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+    use ::windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+
+    let mut length = 0;
+    // A null buffer only asks Windows for the required size.
+    unsafe { GetCurrentPackageFullName(&mut length, None) == ERROR_INSUFFICIENT_BUFFER }
+}
+
 // ── Files ─────────────────────────────────────────────────────────────────────
 
 /// %APPDATA%\Nubo — preferences.

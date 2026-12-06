@@ -1,12 +1,13 @@
 // Weekly recap — when the card opens, and what it shows. Port of
 // AppDelegate.checkMondayRecap / openWeeklyRecap.
 //
-// It opens on its own once a week, on Monday from 8 am, at the first of:
+// It opens on its own once a week, from 8 am on the chosen day, at the first of:
 //   * the launch greeting ending (the app starting that day),
 //   * an agent starting work (SessionStart / UserPromptSubmit — Rust sends
 //     `recap-check` when it sees one),
 //   * the island waking from hidden (the user coming back to the machine).
-// And any time from the tray: "Weekly recap". Nothing here runs on a timer.
+//   * an idle check (once a minute, in main.ts).
+// It can also be opened any time from the tray: "Weekly recap".
 
 import { Bridge, IS_TAURI } from "../core/bridge";
 import type { IslandViewName } from "../core/layout";
@@ -27,12 +28,13 @@ const QUIET_VIEWS: ReadonlySet<IslandViewName> = new Set(["overview", "empty", "
 /** Same 1.5 s as the Mac, so it never lands on top of the event that triggered it. */
 const SHOW_DELAY_MS = 1500;
 
-class RecapController {
+export class RecapController {
   summary: WeeklySummary | null = null;
   prefs: RecapPrefs = { ...DEFAULT_PREFS };
   /** Bumped on every load, so the view knows to rebuild (and leave share mode). */
   version = 0;
   private checking = false;
+  private lastAutoWeek = "";
 
   /** Reads last week from Rust. A plain browser (`npm run dev`) gets the sample week. */
   async load(now = new Date()): Promise<WeeklySummary | null> {
@@ -52,24 +54,33 @@ class RecapController {
     host.alert("recap");
   }
 
-  /** Monday ≥ 8 am, not shown yet this week, something to show, nobody interrupted. */
+  /** Show the previous full week once, when the configured day has arrived. */
   async check(host: RecapHost, now = new Date()) {
-    // The clock first: six days out of seven this is all that runs.
-    if (this.checking || !shouldAutoShow(now, "") || !this.quiet()) return;
+    const week = dayKey(mondayOf(now));
+    if (this.checking || this.lastAutoWeek === week || !this.quiet() || !IS_TAURI) return;
     this.checking = true;
+    let scheduled = false;
     try {
-      const prefs = IS_TAURI ? await Bridge.recapPrefs() : null;
-      if (!prefs?.enabled || !shouldAutoShow(now, prefs.lastShownWeek)) return;
+      const prefs = await Bridge.recapPrefs();
+      if (!prefs?.enabled || !shouldAutoShow(now, prefs.lastShownWeek, prefs.notificationDay)) return;
       if (!(await this.load(now))) return;
-      const week = dayKey(mondayOf(now));
-      window.setTimeout(() => {
-        if (!this.quiet()) return;
-        host.alert("recap");
-        void Bridge.recapMarkShown(week);
-        this.prefs.lastShownWeek = week;
+      window.setTimeout(async () => {
+        try {
+          if (!this.quiet()) return;
+          const current = await Bridge.recapPrefs();
+          if (!current?.enabled || !shouldAutoShow(now, current.lastShownWeek, current.notificationDay)
+              || !this.quiet()) return;
+          host.alert("recap");
+          this.lastAutoWeek = week;
+          this.prefs.lastShownWeek = week;
+          await Bridge.recapMarkShown(week);
+        } finally {
+          this.checking = false;
+        }
       }, SHOW_DELAY_MS);
+      scheduled = true;
     } finally {
-      this.checking = false;
+      if (!scheduled) this.checking = false;
     }
   }
 

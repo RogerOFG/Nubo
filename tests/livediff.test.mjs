@@ -5,7 +5,8 @@
 import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { emit } from "./tauri.mjs";
-import { registerHookHandlers, RESPONSE_ALERT_SECONDS } from "../src/island/hooks.ts";
+import { registerHookHandlers } from "../src/island/hooks.ts";
+import { RESPONSE_ALERT_SECONDS } from "../src/island/fsm.ts";
 import { DEFAULT_SETTINGS, DIFF_TTL_MS, MAX_DIFFS_PER_PILL, State } from "../src/core/state.ts";
 import { parseDiffStep } from "../src/core/diff.ts";
 

@@ -24,6 +24,7 @@ export interface UpdateStatus {
   phase: UpdatePhase;
   check: UpdateCheck;
   platform: "windows" | "linux";
+  managedByStore: boolean;
 }
 
 /** Rust's offers: the question, a version to announce, or the card asked for (tray, Check now). */
@@ -37,6 +38,7 @@ export const NO_UPDATE: UpdateStatus = {
   phase: { kind: "idle" },
   check: "none",
   platform: "windows",
+  managedByStore: false,
 };
 
 export interface IslandNow {

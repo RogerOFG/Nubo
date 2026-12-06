@@ -15,8 +15,7 @@
 // listens (`onLanguageChange`), views/dom.ts relabels the text it was given
 // as `tl(…)`, and the views redraw the rest on their next sync.
 
-import MAC from "./strings.json";
-import EXTRA from "./extra.json";
+import { englishPlurals, loaders } from "virtual:nubo-locales";
 
 export const LANGUAGE_CODES = ["en", "zh-Hans", "hi", "es", "ar", "fr", "bn", "pt-BR", "ru", "id", "de", "tr", "ko", "ja"] as const;
 export type Language = (typeof LANGUAGE_CODES)[number];
@@ -41,14 +40,10 @@ export const LANGUAGES: readonly { code: Language; name: string }[] = [
 
 export type Vars = Record<string, string | number>;
 type Plural = Partial<Record<Intl.LDMLPluralRule, string>>;
-type Entry = Partial<Record<Language, string | Plural>>;
-type Table = Record<string, Entry>;
-
-/** extra.json wins over the Mac's table where both have a string. */
-const TABLE: Table = {
-  ...((MAC as { strings: Table }).strings),
-  ...((EXTRA as { strings: Table }).strings),
-};
+type Catalog = Record<string, string | Plural>;
+const catalogs = new Map<Language, Catalog>();
+const loading = new Map<Language, Promise<boolean>>();
+let requested = 0;
 
 let current: Language = "en";
 const listeners = new Set<(lang: Language) => void>();
@@ -107,6 +102,28 @@ export function setLanguage(lang: Language): boolean {
   return true;
 }
 
+/** Loads a single bundled catalog. English uses the keys already in the UI. */
+export function loadLanguage(lang: Language): Promise<boolean> {
+  if (lang === "en" || catalogs.has(lang)) return Promise.resolve(true);
+  const pending = loading.get(lang);
+  if (pending) return pending;
+  const load = loaders[lang];
+  if (!load) return Promise.resolve(false);
+  const result = load().then(({ default: catalog }) => {
+    catalogs.set(lang, catalog);
+    return true;
+  }, () => false).finally(() => loading.delete(lang));
+  loading.set(lang, result);
+  return result;
+}
+
+/** Applies the last requested language after its catalog arrives. */
+export async function useLanguage(lang: Language): Promise<boolean> {
+  const request = ++requested;
+  const ready = await loadLanguage(lang);
+  return request === requested && setLanguage(ready ? lang : "en");
+}
+
 /** Called after every language change; returns the unsubscribe. */
 export function onLanguageChange(listener: (lang: Language) => void): () => void {
   listeners.add(listener);
@@ -146,7 +163,7 @@ function pickPlural(forms: Plural, lang: Language, count: number): string | unde
 /** The raw translation of `key` in `lang`, or undefined. */
 export function lookup(key: string, lang: Language = current): string | Plural | undefined {
   if (lang === "en") return undefined;
-  return TABLE[key]?.[lang];
+  return catalogs.get(lang)?.[key];
 }
 
 /**
@@ -176,8 +193,8 @@ export function tn(one: string, other: string, count: number, vars?: Vars): stri
   }
   if (typeof found === "string") return interpolate(found, all);
   // English, or a language without this string: the English forms.
-  const englishForms = TABLE[other]?.en;
-  if (englishForms && typeof englishForms !== "string") {
+  const englishForms = englishPlurals[other];
+  if (englishForms) {
     const text = pickPlural(englishForms, "en", count);
     if (text) return interpolate(text, all);
   }
@@ -262,11 +279,10 @@ export function dayMonth(month: number, day: number): string {
 
 /** Every key of both tables, for the tests. */
 export function allKeys(): string[] {
-  return Object.keys(TABLE);
+  return [...new Set([...catalogs.values()].flatMap((catalog) => Object.keys(catalog)))];
 }
 
 /** True when `key` has a translation in every language but English. */
 export function isComplete(key: string): boolean {
-  const entry = TABLE[key];
-  return !!entry && LANGUAGE_CODES.every((l) => l === "en" || entry[l] !== undefined);
+  return LANGUAGE_CODES.every((l) => l === "en" || lookup(key, l) !== undefined);
 }

@@ -565,4 +565,15 @@ mod tests {
             assert!(gone.is_ok(), "a closed relay must be seen within the poll");
         });
     }
+
+    #[test]
+    fn a_live_relay_with_unread_bytes_is_not_treated_as_disconnected() {
+        block_on(async {
+            let (mut ours, mut theirs) = tokio::io::duplex(64);
+            theirs.write_all(b"still connected").await.unwrap();
+            assert!(tokio::time::timeout(Duration::from_millis(50), client_gone(&mut ours)).await.is_err());
+            drop(theirs);
+            assert!(tokio::time::timeout(Duration::from_millis(50), client_gone(&mut ours)).await.is_ok());
+        });
+    }
 }

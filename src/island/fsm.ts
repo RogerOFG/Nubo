@@ -1,7 +1,27 @@
 // Island open/close FSM — port of IslandStateMachine.swift.
 // No DOM, no Tauri: it only reports transitions.
 
+import type { IslandViewName } from "../core/layout";
+
 export type FsmState = "hidden" | "petit" | "home" | "nubo";
+
+export const RESPONSE_ALERT_SECONDS = 10;
+
+/** Seconds to read an alert once the pointer is outside the island. */
+export function alertCloseDelay(view: IslandViewName): number | null {
+  switch (view) {
+    case "finished":
+    case "error":
+      return RESPONSE_ALERT_SECONDS;
+    case "update":
+      return 30;
+    case "whatsNew":
+    case "recap":
+      return 45;
+    default:
+      return null;
+  }
+}
 
 export class IslandStateMachine {
   state: FsmState = "hidden";

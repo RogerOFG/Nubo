@@ -59,7 +59,7 @@ impl Relay {
             Shell::Sh => format!("\"{}\"", self.exe.replace('\\', "/")),
             // A quoted string alone is an expression in PowerShell: `&` runs it.
             // Inside single quotes only `'` is special, and it doubles.
-            Shell::PowerShell => format!("& '{}'", self.exe.replace('\'', "''")),
+            Shell::PowerShell => format!("& {}", crate::launch::ps_quote(&self.exe)),
             // cmd /C keeps the quotes of a lone quoted program name; a plain path
             // goes unquoted so it also works if the agent turns out to use
             // PowerShell. A Windows path cannot contain `"`.
@@ -264,10 +264,9 @@ impl Agent {
         }
     }
 
-    /// Whether the island can answer this agent's permission requests. Must
-    /// match `takes_decisions` in the relay (hook/src/reply.rs).
+    /// Whether Nubo installs a permission hook it can answer from the island.
     fn approvals(self) -> bool {
-        matches!(self, Agent::Codex | Agent::Copilot | Agent::Muse | Agent::OpenCode)
+        matches!(self, Agent::Copilot | Agent::Muse | Agent::OpenCode)
     }
 }
 
@@ -597,9 +596,8 @@ fn cursor_install(root: &Value, command: &str) -> Result<Value, String> {
 // ── Codex — ~/.codex/hooks.json ───────────────────────────────────────────────
 //
 // Claude-style groups without a matcher, timeouts in seconds; Codex sends the
-// event name in the payload. PermissionRequest waits for the island (120 s,
-// with a status line shown in Codex meanwhile) and is answered with Claude
-// Code's hookSpecificOutput — only after a click. Codex runs hook commands with
+// event name in the payload. Codex handles approvals itself: PermissionRequest
+// runs before Codex selects a human or automatic reviewer. Codex runs hooks with
 // `cmd /C` on Windows and `$SHELL -lc` elsewhere, and only once the user has
 // trusted them with /hooks.
 
@@ -607,7 +605,6 @@ const CODEX_EVENTS: &[(&str, u64)] = &[
     ("SessionStart", 10),
     ("UserPromptSubmit", 10),
     ("PreToolUse", 10),
-    ("PermissionRequest", 120),
     ("PostToolUse", 10),
     ("Stop", 10),
     ("SubagentStart", 10),
@@ -616,17 +613,24 @@ const CODEX_EVENTS: &[(&str, u64)] = &[
     ("SessionEnd", 3),
 ];
 
-const CODEX_WAITING: &str = "Waiting for your answer in the island (Nubo)";
-
 fn codex_install(root: &Value, command: &str) -> Result<Value, String> {
-    let events = CODEX_EVENTS.iter().map(|(event, timeout)| {
-        let mut hook = json!({ "type": "command", "command": command, "timeout": timeout });
-        if *event == "PermissionRequest" {
-            hook["statusMessage"] = json!(CODEX_WAITING);
+    // Remove our legacy permission hook during reinstall, preserving other hooks.
+    let mut root = root.as_object().cloned().unwrap_or_default();
+    let mut hooks = object_at(&root, "hooks")?;
+    if hooks.contains_key("PermissionRequest") {
+        let kept = without_ours_in_groups(&list_at(&hooks, "PermissionRequest")?, "codex");
+        if kept.is_empty() {
+            hooks.remove("PermissionRequest");
+        } else {
+            hooks.insert("PermissionRequest".into(), Value::Array(kept));
         }
+    }
+    root.insert("hooks".into(), Value::Object(hooks));
+    let events = CODEX_EVENTS.iter().map(|(event, timeout)| {
+        let hook = json!({ "type": "command", "command": command, "timeout": timeout });
         (event.to_string(), json!({ "hooks": [hook] }))
     });
-    groups_install(root, "codex", events).map(Value::Object)
+    groups_install(&Value::Object(root), "codex", events).map(Value::Object)
 }
 
 // ── GitHub Copilot CLI — ~/.copilot/hooks/nubo.json ─────────────────────────
@@ -1237,12 +1241,29 @@ mod tests {
             let ours = installed["hooks"][event].as_array().unwrap().last().unwrap()["hooks"][0].clone();
             assert_eq!(ours["timeout"], *timeout, "{event}");
             assert!(ours["command"].as_str().unwrap().ends_with("--agent codex"), "{event}");
-            assert_eq!(ours.get("statusMessage").is_some(), *event == "PermissionRequest");
+            assert!(ours.get("statusMessage").is_none(), "{event}");
         }
         assert_eq!(installed["hooks"]["PreToolUse"][0]["matcher"], "Bash");
         assert_eq!(removed.unwrap(), serde_json::from_str::<Value>(existing).unwrap());
-        assert!(Agent::Codex.approvals());
+        assert!(!Agent::Codex.approvals());
         let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn codex_reinstall_removes_only_its_legacy_permission_hook() {
+        let third_party = json!({"type":"command", "command":"guard.sh"});
+        let root = json!({"hooks":{"PermissionRequest":[{"matcher":"Bash","hooks":[
+            {"type":"command", "command":"/x/nubo-hook --agent codex"}, third_party.clone()
+        ]}]}});
+        let installed = codex_install(&root, "/x/nubo-hook --agent codex").unwrap();
+        assert_eq!(installed["hooks"]["PermissionRequest"],
+            json!([{"matcher":"Bash","hooks":[third_party]}]));
+        assert!(installed["hooks"]["Stop"].is_array());
+        let ours_only = json!({"hooks":{"PermissionRequest":[{"hooks":[
+            {"type":"command", "command":"/x/nubo-hook --agent codex"}
+        ]}]}});
+        let installed = codex_install(&ours_only, "/x/nubo-hook --agent codex").unwrap();
+        assert!(installed["hooks"].get("PermissionRequest").is_none());
     }
 
     #[test]
@@ -1304,9 +1325,9 @@ mod tests {
     }
 
     #[test]
-    fn only_codex_copilot_muse_and_opencode_take_approvals() {
+    fn only_copilot_muse_and_opencode_register_permission_hooks() {
         let with: Vec<&str> = Agent::ALL.iter().filter(|a| a.approvals()).map(|a| a.id()).collect();
-        assert_eq!(with, ["codex", "copilot", "muse", "opencode"]);
+        assert_eq!(with, ["copilot", "muse", "opencode"]);
     }
 
     #[test]

@@ -2,9 +2,30 @@
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import type { IslandViewName } from "../core/layout";
-import { Todos, dueTasks, hasPendingReminders, loadTodos, markReminded, saveTodos } from "../core/todos";
+import { Todos, dueTasks, hasPendingReminders, loadTodos, markReminded, nextReminderTime, saveTodos } from "../core/todos";
 
 export function registerTodoReminders(island: { alert(view: IslandViewName): void; reveal(): void }) {
+  let timer: number | undefined;
+  let previousTasks = Todos.tasks;
+  let previousPause = State.paused;
+  let previousLoaded = Todos.loaded;
+
+  const schedule = () => {
+    previousTasks = Todos.tasks;
+    previousPause = State.paused;
+    previousLoaded = Todos.loaded;
+    window.clearTimeout(timer);
+    timer = undefined;
+    if (!Todos.loaded || State.paused) return;
+    const now = new Date();
+    const next = nextReminderTime(Todos.tasks, now);
+    if (next == null) return;
+    timer = window.setTimeout(() => {
+      check();
+      schedule();
+    }, Math.min(2_147_483_647, Math.max(0, next - now.getTime())));
+  };
+
   const check = () => {
     if (!Todos.loaded || State.paused) return;
     const now = new Date();
@@ -24,6 +45,11 @@ export function registerTodoReminders(island: { alert(view: IslandViewName): voi
     check();
     if (!State.paused && State.mode === "hidden" && hasPendingReminders()) island.reveal();
     State.notify();
+    schedule();
   });
-  window.setInterval(check, 1000);
+  State.subscribe(() => {
+    if (previousTasks !== Todos.tasks || previousPause !== State.paused || previousLoaded !== Todos.loaded) {
+      schedule();
+    }
+  });
 }

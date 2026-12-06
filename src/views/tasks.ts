@@ -356,6 +356,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
   render();
   return {
     el,
+    openNewTask: () => openTask(null),
     sync() {
       const shown = State.view === "tasks";
       // Leaving the tab with an editor open gives the keyboard back.

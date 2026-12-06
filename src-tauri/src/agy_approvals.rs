@@ -62,7 +62,10 @@ pub fn gate(payload: &Value, enabled: bool, home: &Path) -> Option<Gate> {
     // Nubo gives up 10 s before Antigravity stops waiting for the hook.
     let timeout = pre_tool_timeout(home).filter(|t| *t >= HOOK_TIMEOUT)?;
     let cwd = payload.get("cwd").and_then(Value::as_str).unwrap_or_default();
-    if AgyRules::load(home, cwd).verdict(&command) != Verdict::Unknown {
+    let rules = AgyRules::load(home, cwd);
+    // This hook runs before Antigravity evaluates permissions. In automatic mode
+    // leave the decision to Antigravity, including any explicit rules that ask.
+    if rules.automatic_execution || rules.verdict(&command) != Verdict::Unknown {
         return None;
     }
     Some(Gate { command, wait: Duration::from_secs((timeout - 10).min(110)) })
@@ -177,6 +180,24 @@ mod tests {
         let mut ns = run("npm install");
         ns["tool_name"] = json!("default_api:run_command");
         assert!(super::gate(&ns, true, &h).is_some());
+        let _ = std::fs::remove_dir_all(&h);
+    }
+
+    #[test]
+    fn automatic_execution_leaves_the_decision_to_antigravity() {
+        let h = home("automatic", Some(&hooks(Some(120))));
+        std::fs::write(h.join(".gemini/config/config.json"),
+            r#"{"userSettings":{"autoExecutionPolicy":"CASCADE_COMMANDS_AUTO_EXECUTION_EAGER"}}"#,
+        ).unwrap();
+        assert_eq!(gate(&run("node script.js"), true, &h), None);
+
+        let projects = h.join(".gemini/config/projects");
+        std::fs::create_dir_all(&projects).unwrap();
+        std::fs::write(projects.join("project.json"), r#"{
+            "projectResources":{"resources":[{"folderUri":"file:///work"}]},
+            "settings":{"autoExecutionPolicy":"CASCADE_COMMANDS_AUTO_EXECUTION_OFF"}
+        }"#).unwrap();
+        assert!(gate(&run("node script.js"), true, &h).is_some());
         let _ = std::fs::remove_dir_all(&h);
     }
 

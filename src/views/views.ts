@@ -14,6 +14,7 @@ import { buildPrompt } from "./chat";
 import { buildUpload, buildUploading } from "./upload";
 import { buildSnippets } from "./snippets";
 import { buildTasks } from "./tasks";
+import { buildTutorial } from "./tutorial";
 import { setLyricsBack } from "../core/lyrics";
 import { renderIntegrationCard, type IntegrationCardHooks } from "./integrations";
 import { highlightRow, listRows, openRow } from "./github";
@@ -76,6 +77,8 @@ export interface ViewActions {
 export interface ViewHost {
   el: HTMLElement;
   sync(): void;
+  /** Opens the task editor with an empty reminder. */
+  openNewTask?(): void;
   /** Called when the view becomes active, for views with a text field. */
   focus?(): void;
   /** Called every frame while the view is on screen. True = needs another frame. */
@@ -117,8 +120,9 @@ function agentWho(task: AgentTask | null, label: string): HTMLElement {
 }
 
 function stack(padLeft: number, padRight: number, ...children: Node[]): HTMLElement {
-  const el = h("div", { class: "stack" }, ...children);
-  el.style.padding = `4px ${padRight}px 4px ${padLeft}px`;
+  const el = h("div", { class: "stack inset-stack" }, ...children);
+  el.style.setProperty("--stack-left", `${padLeft}px`);
+  el.style.setProperty("--stack-right", `${padRight}px`);
   return el;
 }
 
@@ -612,6 +616,7 @@ function buildApproval(actions: ViewActions): ViewHost {
       // is the command, the file path or the URL being authorised, not just the
       // name of the tool asking.
       code.textContent = State.pendingApproval?.command || State.pendingApproval?.tool || "…";
+      code.title = code.textContent;
       // Two buttons, built once per kind of card. Rebuilding them between a
       // mouse-down and a mouse-up would swallow the click. "Always" is gone until
       // the remembered-rules list exists to back it. Antigravity waits on the card:
@@ -671,6 +676,7 @@ function buildQuestion(actions: ViewActions): ViewHost {
         who.append(agentWho(State.focusTask, t("is asking a question")));
         const task = State.focusTask;
         title.textContent = (task && lastTextStep(task.steps)) ?? t("Claude needs an answer.");
+        title.title = title.textContent;
         if (rowKey !== "terminal") {
           rowKey = "terminal";
           clear(row);
@@ -751,6 +757,7 @@ function buildError(actions: ViewActions): ViewHost {
       who.append(agentWho(task, whoLabel));
       title.textContent = task?.source === "n8n" ? t("Workflow stopped.") : t("Session stopped on an error.");
       detail.textContent = (task && lastTextStep(task.steps)) ?? t("No detail available.");
+      detail.title = detail.textContent;
     },
   };
 }
@@ -777,6 +784,7 @@ function buildFinished(actions: ViewActions): ViewHost {
       title.textContent = task?.finalLine || (task?.id === "agent_codex"
         ? t("Done")
         : (task && lastTextStep(task.steps)) || t("Session finished"));
+      title.title = title.textContent;
       // Sessions from the Claude desktop app live there, not in a terminal.
       const label = task?.id === "agent_codex" ? t("Open Codex")
         : task?.id === "agent_claude-desktop" ? t("Open Claude") : t("Open terminal");
@@ -789,9 +797,8 @@ function buildFinished(actions: ViewActions): ViewHost {
 // ── Confused ──────────────────────────────────────────────────────────────────
 
 function buildConfused(): ViewHost {
-  const body = h(
-    "div",
-    { class: "stack", style: "padding:0 18px 0 128px" },
+  const body = stack(
+    128, 18,
     h("div", { class: "title", text: tl("Too many hits at once.") }),
     h("div", { class: "sub", text: tl("Give me a sec — back to work in three seconds.") }),
   );
@@ -802,7 +809,7 @@ function buildConfused(): ViewHost {
 
 function buildNote(): ViewHost {
   const title = h("div", { class: "title" });
-  const el = h("div", { class: "view" }, card(null, h("div", { class: "stack", style: "padding:0 18px 0 98px" }, title)));
+  const el = h("div", { class: "view" }, card(null, stack(98, 18, title)));
   return {
     el,
     sync() {
@@ -916,6 +923,7 @@ export function buildViews(
   map.set("wardrobe", buildWardrobe(actions));
   map.set("update", buildUpdate());
   map.set("whatsNew", buildWhatsNew());
+  map.set("tutorial", buildTutorial(State.os === "windows"));
   map.set("launch", buildLaunch(actions));
   map.set("snippets", buildSnippets(actions));
   map.set("tasks", buildTasks(actions));
@@ -923,5 +931,8 @@ export function buildViews(
   map.set("mail", buildPlaceholder(tl("Sending by email isn't in this version."), ""));
   map.set("searching", buildPlaceholder(tl("Claude is searching…"), ""));
   map.set("result", buildPlaceholder(tl("Result"), ""));
+  for (const name of ["approval", "question", "error", "finished", "confused", "note", "recap", "update", "whatsNew"] as const) {
+    map.get(name)?.el.classList.add("alert-card");
+  }
   return map;
 }

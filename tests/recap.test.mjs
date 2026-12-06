@@ -154,8 +154,10 @@ test("the recap opens on Monday from 8 am, once a week", () => {
   assert.equal(shouldAutoShow(new Date(2026, 9, 5, 8, 0), ""), true);
   assert.equal(shouldAutoShow(new Date(2026, 9, 5, 18, 0), "2026-09-28"), true);
   assert.equal(shouldAutoShow(new Date(2026, 9, 5, 18, 0), "2026-10-05"), false);
-  assert.equal(shouldAutoShow(new Date(2026, 9, 6, 9, 0), ""), false); // Tuesday
-  assert.equal(shouldAutoShow(new Date(2026, 9, 4, 9, 0), ""), false); // Sunday
+  assert.equal(shouldAutoShow(new Date(2026, 9, 6, 9, 0), ""), true); // catch up on Tuesday
+  assert.equal(shouldAutoShow(new Date(2026, 9, 6, 9, 0), "", 2), false); // Wednesday not due yet
+  assert.equal(shouldAutoShow(new Date(2026, 9, 7, 9, 0), "", 2), true);
+  assert.equal(shouldAutoShow(new Date(2026, 9, 7, 9, 0), "", -1), false); // manual only
 });
 
 test("numbers stay short enough for a stat chip", () => {

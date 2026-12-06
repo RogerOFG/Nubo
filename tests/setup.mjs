@@ -6,10 +6,15 @@ import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import { internals } from "./tauri.mjs";
+import { localeSources } from "../scripts/locales.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const localeModules = localeSources(root).sources;
 
 // The sources import each other without an extension, which Vite resolves.
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (localeModules.has(specifier)) return { url: specifier, shortCircuit: true };
     const ours = !context.parentURL?.includes("/node_modules/");
     if (ours && specifier.startsWith(".") && !/\.(?:[cm]?[jt]s|json)$/.test(specifier)) {
       return nextResolve(`${specifier}.ts`, context);
@@ -19,6 +24,7 @@ registerHooks({
   // Vite imports JSON (src/i18n/*.json) without `with { type: "json" }`;
   // Node would refuse it, so it is handed over as a module.
   load(url, context, nextLoad) {
+    if (localeModules.has(url)) return { format: "module", source: localeModules.get(url), shortCircuit: true };
     if (url.startsWith("file:") && url.endsWith(".json") && !url.includes("/node_modules/")) {
       const source = readFileSync(fileURLToPath(url), "utf8");
       return { format: "module", source: `export default ${source};`, shortCircuit: true };
@@ -30,3 +36,8 @@ registerHooks({
 // The island reaches timers and Tauri through `window`.
 globalThis.window = globalThis;
 globalThis.__TAURI_INTERNALS__ = internals;
+
+// The DOM tests switch synchronously between catalogs, so warm the test
+// process here. App windows load only the selected locale at startup.
+const { LANGUAGE_CODES, loadLanguage } = await import("../src/i18n/i18n.ts");
+await Promise.all(LANGUAGE_CODES.map(loadLanguage));

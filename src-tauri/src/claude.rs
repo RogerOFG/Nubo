@@ -159,13 +159,17 @@ pub async fn send(
 ) -> Result<ChatReply, String> {
     // No key: Settings → Chat → Your AI subscriptions lets Claude Code answer
     // instead (cli_relay.rs); chat.rs sends the turn there before it gets here.
-    let Some(key) = secrets::get(KEY) else {
+    let Some(key) = secrets::get_async(KEY).await else {
         return Err(t("API key missing. Open settings."));
     };
     let endpoint = endpoint()?;
 
     let turn = chat.begin(chat::ANTHROPIC);
-    let user = json!({ "role": "user", "content": user_content(turn.first, context.as_ref(), &query) });
+    let first = turn.first;
+    let (user, plain) = tauri::async_runtime::spawn_blocking(move || {
+        let user = json!({ "role": "user", "content": user_content(first, context.as_ref(), &query) });
+        (user, chat::plain_question(first, context.as_ref(), &query))
+    }).await.map_err(|error| error.to_string())?;
     let body = request_body(model, &chat::system_prompt(true), &turn.history, &user);
 
     let response = call(&endpoint, &key, &body).await?;
@@ -173,7 +177,6 @@ pub async fn send(
 
     // Store the whole content — tool_use / tool_result blocks included — so the
     // next turn has the right context.
-    let plain = chat::plain_question(turn.first, context.as_ref(), &query);
     chat.commit(&turn, user, json!({ "role": "assistant", "content": blocks }), &plain, &text);
     Ok(ChatReply { text })
 }
@@ -181,7 +184,7 @@ pub async fn send(
 /// One question, one answer, no history: the dictation clean-up and the notes
 /// of a call. The text of the answer, or why there is none.
 pub async fn complete(model: &str, system: &str, user: &str, max_tokens: u32, timeout: Duration) -> Result<String, String> {
-    let Some(key) = secrets::get(KEY) else {
+    let Some(key) = secrets::get_async(KEY).await else {
         if !claude_code::available() {
             return Err(t("API key missing. Open settings."));
         }
@@ -209,7 +212,7 @@ pub async fn complete(model: &str, system: &str, user: &str, max_tokens: u32, ti
 /// One turn of « OK Nubo »'s conversation with tools: the API's whole answer
 /// (content blocks and stop_reason).
 pub async fn voice_turn(model: &str, system: &str, messages: &[Value], tools: &[Value]) -> Result<Value, String> {
-    let key = secrets::get(KEY).ok_or_else(|| t("API key missing. Open settings."))?;
+    let key = secrets::get_async(KEY).await.ok_or_else(|| t("API key missing. Open settings."))?;
     let endpoint = endpoint()?;
     let body = json!({
         "model": model,
@@ -249,7 +252,7 @@ async fn call_with_timeout(endpoint: &Url, key: &str, body: &Value, timeout: Dur
 
 /// The models on the user's Anthropic account, newest first, as the API lists them.
 pub async fn available_models() -> Result<Vec<ModelInfo>, String> {
-    let key = secrets::get(KEY).ok_or_else(|| t("No API key — add it in Settings."))?;
+    let key = secrets::get_async(KEY).await.ok_or_else(|| t("No API key — add it in Settings."))?;
     models(&key).await
 }
 

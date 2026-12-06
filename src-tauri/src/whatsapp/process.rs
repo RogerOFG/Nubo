@@ -71,7 +71,7 @@ pub fn is_running() -> bool {
 /// computer), restarted only when its binary, address or password changed, stopped otherwise. A
 /// GOWA that keeps dying is started again once a minute at most. False when it can't run.
 pub fn sync(wanted: bool, binary: &str, url: &str, credential: &str) -> bool {
-    if !wanted {
+    if !wanted || !credential.split_once(':').is_some_and(|(user, pass)| !user.is_empty() && !pass.is_empty()) {
         stop_now();
         return false;
     }
@@ -109,13 +109,10 @@ pub fn sync(wanted: bool, binary: &str, url: &str, credential: &str) -> bool {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         // Its own web dashboard is not needed (Nubo is the interface).
-        .env("APP_UI_ENABLED", "false");
+        .env("APP_UI_ENABLED", "false")
+        .env("APP_ALLOW_UNAUTHENTICATED", "false");
     // The credential goes through the environment, not the command line (any user sees that).
-    if credential.contains(':') {
-        cmd.env("APP_BASIC_AUTH", credential);
-    } else {
-        cmd.env_remove("APP_BASIC_AUTH");
-    }
+    cmd.env("APP_BASIC_AUTH", credential);
     crate::platform::no_console(&mut cmd);
     match cmd.spawn() {
         Ok(child) => {

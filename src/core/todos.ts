@@ -113,6 +113,28 @@ export function dueTasks(tasks: readonly Task[], now: Date): Task[] {
   });
 }
 
+/** Next local alarm, including a new day's reminder and absolute snoozes. */
+export function nextReminderTime(tasks: readonly Task[], now: Date): number | null {
+  const day = dayOf(now);
+  let next = Infinity;
+  for (const task of tasks) {
+    if (intervalMinutes(task)) {
+      const at = task.snoozedUntil || task.nextReminderAt;
+      if (at && Number.isFinite(at)) next = Math.min(next, at);
+      continue;
+    }
+    if (isDone(task, day) && !task.daily) continue;
+    const minute = minutesOf(task.time);
+    const snooze = task.snoozedUntil;
+    if (!snooze && minute == null) continue;
+    const when = new Date(now);
+    if (task.notifiedDay === day || isDone(task, day)) when.setDate(when.getDate() + 1);
+    when.setHours(snooze ? 0 : Math.floor(minute! / 60), snooze ? 0 : minute! % 60, 0, 0);
+    next = Math.min(next, Math.max(when.getTime(), snooze ?? 0));
+  }
+  return Number.isFinite(next) ? next : null;
+}
+
 export function pendingReminder(task: Task, day = dayOf(new Date())): boolean {
   if (intervalMinutes(task)) return !!task.notifiedDay && !task.snoozedUntil;
   return task.notifiedDay > task.doneDay && !task.snoozedUntil && !isDone(task, day);

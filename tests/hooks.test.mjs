@@ -332,8 +332,23 @@ test("an Antigravity command Nubo puts on the card waits there on its own pill",
   assert.equal(State.pendingApproval, null);
 });
 
-test("Codex, Copilot CLI, Muse Code and OpenCode get the card on their own pill", () => {
-  for (const agent of ["codex", "copilot", "muse", "opencode"]) {
+test("a legacy Codex permission request releases the relay without an alert or sound", (context) => {
+  const sound = context.mock.method(Sound, "play", () => {});
+  State.setFocus(CLAUDE);
+  hook({
+    hook_event_name: "PermissionRequest", request_id: "old-codex-request", session_id: "s1",
+    nubo_agent: "codex", tool_name: "Bash", tool_input: { command: "npm test" },
+  });
+  assert.deepEqual(sent("approval_decline"), [{ requestId: "old-codex-request" }]);
+  assert.deepEqual(sent("approval_ack"), []);
+  assert.equal(State.pendingApproval, null);
+  assert.equal(State.focusId, CLAUDE);
+  assert.deepEqual(asked, []);
+  assert.equal(sound.mock.calls.length, 0);
+});
+
+test("Copilot CLI, Muse Code and OpenCode get the card on their own pill", () => {
+  for (const agent of ["copilot", "muse", "opencode"]) {
     State.pendingApproval = null;
     State.focusId = CLAUDE;
     calls.length = 0;
@@ -363,45 +378,45 @@ test("Codex, Copilot CLI, Muse Code and OpenCode get the card on their own pill"
 
 test("an agent's turn ending takes its card down and gives the front back", () => {
   State.setFocus("integration_n8n");
-  hook({ hook_event_name: "PermissionRequest", request_id: "r1", session_id: "s1", nubo_agent: "codex", tool_name: "Bash" });
-  assert.equal(State.focusId, "agent_codex");
+  hook({ hook_event_name: "PermissionRequest", request_id: "r1", session_id: "s1", nubo_agent: "copilot", tool_name: "Bash" });
+  assert.equal(State.focusId, "agent_copilot");
   asked = [];
-  hook({ hook_event_name: "Stop", session_id: "s1", nubo_agent: "codex" });
+  hook({ hook_event_name: "Stop", session_id: "s1", nubo_agent: "copilot" });
   seconds(2);
   assert.equal(State.pendingApproval, null);
   assert.equal(State.focusId, "integration_n8n");
   // The stop no longer has the front: its pill is badged, the view is not taken.
-  assert.equal(task("agent_codex").pillBadge, "finished");
+  assert.equal(task("agent_copilot").pillBadge, "finished");
   assert.ok(!asked.includes("alert:finished"));
 });
 
 test("an agent's card comes up at once when its pill has the focus", () => {
-  hook({ hook_event_name: "SessionStart", session_id: "s1", nubo_agent: "codex" });
-  State.setFocus("agent_codex");
+  hook({ hook_event_name: "SessionStart", session_id: "s1", nubo_agent: "copilot" });
+  State.setFocus("agent_copilot");
   asked = [];
-  hook({ hook_event_name: "PermissionRequest", request_id: "r1", session_id: "s1", nubo_agent: "codex", tool_name: "Bash" });
+  hook({ hook_event_name: "PermissionRequest", request_id: "r1", session_id: "s1", nubo_agent: "copilot", tool_name: "Bash" });
   assert.deepEqual(asked, ["alert:approval"]);
 });
 
 test("only Claude Code's questions become a question card", () => {
   hook({
-    hook_event_name: "PermissionRequest", request_id: "r1", session_id: "s1", nubo_agent: "codex",
+    hook_event_name: "PermissionRequest", request_id: "r1", session_id: "s1", nubo_agent: "copilot",
     tool_name: "AskUserQuestion",
     tool_input: { questions: [{ question: "Which?", options: [{ label: "A" }, { label: "B" }] }] },
   });
   assert.equal(State.pendingApproval.questions, undefined);
-  assert.equal(task("agent_codex").state, "approval");
+  assert.equal(task("agent_copilot").state, "approval");
 });
 
 test("the end of the turn takes a waiting card down and releases the relay", () => {
   for (const end of ["Stop", "StopFailure", "UserPromptSubmit", "SessionEnd", "Interrupt"]) {
     State.pendingApproval = null;
     calls.length = 0;
-    hook({ hook_event_name: "PermissionRequest", request_id: "r1", session_id: "s1", nubo_agent: "codex", tool_name: "Bash" });
+    hook({ hook_event_name: "PermissionRequest", request_id: "r1", session_id: "s1", nubo_agent: "copilot", tool_name: "Bash" });
     // Another session's turn ending changes nothing.
-    hook({ hook_event_name: end, session_id: "other", nubo_agent: "codex" });
+    hook({ hook_event_name: end, session_id: "other", nubo_agent: "copilot" });
     assert.equal(State.pendingApproval?.requestId, "r1", end);
-    hook({ hook_event_name: end, session_id: "s1", nubo_agent: "codex" });
+    hook({ hook_event_name: end, session_id: "s1", nubo_agent: "copilot" });
     if (end === "Stop") seconds(2);
     assert.equal(State.pendingApproval, null, end);
     assert.deepEqual(sent("approval_decline"), [{ requestId: "r1" }], end);
@@ -537,7 +552,7 @@ test("Codex continuing after Stop keeps working and never raises a completed car
   assert.ok(!asked.includes("alert:finished"));
 });
 
-test("a background session opening after Codex Stop cannot cancel the response alert", () => {
+test("a background session and a legacy permission event cannot cancel a Codex response alert", () => {
   codexHook("UserPromptSubmit");
   State.mode = "hidden";
   asked = [];
@@ -545,8 +560,10 @@ test("a background session opening after Codex Stop cannot cancel the response a
   seconds(1);
   codexHook("SessionStart", "background", "aux");
   codexHook("UserPromptSubmit", "background", "aux");
+  codexHook("PermissionRequest", "s1", "t1", { request_id: "late-permission" });
   seconds(1);
   assert.deepEqual(asked, ["alert:finished"]);
+  assert.deepEqual(sent("approval_decline"), [{ requestId: "late-permission" }]);
   assert.equal(task("agent_codex").sessionId, "s1");
   codexHook("Interrupt", "background", "aux");
   codexHook("SessionEnd", "background", "aux");
@@ -755,17 +772,17 @@ test("a request waiting in line leaves the card on screen as it is, and sounds o
   const sound = context.mock.method(Sound, "play", () => {});
   ask("r1");
   assert.deepEqual(sound.mock.calls.map((call) => call.arguments), [["approval"]]);
-  hook({ hook_event_name: "SessionStart", session_id: "d2", nubo_agent: "codex" });
+  hook({ hook_event_name: "SessionStart", session_id: "d2", nubo_agent: "copilot" });
   asked = [];
   hook({
     hook_event_name: "PermissionRequest", request_id: "q1", session_id: "s2", tool_name: "AskUserQuestion",
     tool_input: { questions: [{ question: "Which?", options: [{ label: "A" }, { label: "B" }] }] },
   });
-  hook({ hook_event_name: "PermissionRequest", request_id: "c1", session_id: "d2", nubo_agent: "codex", tool_name: "Bash" });
+  hook({ hook_event_name: "PermissionRequest", request_id: "c1", session_id: "d2", nubo_agent: "copilot", tool_name: "Bash" });
   // No alert: the island stays on r1's approval card, not on the question's view.
   assert.deepEqual(asked, []);
   assert.equal(State.pendingApproval.requestId, "r1");
-  assert.equal(task("agent_codex").pillBadge, "approval");
+  assert.equal(task("agent_copilot").pillBadge, "approval");
   assert.deepEqual(sound.mock.calls.map((call) => call.arguments), [["approval"], ["work"], ["question"], ["approval"]]);
 });
 

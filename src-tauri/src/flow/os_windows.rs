@@ -3,6 +3,7 @@
 // the app in front, from the foreground window's program.
 
 use std::sync::mpsc::Sender;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -95,6 +96,12 @@ struct Watch {
 
 static SINK: Mutex<Option<Sender<(KeyEvent, Instant)>>> = Mutex::new(None);
 static WATCH: Mutex<Option<Watch>> = Mutex::new(None);
+static SHORTCUT_KEYS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static DICTATION_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+pub fn set_dictation_active(active: bool) {
+    DICTATION_ACTIVE.store(active, Ordering::Relaxed);
+}
 
 fn send(event: KeyEvent) {
     if let Some(tx) = SINK.lock().unwrap().as_ref() {
@@ -121,6 +128,18 @@ unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
 
 /// One key; true when the app in front must not get it.
 fn on_key(vk: u32, down: bool, up: bool) -> bool {
+    let shortcut = SHORTCUT_KEYS.get((vk / 64) as usize)
+        .is_some_and(|bits| bits.load(Ordering::Relaxed) & (1u64 << (vk % 64)) != 0);
+    if !shortcut {
+        if down && DICTATION_ACTIVE.load(Ordering::Relaxed) {
+            if vk == VK_ESCAPE {
+                send(KeyEvent::Escape);
+            } else if !is_modifier(vk) {
+                send(KeyEvent::Other);
+            }
+        }
+        return false;
+    }
     let mut guard = WATCH.lock().unwrap();
     let Some(w) = guard.as_mut() else { return false };
     if let Some(i) = w.vks.iter().position(|&k| k == vk) {
@@ -136,6 +155,7 @@ fn on_key(vk: u32, down: bool, up: bool) -> bool {
         drop(guard);
         match edge {
             ComboEdge::Down => {
+                set_dictation_active(true);
                 // Not from inside the hook: Windows hands it injected keys of its own.
                 if masks {
                     std::thread::spawn(mask_menu);
@@ -147,15 +167,6 @@ fn on_key(vk: u32, down: bool, up: bool) -> bool {
             ComboEdge::Part | ComboEdge::Outside => {}
         }
         return own;
-    }
-    drop(guard);
-    if !down {
-        return false;
-    }
-    if vk == VK_ESCAPE {
-        send(KeyEvent::Escape);
-    } else if !is_modifier(vk) {
-        send(KeyEvent::Other);
     }
     false
 }
@@ -185,6 +196,10 @@ impl Drop for KeyListener {
         }
         *SINK.lock().unwrap() = None;
         *WATCH.lock().unwrap() = None;
+        for bits in &SHORTCUT_KEYS {
+            bits.store(0, Ordering::Relaxed);
+        }
+        set_dictation_active(false);
     }
 }
 
@@ -196,6 +211,14 @@ pub fn listen(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyLi
     }
     let modifier: Vec<bool> = codes.iter().map(|c| is_modifier_code(c)).collect();
     let masks = vks.iter().any(|&v| matches!(v, VK_LMENU | VK_LWIN | VK_RWIN));
+    let mut shortcut_bits = [0u64; 4];
+    for &vk in &vks {
+        shortcut_bits[(vk / 64) as usize] |= 1u64 << (vk % 64);
+    }
+    for (slot, bits) in SHORTCUT_KEYS.iter().zip(shortcut_bits) {
+        slot.store(bits, Ordering::Relaxed);
+    }
+    set_dictation_active(false);
     *WATCH.lock().unwrap() = Some(Watch { combo: Combo::new(vks.len()), vks, modifier, masks });
     *SINK.lock().unwrap() = Some(tx);
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<u32, String>>();

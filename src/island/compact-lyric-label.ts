@@ -1,0 +1,68 @@
+import { Bridge } from "../core/bridge";
+
+export class CompactLyricLabel {
+  /** The line, or — when the song has none — five bars dancing, as a sound meter. */
+  setLabel(span: HTMLElement, label: string) {
+    const bars = label === "♪";
+    span.classList.toggle("eq", bars);
+    if (!bars) {
+      this.stopEq();
+      span.classList.remove("fallback");
+      span.textContent = label;
+      return;
+    }
+    span.classList.remove("fallback");
+    span.textContent = "";
+    for (let i = 0; i < 5; i++) {
+      const bar = document.createElement("i");
+      bar.style.setProperty("--d", `${-i * 0.17}s`);
+      span.append(bar);
+    }
+    this.startEq(span);
+  }
+
+  private eqTimer?: number;
+  private eqLevel = 0;
+  private eqBusy = false;
+
+  /**
+   * The bars follow Spotify's loudness (its peak in the Windows mixer, read ten
+   * times a second): they rise at once and fall away. Where the level cannot be
+   * read they dance on their own (`fallback`).
+   */
+  private startEq(span: HTMLElement) {
+    this.stopEq();
+    const weights = [0.62, 0.9, 1, 0.82, 0.66];
+    const timer = window.setInterval(() => {
+      if (this.eqBusy) return;
+      this.eqBusy = true;
+      void Bridge.spotifyLevel().then((level) => {
+        if (this.eqTimer !== timer) return;
+        this.eqBusy = false;
+        if (!span.isConnected || !span.classList.contains("eq")) return;
+        if (level == null) {
+          span.classList.add("fallback");
+          this.stopEq();
+          return;
+        }
+        // Peaks of music sit well under 1: lifted so a normal volume fills the bars.
+        const lifted = Math.min(1, Math.pow(level, 0.6) * 1.25);
+        this.eqLevel = Math.max(lifted, this.eqLevel * 0.78);
+        const bars = span.children;
+        for (let i = 0; i < bars.length; i++) {
+          const wobble = 0.72 + 0.28 * Math.random();
+          const h = 4 + 13 * Math.min(1, this.eqLevel * weights[i] * wobble * 1.15);
+          (bars[i] as HTMLElement).style.transform = `scaleY(${(h / 17).toFixed(3)})`;
+        }
+      });
+    }, 90);
+    this.eqTimer = timer;
+  }
+
+  private stopEq() {
+    if (this.eqTimer != null) window.clearInterval(this.eqTimer);
+    this.eqTimer = undefined;
+    this.eqBusy = false;
+    this.eqLevel = 0;
+  }
+}

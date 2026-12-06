@@ -1,0 +1,927 @@
+/* ── Arabic: right to left ─────────────────────────────────────────────────────
+   i18n.ts sets <html data-dir="rtl">. The text of the cards reads and aligns
+   right to left; Nubo, the pills, the header and the cards themselves keep
+   their places, and code, commands and the contribution grid stay left to
+   right. A chat message follows its own text's direction (an English answer
+   stays left to right). */
+html[data-dir="rtl"] #views :is(.stack, .int-card, .plan-card, .drop-body, .up-card) {
+  direction: rtl;
+}
+
+html[data-dir="rtl"] #views :is(.code, .gh-grid, .diff-card, .md-pre) {
+  direction: ltr;
+}
+
+html[data-dir="rtl"] #views :is(.np-title, .np-sub) {
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
+html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-item, .reply .md-quote, .chat-input) {
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+.cal-booking {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.cal-booking:hover { background: #ffffff0a; }
+.cal-booking:focus-visible { outline: 2px solid #C9956A; outline-offset: 2px; }
+
+/* Cal.com detail: the card takes the island's height and only .cal-body scrolls, between the head
+   (with the month's navigation and weekday names) and the Open action. Day rows as on the Mac: 18 px, 1 px apart. */
+.int-card.cal-card {
+  height: 100%;
+  box-sizing: border-box;
+  padding-bottom: 8px;
+}
+.cal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.cal-body::-webkit-scrollbar { display: none; }
+.cal-weekdays,
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px 3px;
+}
+.int-actions.cal-nav,
+.cal-weekdays { padding-top: 2px; }
+.cal-weekdays span { text-align: center; opacity: .65; font-size: 10px; }
+.cal-weekdays + .cal-body { padding-top: 1px; }
+.cal-day {
+  min-height: 18px;
+  border-radius: 5px;
+}
+
+
+/* ── Mail (classic Outlook) — MailViews.swift ─────────────────────────────── */
+.mail-card {
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.mail-list,
+.mail-detail {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+}
+
+.mail-card.detail-open .mail-list,
+.mail-card:not(.detail-open) .mail-detail {
+  display: none;
+}
+
+.mail-head {
+  padding-right: 36px;
+}
+
+.mail-unread {
+  font: 600 10px var(--font);
+  color: #2f8cff;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(47, 140, 255, 0.14);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.mail-spacer {
+  flex: 1 1 0;
+}
+
+.mail-icon {
+  border: 0;
+  background: transparent;
+  color: #8e939c;
+  width: 18px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  cursor: default;
+  flex: 0 0 auto;
+}
+
+.mail-icon:hover {
+  color: var(--ink);
+}
+
+.mail-search {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: 400 11px var(--font);
+  color: #e8e9ec;
+}
+
+.mail-filters {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-top: 4px;
+  /* One line whatever the language: a longer set scrolls sideways, never wraps. */
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mail-filters::-webkit-scrollbar {
+  display: none;
+}
+
+.mail-chip {
+  border: 0;
+  border-radius: 999px;
+  padding: 2px 6px;
+  background: transparent;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  font: 400 9.5px var(--font);
+  color: #6b7079;
+  cursor: default;
+}
+
+.mail-chip:hover {
+  color: #b0b5be;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.mail-chip.on {
+  font-weight: 600;
+  color: #e8e9ec;
+  background: rgba(47, 140, 255, 0.22);
+}
+
+/* A search in progress, in the header: the filters keep their line. */
+.mail-spinner {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(142, 147, 156, 0.35);
+  border-top-color: #8e939c;
+  animation: mail-spin 0.8s linear infinite;
+}
+
+@keyframes mail-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.mail-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 12px 6px 0;
+  overflow-y: auto;
+  min-height: 0;
+  scrollbar-width: none;
+}
+
+.mail-row {
+  border: 0;
+  background: transparent;
+  text-align: start;
+  width: 100%;
+  cursor: default;
+  flex: 0 0 auto;
+}
+
+.mail-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.mail-row.unread {
+  background: rgba(47, 140, 255, 0.08);
+}
+
+.mail-row.unread:hover {
+  background: rgba(47, 140, 255, 0.14);
+}
+
+.mail-row.unread .mail-name {
+  font-weight: 600;
+  color: #e8e9ec;
+}
+
+.mail-row.unread .mail-subject {
+  color: #8e939c;
+}
+
+.mail-name {
+  max-width: 82px;
+  flex: 0 1 auto;
+}
+
+.mail-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  border: 1px solid #4d5159;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
+
+.mail-dot.on {
+  border: 0;
+  background: #2f8cff;
+}
+
+.mail-flag {
+  font-size: 8px;
+  color: #f5a524;
+  flex: 0 0 auto;
+}
+
+.mail-empty {
+  font: 400 11px var(--font);
+  color: var(--dim-3);
+  padding: 8px 0 0 8px;
+}
+
+.mail-more {
+  color: rgba(47, 140, 255, 0.9);
+  align-self: flex-start;
+  padding: 3px 8px;
+}
+
+.mail-detail {
+  gap: 4px;
+  padding-right: 12px;
+}
+
+.mail-detail-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-right: 24px;
+  margin-left: -6px;
+}
+
+.mail-back {
+  width: 20px;
+  height: 20px;
+}
+
+.mail-from {
+  font: 600 11px var(--font);
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.mail-detail-subject {
+  font: 500 11px var(--font);
+  color: #c5c8cd;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mail-detail-text {
+  font: 400 10.5px var(--font);
+  color: #9398a1;
+  height: 28px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  user-select: text;
+  scrollbar-width: none;
+}
+
+.mail-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mail-actions .link-btn {
+  padding: 0;
+  color: #c5c8cd;
+}
+
+.mail-actions .link-btn.accent {
+  color: rgba(47, 140, 255, 0.9);
+}
+
+.mail-actions .link-btn.amber {
+  color: rgba(245, 165, 36, 0.9);
+}
+
+.mail-actions .link-btn.dim {
+  color: #8e939c;
+}
+
+.mail-dots-wrap {
+  position: relative;
+}
+
+.mail-more-menu {
+  display: none;
+  position: absolute;
+  bottom: 18px;
+  right: 0;
+  flex-direction: column;
+  background: #1d1f23;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
+  padding: 4px;
+  z-index: 5;
+  white-space: nowrap;
+}
+
+.mail-more-menu.on {
+  display: flex;
+}
+
+.mail-more-menu button {
+  border: 0;
+  background: transparent;
+  text-align: start;
+  font: 400 11px var(--font);
+  color: #e8e9ec;
+  padding: 4px 8px;
+  border-radius: 5px;
+  cursor: default;
+}
+
+.mail-more-menu button:hover {
+  background: rgba(47, 140, 255, 0.3);
+}
+
+/* The chat's Mail switch and a plan's card (MailAgentViews.swift). */
+.model-row {
+  gap: 6px;
+}
+
+.mail-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  font: 500 10.5px var(--font);
+  color: #7b8089;
+  cursor: default;
+}
+
+.mail-toggle.on {
+  background: rgba(47, 140, 255, 0.85);
+  color: #fff;
+}
+
+.mail-plan {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(47, 140, 255, 0.08);
+  border: 1px solid rgba(47, 140, 255, 0.25);
+}
+
+.mail-plan .plan-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 600 11.5px var(--font);
+  color: #f1f2f4;
+}
+
+.mail-plan .plan-icon {
+  font-style: normal;
+  color: #2f8cff;
+}
+
+.mail-plan .plan-line {
+  display: flex;
+  gap: 5px;
+  font: 400 10.5px var(--font);
+  color: #c5c8cd;
+}
+
+.mail-plan .plan-arrow {
+  color: #2f8cff;
+}
+
+.mail-plan .plan-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 90px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.mail-plan .plan-row {
+  display: flex;
+  gap: 6px;
+  font: 400 10px var(--font);
+  min-width: 0;
+}
+
+.mail-plan .plan-to {
+  width: 150px;
+  flex: 0 0 auto;
+  color: #c5c8cd;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mail-plan .plan-row.bad .plan-to,
+.mail-plan .plan-problem {
+  color: #f4505e;
+}
+
+.mail-plan .plan-subject {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: #8e939c;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mail-plan .plan-file {
+  max-width: 150px;
+  color: #8e939c;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mail-plan .plan-note {
+  font: 400 10px var(--font);
+  color: #f5a524;
+}
+
+.mail-plan .plan-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-top: 2px;
+}
+
+.mail-plan .plan-btn {
+  border: 0;
+  border-radius: 999px;
+  padding: 4px 9px;
+  font: 600 10.5px var(--font);
+  color: #c5c8cd;
+  background: rgba(255, 255, 255, 0.08);
+  cursor: default;
+}
+
+.mail-plan .plan-btn.primary {
+  color: #fff;
+  background: #2f8cff;
+}
+
+.mail-plan .plan-status {
+  font: 400 10.5px var(--font);
+  color: #8e939c;
+  font-variant-numeric: tabular-nums;
+}
+
+.mail-plan .plan-status.ok {
+  color: #34d399;
+}
+
+.mail-plan .plan-status.amber {
+  color: #f5a524;
+  font-weight: 600;
+}
+
+.mail-plan .plan-bar {
+  width: 140px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.mail-plan .plan-bar i {
+  display: block;
+  height: 100%;
+}
+
+/* Scrollbars as on the Mac: a thin rounded thumb that floats on the page, no
+   arrows and no track. (Chromium ignores these once scrollbar-width or
+   scrollbar-color is set on the element, so those stay unset.) */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+  background: transparent;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  min-height: 36px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.3);
+}
+
+.tab.task-reminder {
+  position: relative;
+}
+
+.tab.task-reminder::after,
+#task-reminder-dot {
+  content: "";
+  position: absolute;
+  z-index: 8;
+  top: 5px;
+  right: 9px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f4505e;
+  box-shadow: 0 0 8px #f4505e;
+  pointer-events: none;
+}
+
+.tab.task-reminder::after {
+  top: 1px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  box-shadow: 0 0 3px rgba(244, 80, 94, 0.65);
+}
+
+.tk-snooze {
+  flex: none;
+  border: 0;
+  border-radius: 5px;
+  padding: 1px 4px;
+  color: #fff;
+  background: rgba(244, 80, 94, 0.22);
+  cursor: pointer;
+  font: 600 9px/12px var(--font);
+}
+
+/* Docked island. Layout follows the physical edge, even in RTL locales. */
+#dock-grip, #side-lyrics-pin {
+  border: 0;
+  color: #c5cbd4;
+  background: rgba(255, 255, 255, 0.09);
+  display: grid;
+  place-items: center;
+  z-index: 5;
+}
+
+#dock-grip[hidden], #side-lyrics-pin[hidden] { display: none; }
+
+#dock-grip {
+  width: 34px;
+  height: 14px;
+  padding: 0;
+  border-radius: 999px;
+  cursor: grab;
+  touch-action: none;
+}
+#dock-grip::after {
+  content: "";
+  width: 16px;
+  height: 3px;
+  border-radius: 999px;
+  background: currentColor;
+}
+#dock-grip:hover { background: rgba(255, 255, 255, 0.18); }
+#dock-grip:focus-visible, #side-lyrics-pin:focus-visible {
+  outline: 2px solid #a7b6fa;
+  outline-offset: 2px;
+}
+#header:has(> #dock-grip:not([hidden])) { position: relative; }
+#header > #dock-grip {
+  position: absolute;
+  top: -7px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 46px;
+  background: transparent;
+}
+#header > #dock-grip:hover { background: rgba(255, 255, 255, 0.15); }
+#header > #dock-grip::after { width: 24px; }
+#island > #dock-grip {
+  position: absolute;
+  left: 50%;
+  bottom: 1px;
+  transform: translateX(-50%);
+}
+#root:not(.dock-lateral) #island:has(> #dock-grip:not([hidden])) #compact-plan { top: calc(50% - 8px); }
+.dock-moving #dock-grip { cursor: grabbing; }
+.dock-moving #island { box-shadow: inset 0 0 0 1px rgba(167, 182, 250, 0.34); }
+@media (prefers-reduced-motion: no-preference) {
+  .dock-moving #island { transition: border-radius 85ms ease-out; }
+}
+
+[data-edge="bottom"] #wake-strip { top: auto; bottom: 0; }
+[data-edge="bottom"] #countdown { top: 3px; bottom: auto; }
+.dock-lateral #wake-strip {
+  top: 50%;
+  width: 6px;
+  height: 160px;
+  transform: translateY(-50%);
+}
+[data-edge="left"] #wake-strip { left: 0; right: auto; }
+[data-edge="right"] #wake-strip { left: auto; right: 0; }
+.dock-lateral #island-closed {
+  inset: 0;
+  width: auto;
+  height: 100%;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  padding: 5px;
+}
+.dock-lateral #island-closed .text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+}
+.dock-lateral #island-clock {
+  inset: var(--side-clock-y, 70%) 0 auto;
+  transform: translateY(-50%);
+  height: auto !important;
+  justify-content: center;
+  padding: 0;
+  font-size: 10.5px;
+}
+.dock-lateral #compact-plan {
+  inset: auto auto 8px 50% !important;
+  transform: translateX(-50%);
+  padding-inline: 4px;
+}
+.dock-lateral #task-reminder-dot { top: 8px; right: 5px; }
+
+.dock-lateral #header {
+  display: grid;
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+  height: auto;
+  min-height: 34px;
+  flex: 0 0 auto;
+  margin: 0 0 8px;
+  padding-top: 8px;
+}
+.dock-lateral .tabs {
+  padding: 0;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.dock-lateral .tab { width: 25px; flex: 0 0 25px; height: 26px; }
+.dock-lateral .tab svg { width: 15px; height: 15px; }
+.dock-lateral .header-actions { padding: 0 2px; gap: 6px; }
+.dock-lateral .header-actions button { min-width: 20px; min-height: 24px; }
+.dock-lateral .header-actions svg { width: 15px; height: 15px; }
+.dock-lateral #header > .plan-pills {
+  grid-column: 1 / -1;
+  margin: 0;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.dock-lateral #header > .plan-pills .plan-pill { min-height: 28px; }
+
+.dock-lateral .view.on { overflow: auto; overscroll-behavior: contain; }
+.dock-lateral .overview { flex-direction: column; gap: 8px; }
+.dock-lateral .overview > .left,
+.dock-lateral .overview > .right { width: 100%; flex: 0 0 auto; height: auto; min-height: 0; }
+.dock-lateral .overview:not(.lyrics-wide) .card { height: auto; }
+.dock-lateral .overview:not(.lyrics-wide) .left > .card { min-height: 88px; }
+.dock-lateral .overview[data-detail="true"] .left > .card { height: 210px; }
+.dock-lateral .overview.no-other-pills > .right { display: none; }
+.dock-lateral .overview > .right .pills { height: auto; padding: 7px; }
+.dock-lateral .overview.lyrics-wide > .left { flex: 1 1 auto; height: 100%; }
+.dock-lateral .overview[data-avatar="true"] :is(.int-card, .who, .plan-head, .plan-rows) { padding-inline-start: 72px; }
+.dock-lateral .overview .plan-card { padding-block-end: 12px; }
+.dock-lateral .overview .plan-credits { white-space: normal; }
+.dock-lateral .overview[data-avatar="true"] .ticker { margin-inline-start: 72px; }
+.dock-lateral .overview .int-card { padding-bottom: 12px; }
+.dock-lateral .overview:not([data-avatar="true"]) .int-card { padding-inline-start: 12px; }
+.dock-lateral .tk-row { flex-direction: column; }
+.dock-lateral .tk-card { min-height: 0; }
+.dock-lateral .tk-card:first-child.editing { flex-basis: 154px; }
+.dock-lateral :is(.card .stack, .chat-body, .np-card, .shelf, .drop-body) {
+  padding-inline: 12px;
+}
+.dock-lateral .alert-card > .card {
+  height: auto;
+}
+.dock-lateral .alert-card > .card > .stack {
+  height: auto;
+  min-height: 110px;
+  padding: 14px 22px;
+  padding-inline-start: 76px;
+}
+.dock-lateral .alert-card .actions .btn {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  text-align: start;
+}
+.dock-lateral .alert-card :is(.title.one-line, .detail) {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.dock-lateral .alert-card :is(.question-text, .update-line) {
+  -webkit-line-clamp: 4;
+}
+.dock-lateral .alert-card .code {
+  max-height: 68px;
+  overflow: auto;
+  white-space: pre-wrap;
+  text-overflow: clip;
+}
+.dock-lateral :is(.recap-chips, .recap-meta) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.dock-lateral .recap-status {
+  white-space: normal;
+}
+.dock-lateral .whatsnew-items {
+  grid-template-columns: minmax(0, 1fr);
+}
+.dock-lateral .whatsnew-item-title {
+  white-space: normal;
+}
+.dock-lateral .whatsnew-item-detail {
+  -webkit-line-clamp: unset;
+}
+.dock-lateral .card .wardrobe-stack {
+  padding-inline: 76px 12px;
+}
+.dock-lateral .wardrobe-character {
+  max-width: 46%;
+}
+.dock-lateral :is(.drop-view, .snippets-view) > .card { height: auto; }
+.dock-lateral :is(.drop-view, .snippets-view) :is(.shelf, .drop-body) {
+  height: auto;
+  padding-block: 10px;
+}
+.dock-lateral .drop-view .drop-body { align-items: center; text-align: center; }
+.dock-lateral .drop-view .drop-tags { flex-wrap: wrap; justify-content: center; }
+.dock-lateral .shelf-list { max-height: 220px; }
+.dock-lateral .snip-chips { max-height: 160px; }
+.dock-lateral .snip-editor-row { flex-wrap: wrap; }
+.dock-lateral .snip-input { min-width: 80px; }
+.dock-lateral .title.one-line { white-space: normal; overflow-wrap: anywhere; }
+.dock-lateral .card .stack { overflow: auto; overflow-wrap: anywhere; }
+.dock-lateral .actions { flex-wrap: wrap; }
+.dock-lateral .shelf-list { grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); }
+.dock-lateral #session-drop.on {
+  inset: auto 10px 10px;
+  display: grid;
+  gap: 5px;
+  padding: 10px;
+  background: #1a1c20;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  z-index: 4;
+}
+.dock-lateral #session-drop .sd-title,
+.dock-lateral #session-drop .sd-row {
+  position: static;
+  width: auto !important;
+  height: auto !important;
+  min-height: 25px;
+}
+
+.dock-lateral .np-root.wide {
+  flex-direction: column;
+  min-height: 0;
+}
+.dock-lateral .np-root.wide > .np-card { flex: 0 0 auto; width: 100%; padding-block: 10px; }
+.dock-lateral .np-root:not(.wide) > .np-card { padding-bottom: 10px; }
+.dock-lateral .np-avatar-space {
+  display: block;
+  flex: 0 0 46px;
+  height: 36px;
+}
+.np-volume { display: none; }
+.dock-lateral .np-volume {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--dim-2);
+  font: 500 10px var(--font);
+  font-variant-numeric: tabular-nums;
+}
+.np-volume input {
+  width: 100%;
+  margin: 0;
+  accent-color: #1ed760;
+  cursor: pointer;
+}
+.np-volume output { text-align: end; }
+.np-volume input[aria-invalid="true"] { accent-color: #f4505e; }
+.dock-lateral .np-lyrics-col {
+  flex: 1 1 0;
+  min-height: 135px;
+  margin: 0 12px 8px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  mask-image: linear-gradient(to bottom, transparent, #000 13%, #000 87%, transparent);
+}
+.dock-lateral .np-lyrics-col .track { left: 4px; right: 4px; text-align: center; }
+.dock-lateral .np-lyrics-col .ly { padding: 7px 0; overflow-wrap: anywhere; }
+.dock-lateral .np-lyrics-col .ly.cur { font-size: 16px; line-height: 1.35; }
+.dock-lateral .np-lyrics-col .none { text-align: center; inset-inline: 0; }
+.dock-lateral .np-lyrics-back { right: 10px; left: auto; top: 10px; }
+#side-lyrics-pin {
+  font: 600 10.5px var(--font);
+  min-height: 24px;
+  border-radius: 6px;
+  padding: 0 6px;
+  cursor: pointer;
+}
+#side-lyrics-pin.on { color: #a7b6fa; }
+#side-lyrics-only {
+  position: absolute;
+  inset: 6px;
+  background: var(--card);
+  border-radius: 17px;
+  overflow: hidden;
+  color: var(--dim-2);
+  font: 600 13px/1.25 var(--font);
+  text-align: center;
+  cursor: grab;
+}
+#side-lyrics-only[hidden] { display: none; }
+#side-lyrics-only .side-lyrics-track {
+  position: absolute;
+  top: 0;
+  inset-inline: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: transform 180ms cubic-bezier(0.2, 0.72, 0.3, 1);
+}
+.side-lyrics-track > div {
+  display: grid;
+  place-items: center;
+  min-height: 27px;
+  padding-block: 3px;
+  opacity: 0.54;
+  transition: color 150ms ease-out, opacity 150ms ease-out;
+}
+.side-lyrics-track span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.side-lyrics-track .near { opacity: 0.92; }
+.side-lyrics-track .current { color: var(--ink); font-size: 16px; font-weight: 700; opacity: 1; }
+#side-lyrics-only .side-lyrics-empty:not([hidden]) {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock-lateral .np-lyrics-col .track,
+  #side-lyrics-only .side-lyrics-track,
+  .side-lyrics-track > div { transition: none; }
+}

@@ -144,6 +144,31 @@ fn note_dir(id: &str) -> PathBuf {
     folder().join(id)
 }
 
+fn valid_note_id(id: &str) -> bool {
+    id.split_once('-').is_some_and(|(stamp, serial)| {
+        !stamp.is_empty() && !serial.is_empty()
+            && stamp.len() <= 32 && serial.len() <= 16
+            && stamp.bytes().chain(serial.bytes()).all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn note_ids_are_single_components_with_the_generated_format() {
+    assert!(valid_note_id(&crate::flow::text::new_id()));
+    assert!(!valid_note_id("../notes"));
+    assert!(!valid_note_id("notes"));
+}
+
+fn existing_note_dir(id: &str) -> Option<PathBuf> {
+    if !valid_note_id(id) {
+        return None;
+    }
+    let parent = folder().canonicalize().ok()?;
+    let dir = parent.join(id);
+    (dir.is_dir() && dir.canonicalize().ok()? == dir).then_some(dir)
+}
+
 fn get(app: &AppHandle) -> Option<Arc<NoteTaker>> {
     app.try_state::<Arc<NoteTaker>>().map(|s| s.inner().clone())
 }
@@ -201,9 +226,14 @@ pub fn setup(app: &AppHandle) {
     let mut notes: Vec<Note> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(folder()) {
         for entry in entries.flatten() {
-            if let Ok(text) = std::fs::read_to_string(entry.path().join("note.json")) {
+            let id = entry.file_name();
+            let Some(id) = id.to_str() else { continue };
+            let Some(dir) = existing_note_dir(id) else { continue };
+            if let Ok(text) = std::fs::read_to_string(dir.join("note.json")) {
                 if let Ok(note) = serde_json::from_str::<Note>(&text) {
-                    notes.push(note);
+                    if note.id == id {
+                        notes.push(note);
+                    }
                 }
             }
         }
@@ -457,7 +487,10 @@ fn process(app: &AppHandle, id: &str) {
     let Some(taker) = get(app) else { return };
     {
         let mut working = taker.working.lock().unwrap();
-        if working.iter().any(|w| w == id) {
+        if working.iter().any(|w| w == id)
+            || existing_note_dir(id).is_none()
+            || taker.note(id).is_none()
+        {
             return;
         }
         working.push(id.to_string());
@@ -708,12 +741,28 @@ pub fn notes_toggle_todo(app: AppHandle, taker: State<Arc<NoteTaker>>, id: Strin
 }
 
 #[tauri::command]
-pub fn notes_delete(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String) {
+pub fn notes_delete(window: tauri::WebviewWindow, app: AppHandle, taker: State<Arc<NoteTaker>>, id: String) {
+    if window.label() != crate::HUB_LABEL {
+        return;
+    }
     if taker.recording.lock().unwrap().as_ref().is_some_and(|r| r.id == id) {
         return;
     }
-    taker.notes.lock().unwrap().retain(|n| n.id != id);
-    let _ = std::fs::remove_dir_all(note_dir(&id));
+    let working = taker.working.lock().unwrap();
+    if working.iter().any(|item| item == &id) {
+        return;
+    }
+    let mut notes = taker.notes.lock().unwrap();
+    if !notes.iter().any(|n| n.id == id) {
+        return;
+    }
+    let Some(dir) = existing_note_dir(&id) else { return };
+    if std::fs::remove_dir_all(dir).is_err() {
+        return;
+    }
+    notes.retain(|n| n.id != id);
+    drop(notes);
+    drop(working);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
 }
 
@@ -723,7 +772,10 @@ pub fn notes_summarize(app: AppHandle, id: String) {
 }
 
 #[tauri::command]
-pub fn notes_retry(app: AppHandle, id: String) {
+pub fn notes_retry(window: tauri::WebviewWindow, app: AppHandle, id: String) {
+    if window.label() != crate::HUB_LABEL {
+        return;
+    }
     std::thread::spawn(move || process(&app, &id));
 }
 

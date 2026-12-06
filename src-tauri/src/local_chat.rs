@@ -104,6 +104,14 @@ pub fn server(settings: &Settings, id: &str) -> Option<Server> {
 
 /// The usual address of a server on this machine; none for "custom". Ollama's
 /// own OLLAMA_HOST wins when it is set, as the Ollama CLI does.
+pub async fn server_async(settings: &Settings, id: &str) -> Option<Server> {
+    if id != "custom" {
+        return server(settings, id);
+    }
+    let settings = settings.clone();
+    tauri::async_runtime::spawn_blocking(move || server(&settings, "custom")).await.ok().flatten()
+}
+
 fn usual_address(id: &str) -> Option<String> {
     match id {
         "ollama" => Some(
@@ -147,7 +155,10 @@ pub struct Connected {
 pub async fn connect(id: &str, typed: &str) -> Result<Connected, String> {
     let raw = if typed.trim().is_empty() { usual_address(id).unwrap_or_default() } else { typed.to_string() };
     let url = net::normalise_server_url(&raw)?;
-    let key = if id == "custom" { custom_key_for(&url) } else { None };
+    let key = if id == "custom" {
+        let address = url.clone();
+        tauri::async_runtime::spawn_blocking(move || custom_key_for(&address)).await.ok().flatten()
+    } else { None };
     let models = list(&url, key.as_deref()).await?;
     Ok(Connected {
         url: url.as_str().trim_end_matches('/').to_string(),
@@ -282,14 +293,17 @@ pub async fn send_with(
         return Err(t("Pick a model above the chat box first."));
     }
     let turn = chat.begin(server.id);
-    let user = json!({ "role": "user", "content": user_text(turn.first, context.as_ref(), &query) });
+    let first = turn.first;
+    let (user, plain) = tauri::async_runtime::spawn_blocking(move || {
+        let user = json!({ "role": "user", "content": user_text(first, context.as_ref(), &query) });
+        (user, chat::plain_question(first, context.as_ref(), &query))
+    }).await.map_err(|error| error.to_string())?;
     let body = request_body(model, &chat::system_prompt(false), &turn.history, &user);
 
     let answer = stream(&base, server.key.as_deref(), model, &body, on_delta).await?;
     if answer.is_empty() {
         return Err(t("No response text."));
     }
-    let plain = chat::plain_question(turn.first, context.as_ref(), &query);
     chat.commit(&turn, user, json!({ "role": "assistant", "content": answer }), &plain, &answer);
     Ok(ChatReply { text: answer })
 }

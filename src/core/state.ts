@@ -46,6 +46,7 @@ export interface AgentTask {
 export interface ApprovalInfo {
   requestId: string;
   sessionId: string;
+  toolCallId?: string;
   /** The pill the request belongs to: VS Code's or Cursor's (Claude Code), or an agent's (Codex…). */
   pillId: string;
   tool: string;
@@ -298,6 +299,8 @@ class AppState {
   os: HostOs = HOST_OS;
 
   private listeners = new Set<Listener>();
+  private batchDepth = 0;
+  private pendingNotify = false;
 
   subscribe(fn: Listener): () => void {
     this.listeners.add(fn);
@@ -306,7 +309,31 @@ class AppState {
 
   /** Marks the UI dirty; the island re-renders on the next frame. */
   notify() {
-    for (const fn of this.listeners) fn();
+    if (this.batchDepth) {
+      this.pendingNotify = true;
+      return;
+    }
+    for (const fn of this.listeners) {
+      try {
+        fn();
+      } catch (error) {
+        console.error("Nubo state listener failed", error);
+      }
+    }
+  }
+
+  /** Publishes once after related synchronous changes, including nested changes. */
+  batch<T>(change: () => T): T {
+    this.batchDepth++;
+    try {
+      return change();
+    } finally {
+      this.batchDepth--;
+      if (!this.batchDepth && this.pendingNotify) {
+        this.pendingNotify = false;
+        this.notify();
+      }
+    }
   }
 
   get focusTask(): AgentTask | null {
@@ -374,26 +401,27 @@ class AppState {
   endApproval() {
     const req = this.pendingApproval;
     if (!req) return;
-    this.pendingApproval = null;
-    this.isPinned = false;
-    this.updateTask(req.pillId, "working");
-    this.setPillBadge(req.pillId, null);
+    this.batch(() => {
+      this.pendingApproval = null;
+      this.isPinned = false;
+      this.updateTask(req.pillId, "working");
+      this.setPillBadge(req.pillId, null);
 
-    // If another request is waiting in line, promote it next
-    const next = this.approvalQueue.shift();
-    if (next) {
-      this.beginApproval(next);
-      this.updateTask(next.pillId, next.questions ? "question" : "approval");
+      const next = this.approvalQueue.shift();
+      if (next) {
+        this.beginApproval(next);
+        this.updateTask(next.pillId, next.questions ? "question" : "approval");
+        this.notify();
+        return;
+      }
+
+      const previous = this.focusBeforeApproval;
+      this.focusBeforeApproval = null;
+      if (previous && this.focusId === req.pillId && this.tasks.some((t) => t.id === previous)) {
+        this.focusId = previous;
+      }
       this.notify();
-      return;
-    }
-
-    const previous = this.focusBeforeApproval;
-    this.focusBeforeApproval = null;
-    if (previous && this.focusId === req.pillId && this.tasks.some((t) => t.id === previous)) {
-      this.focusId = previous;
-    }
-    this.notify();
+    });
   }
 
   updateTask(id: string, state: BotStateName) {

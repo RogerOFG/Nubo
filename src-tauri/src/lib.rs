@@ -59,7 +59,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_autostart::{ManagerExt, MacosLauncher};
 
 use chat::{Chat, ChatContext, ChatReply, ModelInfo};
@@ -81,6 +81,9 @@ pub struct BootInfo {
     screen: ScreenInfo,
     version: String,
     hook_path: String,
+    packaged: bool,
+    paused: bool,
+    tutorial_pending: bool,
     /// False where the OS has no global cursor (Wayland): the page then reports
     /// the cursor from its own mouse events.
     cursor_poll: bool,
@@ -94,19 +97,38 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
     settings.hooks_installed = hooks_status.installed;
     settings.plan_relay_installed = hooks_status.plan_relay_installed;
     let screen = island::screen_info(&app, &settings.screen);
+    let tutorial_pending = !launched_at_login() && settings.tutorial_pending.unwrap_or(false);
     BootInfo {
         settings,
         screen,
         version: env!("CARGO_PKG_VERSION").to_string(),
         hook_path: settings::hook_exe_path().to_string_lossy().to_string(),
+        packaged: platform::is_packaged(),
+        paused: integrations::PAUSED.load(Ordering::Relaxed),
+        tutorial_pending,
         cursor_poll: platform::CURSOR_POLL,
     }
 }
 
 #[tauri::command]
-fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
+fn save_settings(window: WebviewWindow, app: AppHandle, shared: State<Shared>, settings: Settings) -> Result<(), String> {
     let (settings, autostart_changed, shortcuts_changed) = {
         let mut current = shared.settings.lock().unwrap();
+        let settings = match window.label() {
+            HUB_LABEL => settings,
+            island::WINDOW_LABEL => {
+                let mut allowed = current.clone();
+                allowed.sound_enabled = settings.sound_enabled;
+                allowed.sound_volume = settings.sound_volume;
+                allowed.auto_close_interval = settings.auto_close_interval;
+                allowed.active_integrations = settings.active_integrations;
+                allowed.model = settings.model;
+                allowed.chat_provider = settings.chat_provider;
+                allowed.chat_models = settings.chat_models;
+                allowed
+            }
+            _ => return Err("Settings cannot be saved from this window.".into()),
+        };
         let autostart_changed = current.autostart != settings.autostart;
         let shortcuts_changed = current.shortcuts != settings.shortcuts;
         // Where Nubo sits on the desktop is desktop.rs's to say, not a webview's.
@@ -129,13 +151,14 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
         settings.phone_chat_models = current.phone_chat_models.clone();
         // Antigravity approvals: only their own switch changes them (agy_approvals.rs).
         settings.agy_approvals_enabled = current.agy_approvals_enabled;
+        settings.tutorial_pending = current.tutorial_pending;
         *current = settings;
         if let Err(err) = settings::save(&current) {
             log::line(format!("could not save settings: {err}"));
         }
         (current.clone(), autostart_changed, shortcuts_changed)
     };
-    if autostart_changed {
+    if autostart_changed && !platform::is_packaged() {
         let manager = app.autolaunch();
         let result = if settings.autostart { manager.enable() } else { manager.disable() };
         if let Err(err) = result {
@@ -153,6 +176,7 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
     }
     // Keep the other window in step (island ⇄ settings window).
     let _ = app.emit("settings-changed", settings);
+    Ok(())
 }
 
 #[tauri::command]
@@ -464,8 +488,21 @@ fn quit_app(app: AppHandle) {
 /// Tray → Pause. Paused means paused: the pollers stop talking to the network,
 /// not just the island stopping showing things.
 #[tauri::command]
-fn set_paused(paused: bool) {
+fn set_paused(app: AppHandle, shared: State<Shared>, paused: bool) {
     integrations::set_paused(paused);
+    shared.gate.pause_changed();
+    let active = shared.settings.lock().unwrap().active_integrations.clone();
+    spotify::sync(&app, &active);
+    whatsapp::pause_changed();
+    flow::sync_pause(&app, paused);
+    voice::sync(&app);
+}
+
+#[tauri::command]
+fn set_island_economy(window: WebviewWindow, low: bool) {
+    if window.label() == island::WINDOW_LABEL {
+        webview_memory::set_low(&window, low);
+    }
 }
 
 // ── Claude Code hooks ─────────────────────────────────────────────────────────
@@ -490,11 +527,13 @@ fn hooks_preview(install: bool) -> Result<HookPreview, String> {
 /// Only ever called from an explicit click in the settings window.
 #[tauri::command]
 fn hooks_apply(
+    window: WebviewWindow,
     app: AppHandle,
     shared: State<Shared>,
     install: bool,
     fingerprint: String,
 ) -> Result<String, String> {
+    require_settings_window(&window)?;
     // The fingerprint comes from the preview the user actually looked at, so a
     // settings.json that changed in between is refused rather than overwritten.
     let backup = hooks::write(install, &fingerprint)?;
@@ -526,7 +565,8 @@ fn agent_hooks_preview(agent: String, install: bool) -> Result<config_file::Plan
 /// Only ever called from an explicit click in the settings window, with the
 /// fingerprint of the preview the user looked at.
 #[tauri::command]
-fn agent_hooks_apply(agent: String, install: bool, fingerprint: String) -> Result<String, String> {
+fn agent_hooks_apply(window: WebviewWindow, agent: String, install: bool, fingerprint: String) -> Result<String, String> {
+    require_settings_window(&window)?;
     let backups = agents::apply(&agent, install, &fingerprint)?;
     let done = if install { "installed" } else { "removed" };
     log::line(format!("agent hooks {done} for {agent}"));
@@ -545,11 +585,13 @@ fn status_line_preview(install: bool) -> Result<HookPreview, String> {
 /// Only ever called from an explicit click in the settings window.
 #[tauri::command]
 fn status_line_apply(
+    window: WebviewWindow,
     app: AppHandle,
     shared: State<Shared>,
     install: bool,
     fingerprint: String,
 ) -> Result<String, String> {
+    require_settings_window(&window)?;
     let backup = hooks::status_line_write(install, &fingerprint)?;
     let updated = {
         let mut current = shared.settings.lock().unwrap();
@@ -665,7 +707,8 @@ async fn local_connect(provider: String, url: String) -> Result<local_chat::Conn
 /// Stores the custom server's key for the address typed next to it; it is only
 /// ever sent to that address.
 #[tauri::command]
-fn local_set_key(url: String, key: String) -> Result<(), String> {
+fn local_set_key(window: WebviewWindow, url: String, key: String) -> Result<(), String> {
+    require_settings_window(&window)?;
     local_chat::set_custom_key(&url, &key)
 }
 
@@ -727,8 +770,13 @@ fn subscription_set(app: AppHandle, shared: State<Shared>, provider: String, on:
     status
 }
 
+fn require_settings_window(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == HUB_LABEL { Ok(()) } else { Err("Open Settings to make this change.".into()) }
+}
+
 #[tauri::command]
-fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> {
+fn secret_set(window: WebviewWindow, app: AppHandle, key: String, value: String) -> Result<(), String> {
+    require_settings_window(&window)?;
     // Bound to its server's address: only local_set_key may store it.
     if key == local_chat::CUSTOM_KEY {
         return Err("use local_set_key".into());
@@ -737,7 +785,7 @@ fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> 
         integrations::n8n_base(&value)?;
     }
     let before = (key == "github-token").then(|| secrets::get(&key));
-    secrets::set(&key, &value)?;
+    secrets::write_from_settings(&key, &value)?;
     if key == claude::KEY {
         voice::sync(&app);
     }
@@ -757,9 +805,10 @@ fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> 
 }
 
 #[tauri::command]
-fn secret_clear(app: AppHandle, key: String) -> Result<(), String> {
+fn secret_clear(window: WebviewWindow, app: AppHandle, key: String) -> Result<(), String> {
+    require_settings_window(&window)?;
     let had = key == "github-token" && secrets::present(&key);
-    secrets::clear(&key)?;
+    secrets::write_from_settings(&key, "")?;
     if key == claude::KEY {
         voice::sync(&app);
     }
@@ -957,9 +1006,35 @@ fn open_settings_window(app: AppHandle, page: Option<String>) {
     show_hub(&app, Some(page.as_deref().unwrap_or("general")));
 }
 
+#[tauri::command]
+fn finish_tutorial(window: WebviewWindow, shared: State<Shared>) -> Result<(), String> {
+    if window.label() != island::WINDOW_LABEL {
+        return Err("Open the tutorial from Nubo's island.".into());
+    }
+    let mut current = shared.settings.lock().unwrap();
+    if current.tutorial_pending == Some(false) {
+        return Ok(());
+    }
+    let mut updated = current.clone();
+    updated.tutorial_pending = Some(false);
+    settings::save(&updated).map_err(|error| error.to_string())?;
+    *current = updated;
+    Ok(())
+}
+
+#[tauri::command]
+fn replay_tutorial(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
+    require_settings_window(&window)?;
+    let island = island::window(&app).ok_or("Nubo's island is unavailable.")?;
+    island.emit("tutorial-replay", ()).map_err(|error| error.to_string())?;
+    set_hub_shown(&window, false);
+    let _ = window.hide();
+    Ok(())
+}
+
 pub fn run() {
     platform::prepare_environment();
-    let loaded = settings::load();
+    let loaded = settings::load_at_launch();
     i18n::set_picked(&loaded.language);
     let gate = Arc::new(PollGate::new());
 
@@ -990,6 +1065,8 @@ pub fn run() {
         .manage(recap::load())
         .invoke_handler(tauri::generate_handler![
             boot,
+            finish_tutorial,
+            replay_tutorial,
             mail::mail_refresh,
             mail::mail_more,
             mail::mail_search,
@@ -1069,6 +1146,7 @@ pub fn run() {
             open_n8n,
             open_settings_window,
             set_paused,
+            set_island_economy,
             shortcuts_status,
             shortcuts_suspend,
             phone_link::phone_link_status,
@@ -1104,6 +1182,7 @@ pub fn run() {
             recap::recap_prefs,
             recap::recap_set_enabled,
             recap::recap_set_hide_projects,
+            recap::recap_set_notification_day,
             recap::recap_mark_shown,
             recap::recap_clear,
             recap::recap_save_png,
@@ -1238,7 +1317,7 @@ pub fn run() {
             shortcuts::apply(&handle, &loaded.shortcuts);
             // New versions: nothing goes to GitHub until the user agrees (update.rs).
             update::start(handle.clone());
-            if loaded.autostart {
+            if loaded.autostart && !platform::is_packaged() {
                 // Login items written before 0.5 start Nubo without --autostart:
                 // writing it again adds it, so the window stays hidden at login.
                 let _ = handle.autolaunch().enable();

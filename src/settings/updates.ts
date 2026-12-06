@@ -32,8 +32,17 @@ export function updatesSection(toggle: Toggle, version: string): HTMLElement {
   const feedback = h("span", { class: "hint" });
   const footer = h("p", { class: "hint" });
   const current = h("span", { class: "hint" });
+  const consentRow = settingsField(t("Tell me when a new version is out"), sw);
+  const actions = h("div", { class: "general-actions" }, check, install, feedback);
 
   function draw() {
+    consentRow.style.display = status.managedByStore ? "none" : "";
+    actions.style.display = status.managedByStore ? "none" : "";
+    current.textContent = t("You have {version}", { version: status.current || version });
+    if (status.managedByStore) {
+      footer.textContent = t("Updates are managed by Microsoft Store.");
+      return;
+    }
     sw.classList.toggle("on", status.consent === true);
     sw.setAttribute("aria-pressed", String(status.consent === true));
     const r = status.latest;
@@ -51,7 +60,6 @@ export function updatesSection(toggle: Toggle, version: string): HTMLElement {
     footer.textContent = status.platform === "linux"
       ? t("Nubo looks at its own releases on GitHub a few times a day and tells you when one is out. Update it the way you installed it: AppImage, .deb, .rpm or your package manager.")
       : t("Nubo looks at its own releases on GitHub a few times a day. An update is installed only after your click, once its SHA-256 matches the one GitHub publishes.");
-    current.textContent = t("You have {version}", { version: status.current || version });
   }
 
   updatesListener = (fresh) => {
@@ -64,9 +72,9 @@ export function updatesSection(toggle: Toggle, version: string): HTMLElement {
   draw();
 
   return settingsCard(t("Updates"),
-    settingsField(t("Tell me when a new version is out"), sw),
+    consentRow,
     footer,
-    h("div", { class: "general-actions" }, check, install, feedback),
+    actions,
     current,
   );
 }

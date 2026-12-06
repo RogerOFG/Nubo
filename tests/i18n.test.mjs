@@ -13,7 +13,7 @@ installFakeDom();
 
 const {
   LANGUAGES, LANGUAGE_CODES, N_, dayMonth, isComplete, isRtl, labels, language, lookup, monthShort,
-  onLanguageChange, resolveLanguage, setLanguage, t, tl, tn, weekdayShort,
+  onLanguageChange, resolveLanguage, setLanguage, t, tl, tn, useLanguage, weekdayShort,
 } = await import("../src/i18n/i18n.ts");
 const { h, relabel, liveTextCount } = await import("../src/views/dom.ts");
 const { generate, convertFormat, LANGUAGES: GENERATED_LANGUAGES } = await import("../scripts/gen-strings.mjs");
@@ -25,6 +25,15 @@ const HAS_MAC = existsSync(join(WINDOWS, "../NotchBuddy/Resources/Localizable.xc
 const MAC = JSON.parse(readFileSync(join(WINDOWS, "src/i18n/strings.json"), "utf8"));
 const EXTRA = JSON.parse(readFileSync(join(WINDOWS, "src/i18n/extra.json"), "utf8"));
 const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
+
+test("the latest language selection wins while catalogs load", async () => {
+  const earlier = useLanguage("es");
+  const latest = useLanguage("fr");
+  assert.equal(await earlier, false);
+  assert.equal(await latest, true);
+  assert.equal(language(), "fr");
+  setLanguage("en");
+});
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */
 function inLanguage(lang, fn) {
