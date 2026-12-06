@@ -43,7 +43,7 @@ jobs:
           node-version: 22
       - run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libpulse-dev libdbus-1-dev libxkbcommon-dev libudev-dev dbus-x11
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libasound2-dev libpulse-dev libdbus-1-dev libxkbcommon-dev libudev-dev libgtk-layer-shell-dev dbus-x11
       - run: npm ci
       - run: npx --no-install tsc --noEmit
       - run: node --import ./tests/setup.mjs --test --test-force-exit "tests/**/*.test.mjs"
