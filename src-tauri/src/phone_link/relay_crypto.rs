@@ -456,7 +456,9 @@ mod tests {
     const VECTORS: &str = include_str!("../../../relay/test-vectors.json");
 
     fn vectors() -> Value {
-        serde_json::from_str(VECTORS).unwrap()
+        let vectors: Value = serde_json::from_str(VECTORS).unwrap();
+        assert_eq!(vectors["label"], LABEL);
+        vectors
     }
     fn unhex(s: &str) -> Vec<u8> {
         (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()

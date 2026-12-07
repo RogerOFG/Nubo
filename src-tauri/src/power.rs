@@ -96,15 +96,29 @@ fn recompose(app: &tauri::AppHandle) {
         if !visible {
             continue;
         }
-        let result = win.with_webview(|webview| unsafe {
+        let restore = win.clone();
+        let result = win.with_webview(move |webview| {
             let controller = webview.controller();
-            if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
-                let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 });
+            let hidden = unsafe {
+                if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
+                    let _ = c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR { A: 0, R: 0, G: 0, B: 0 });
+                }
+                let _ = controller.NotifyParentWindowPositionChanged();
+                controller.SetIsVisible(false).is_ok()
+            };
+            if hidden {
+                // Let the compositor process the hidden state without blocking
+                // the UI thread. Both controller calls still run on that thread.
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                    let result = restore.with_webview(|webview| unsafe {
+                        let _ = webview.controller().SetIsVisible(true);
+                    });
+                    if let Err(err) = result {
+                        crate::log::line(format!("power: restoring the webview failed: {err}"));
+                    }
+                });
             }
-            let _ = controller.NotifyParentWindowPositionChanged();
-            let _ = controller.SetIsVisible(false);
-            std::thread::sleep(std::time::Duration::from_millis(150));
-            let _ = controller.SetIsVisible(true);
         });
         if let Err(err) = result {
             crate::log::line(format!("power: {label}: with_webview failed: {err}"));

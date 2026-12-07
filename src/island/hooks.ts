@@ -667,11 +667,9 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         if (task) task.sessionId = sessionId;
       }
       State.updateTask(agentId, "finished");
-      // Claude Code puts the turn's answer in the Stop payload itself, so there is
-      // no transcript to read (the relay does not even forward its path). Other
-      // agents report their last words the same way (Hermes, Codex) or as
-      // `message`.
-      const finalText = toOneLine(payload.last_assistant_message ?? payload.message ?? "");
+      // The Antigravity relay extracts the answer locally before forwarding
+      // Stop. Claude Code and other agents can send the text directly.
+      const finalText = toOneLine(payload.last_assistant_message?.trim() || payload.message || "");
       if (finalText) {
         State.appendStep(agentId, finalText);
         const t = State.tasks.find((x) => x.id === agentId);

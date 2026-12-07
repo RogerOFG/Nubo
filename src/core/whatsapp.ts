@@ -182,7 +182,7 @@ export function timeAgo(ms: number, now = Date.now()): string {
 export function linkLabel(link: WaLink): string {
   switch (link.state) {
     case "off": return t("Turned off in Settings");
-    case "badUrl": return t("The gateway URL isn’t valid (http://…)");
+    case "badUrl": return t("Invalid gateway URL. Remote addresses require HTTPS.");
     case "connecting": return t("Connecting to the gateway…");
     case "needsQr": return t("Scan the QR code in Settings");
     case "connected": return t("Connected");

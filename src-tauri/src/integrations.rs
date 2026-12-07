@@ -47,11 +47,11 @@ pub(crate) fn emit(app: &AppHandle, update: IntegrationUpdate) {
     let _ = app.emit_to(WINDOW_LABEL, "integration", update);
 }
 
-fn client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(TIMEOUT)
-        .build()
-        .unwrap_or_default()
+fn public_api_client(origin: &str) -> Option<reqwest::Client> {
+    let url = reqwest::Url::parse(origin).ok()?;
+    crate::net::client(&url, TIMEOUT).inspect_err(|err| {
+        log::line(format!("integration HTTP client for {origin}: {err}"));
+    }).ok()
 }
 
 /// Set from the tray's Pause item. While it is on, nothing reaches the network:
@@ -496,7 +496,7 @@ fn parse_stripe_balance(json: &Value) -> (i64, String) {
 async fn poll_stripe(app: AppHandle) {
     let Some(key) = secrets::get_async("stripe-api-key").await else { return };
     let auth = format!("Basic {}", crate::claude::base64_for(format!("{key}:").as_bytes()));
-    let http = client();
+    let Some(http) = public_api_client("https://api.stripe.com") else { return };
 
     let balance = http
         .get("https://api.stripe.com/v1/balance")
@@ -600,7 +600,7 @@ async fn poll_stripe(app: AppHandle) {
 
 async fn poll_github(app: AppHandle) {
     let Some(token) = secrets::get_async("github-token").await else { return };
-    let http = client();
+    let Some(http) = public_api_client("https://api.github.com") else { return };
 
     let user = http
         .get("https://api.github.com/user")
@@ -767,7 +767,7 @@ fn spawn_github_loops(app: AppHandle) {
 /// One authenticated GraphQL call. Partial errors are logged (as a count) and the
 /// data parsed anyway; only a response without `data` is dropped.
 async fn github_graphql(token: &str, query: &str, what: &str) -> Option<Value> {
-    let response = client()
+    let response = public_api_client("https://api.github.com")?
         .post("https://api.github.com/graphql")
         .header("Authorization", format!("Bearer {token}"))
         .header("Content-Type", "application/json")
@@ -914,7 +914,8 @@ pub fn settings_saved(app: &AppHandle, active_integrations: &[String]) {
 
 async fn poll_vercel(app: AppHandle) {
     let Some(token) = secrets::get_async("vercel-token").await else { return };
-    let response = client()
+    let Some(http) = public_api_client("https://api.vercel.com") else { return };
+    let response = http
         .get("https://api.vercel.com/v6/deployments?limit=5")
         .header("Authorization", format!("Bearer {token}"))
         .header("Accept", "application/json")
@@ -986,7 +987,8 @@ async fn poll_vercel(app: AppHandle) {
 
 async fn poll_resend(app: AppHandle) {
     let Some(key) = secrets::get_async("resend-api-key").await else { return };
-    let response = client()
+    let Some(http) = public_api_client("https://api.resend.com") else { return };
+    let response = http
         .get("https://api.resend.com/emails?limit=100")
         .header("Authorization", format!("Bearer {key}"))
         .header("Accept", "application/json")
@@ -1043,7 +1045,8 @@ async fn poll_resend(app: AppHandle) {
 
 async fn poll_notion(app: AppHandle) {
     let Some(token) = secrets::get_async("notion-api-key").await else { return };
-    let response = client()
+    let Some(http) = public_api_client("https://api.notion.com") else { return };
+    let response = http
         .post("https://api.notion.com/v1/search")
         .header("Authorization", format!("Bearer {token}"))
         .header("Notion-Version", "2022-06-28")

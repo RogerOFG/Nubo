@@ -16,7 +16,7 @@ import {
   QUESTION_PICKER_H,
   type BotEmoteName, type IslandMode, type IslandViewName,
 } from "../core/layout";
-import { dockRect, lateralEdge, type IslandEdge } from "../core/dock";
+import { dockAnchor, dockRect, lateralEdge, type DockFrame, type IslandEdge } from "../core/dock";
 import { HOST_OS } from "../core/pills";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
@@ -88,7 +88,7 @@ export class Island {
 
   private root: HTMLElement;
   private dockEdge: IslandEdge = "top";
-  private dockAnchor: number | null = null;
+  private dockFrame: DockFrame | null = null;
   private dockMoving = false;
   private dockMoveId = 0;
   private dockClickToOpen = false;
@@ -1224,13 +1224,16 @@ export class Island {
   private islandRect() {
     const w = this.width.value;
     const h = this.height.value;
-    return dockRect(this.dockEdge, this.dockAnchor, window.innerWidth || PANEL_W, window.innerHeight || PANEL_H, w, h);
+    const vw = window.innerWidth || PANEL_W;
+    const vh = window.innerHeight || PANEL_H;
+    const anchor = this.dockFrame ? dockAnchor(this.dockFrame, this.lateral ? vh : vw) : null;
+    return dockRect(this.dockEdge, anchor, vw, vh, w, h);
   }
 
-  setDockFrame(frame: { edge: IslandEdge; anchor: number }) {
+  setDockFrame(frame: DockFrame) {
     const changed = this.dockEdge !== frame.edge;
     this.dockEdge = frame.edge;
-    this.dockAnchor = frame.anchor;
+    this.dockFrame = frame;
     this.root.dataset.edge = frame.edge;
     this.root.classList.toggle("dock-lateral", this.lateral);
     if (changed) {
@@ -2065,11 +2068,7 @@ export class Island {
       }
     }
 
-    const previousMode = this.root.dataset.mode;
     this.root.dataset.mode = State.mode;
-    if (!previousMode || (previousMode === "expanded") !== expanded) {
-      void Bridge.setIslandEconomy(!expanded);
-    }
     if (this.root.dataset.paused !== String(State.paused)) {
       this.root.dataset.paused = String(State.paused);
       this.scheduleClosedLife();

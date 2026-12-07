@@ -1,7 +1,14 @@
 export type IslandEdge = "top" | "right" | "bottom" | "left";
 
+export type DockFrame = { edge: IslandEdge; before: number; after: number };
+
 export function lateralEdge(edge: IslandEdge): boolean {
   return edge === "left" || edge === "right";
+}
+
+/** The current viewport may have resized before the native frame event arrives. */
+export function dockAnchor(frame: DockFrame, extent: number): number {
+  return Math.min(frame.before, Math.max(extent - frame.after, extent / 2));
 }
 
 /** A physical edge in local CSS pixels, independent of the text direction. */

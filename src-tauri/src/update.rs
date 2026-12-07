@@ -376,12 +376,17 @@ fn load_prefs() -> Prefs {
     std::fs::read(prefs_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-fn save_prefs(prefs: &Prefs) {
+fn save_prefs() {
+    // Serialize writes and take the latest snapshot after acquiring the write
+    // lock. A background check must never overwrite a newer consent change.
+    static WRITER: Mutex<()> = Mutex::new(());
+    let _writer = WRITER.lock().unwrap_or_else(PoisonError::into_inner);
+    let prefs = state().prefs.clone();
     let path = prefs_path();
     let Some(dir) = path.parent() else { return };
     let temp = path.with_extension(format!("json.nubo-{}", std::process::id()));
     let written = crate::platform::ensure_private_dir(dir)
-        .and_then(|()| serde_json::to_vec(prefs).map_err(std::io::Error::other))
+        .and_then(|()| serde_json::to_vec(&prefs).map_err(std::io::Error::other))
         .and_then(|json| std::fs::write(&temp, json))
         .and_then(|()| std::fs::rename(&temp, &path));
     if let Err(err) = written {
@@ -417,7 +422,11 @@ fn can_install(latest: Option<&Release>) -> bool {
 }
 
 pub fn status() -> Status {
-    if crate::platform::is_packaged() {
+    status_for_install(crate::platform::is_packaged())
+}
+
+fn status_for_install(managed_by_store: bool) -> Status {
+    if managed_by_store {
         return Status {
             consent: None,
             current: current_version().to_string(),
@@ -588,7 +597,6 @@ pub async fn check(app: &AppHandle, manual: bool) {
     let newer = {
         let mut s = state();
         s.prefs.last_check = Some(now());
-        save_prefs(&s.prefs);
         match result {
             Err(err) => {
                 crate::log::line(format!("update: GitHub unreachable: {err}"));
@@ -614,6 +622,7 @@ pub async fn check(app: &AppHandle, manual: bool) {
         }
     };
     changed(app);
+    let _ = tokio::task::spawn_blocking(save_prefs).await;
     if newer {
         if manual {
             offer(app, "show");
@@ -767,11 +776,8 @@ pub fn update_set_consent(app: AppHandle, allowed: bool) {
     if crate::platform::is_packaged() {
         return;
     }
-    {
-        let mut s = state();
-        s.prefs.consent = Some(allowed);
-        save_prefs(&s.prefs);
-    }
+    state().prefs.consent = Some(allowed);
+    save_prefs();
     changed(&app);
     if allowed {
         tauri::async_runtime::spawn(async move { check(&app, false).await });
@@ -802,7 +808,8 @@ pub fn update_shown(kind: String) {
         }
         _ => return,
     }
-    save_prefs(&s.prefs);
+    drop(s);
+    save_prefs();
 }
 
 /// Settings → "Install X": opens the island's card on it.
@@ -814,17 +821,20 @@ pub fn update_show(app: AppHandle) {
 /// "Later": this version stays quiet for a day; the tray and Settings keep offering it.
 #[tauri::command]
 pub fn update_later(app: AppHandle) {
-    {
+    let snoozed = {
         let mut s = state();
-        if let Some(version) = s.latest.as_ref().map(|r| r.version.clone()) {
+        let version = s.latest.as_ref().map(|r| r.version.clone());
+        let snoozed = version.is_some();
+        if let Some(version) = version {
             s.prefs.snoozed_version = Some(version);
             s.prefs.snoozed_at = Some(now());
-            save_prefs(&s.prefs);
         }
         if matches!(s.phase, Phase::Error { .. }) {
             s.phase = Phase::Idle;
         }
-    }
+        snoozed
+    };
+    if snoozed { save_prefs(); }
     changed(&app);
 }
 
@@ -855,6 +865,19 @@ pub fn update_open_page() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn store_install_reports_only_store_managed_updates() {
+        let status = serde_json::to_value(status_for_install(true)).unwrap();
+        assert_eq!(status["managedByStore"], true);
+        assert_eq!(status["platform"], "windows");
+        assert_eq!(status["current"], current_version());
+        assert_eq!(status["canInstall"], false);
+        assert!(status["consent"].is_null());
+        assert!(status["latest"].is_null());
+        assert_eq!(status["phase"]["kind"], "idle");
+        assert_eq!(status["check"], "none");
+    }
 
     /// A trimmed `GET /releases` answer, as GitHub gave it on 2026-10-20: Mac,
     /// Linux, Android and Windows releases mixed, the rolling `*-latest` ones,

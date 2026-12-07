@@ -34,6 +34,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
+mod antigravity;
 mod normalize;
 mod reply;
 
@@ -111,6 +112,8 @@ struct Event {
     name: String,
     /// For Claude Code's AskUserQuestion, the question as it was asked.
     question: Option<Value>,
+    /// The conversation log to read within the worker's deadline.
+    antigravity_transcript: Option<antigravity::StopTranscript>,
 }
 
 fn main() {
@@ -118,12 +121,16 @@ fn main() {
         statusline::run();
     }
     let args = args();
+    const MAX_STDIN: usize = 1 << 20;
     let mut raw = Vec::new();
-    let _ = std::io::stdin().read_to_end(&mut raw);
+    let input = std::io::stdin().take((MAX_STDIN + 1) as u64).read_to_end(&mut raw);
     let env = |key: &str| std::env::var(key).ok();
     let cwd = std::env::current_dir().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
 
-    let Some(event) = prepare(&raw, &args, &env, &cwd) else {
+    let event = (input.is_ok() && raw.len() <= MAX_STDIN)
+        .then(|| prepare(&raw, &args, &env, &cwd))
+        .flatten();
+    let Some(event) = event else {
         // Nothing we could forward. An agent that needs JSON still gets its
         // "no opinion" — Copilot is fail-closed and would deny without it.
         let name = normalize::event(&args.event);
@@ -148,8 +155,16 @@ fn main() {
     // (No catch_unwind here — the release profile is panic = "abort", so it would
     // be dead code. `talk` is written to have nothing to panic on instead.)
     let (tx, rx) = mpsc::channel::<Msg>();
-    let line = event.line.clone();
+    let mut line = event.line;
+    let transcript = event.antigravity_transcript;
     std::thread::spawn(move || {
+        if let Some(text) = transcript.and_then(|log| log.final_reply()) {
+            if let Ok(Value::Object(mut payload)) = serde_json::from_str::<Value>(&line) {
+                payload.insert("last_assistant_message".into(), Value::String(text));
+                line = Value::Object(payload).to_string();
+                line.push('\n');
+            }
+        }
         // Only Antigravity's card is ever `pending`; a permission request keeps its budget.
         let pending = tx.clone();
         let answer = talk(&line, waits_for_answer, &|| {
@@ -241,6 +256,11 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
         return None;
     }
     map.insert("hook_event_name".into(), Value::String(name.clone()));
+    let antigravity_transcript = if args.agent.eq_ignore_ascii_case("antigravity") {
+        antigravity::StopTranscript::take(map, &name)
+    } else {
+        None
+    };
 
     for field in DROPPED_FIELDS {
         if *field != "transcript_path" || args.agent != "codex" {
@@ -281,7 +301,7 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
 
     let mut line = payload.to_string();
     line.push('\n');
-    Some(Event { line, name, question })
+    Some(Event { line, name, question, antigravity_transcript })
 }
 
 /// Which terminal the session runs in. Unlike macOS, Nubo here accepts events

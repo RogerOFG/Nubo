@@ -78,6 +78,8 @@ pub struct PollGate {
     /// The window's logical size while collapsed: the closed island the page
     /// draws, or the wake strip.
     pub collapsed_size: Mutex<(f64, f64)>,
+    #[cfg(windows)]
+    folded_region: Mutex<Option<(i32, i32, i32, i32)>>,
     pub rect: Mutex<IslandRect>,
     /// Mirrors the window flag so we only call into the OS when it changes.
     ignoring: AtomicBool,
@@ -94,6 +96,8 @@ impl PollGate {
             cv: Condvar::new(),
             collapsed: AtomicBool::new(true),
             collapsed_size: Mutex::new((STRIP_W, STRIP_H)),
+            #[cfg(windows)]
+            folded_region: Mutex::new(None),
             rect: Mutex::new(IslandRect::default()),
             ignoring: AtomicBool::new(false),
             #[cfg(windows)]
@@ -353,6 +357,74 @@ pub fn calculate_zoom_correction(current_zoom: f64, scale: f64, dpr: f64) -> Opt
     Some(new_zoom)
 }
 
+#[cfg(windows)]
+pub fn watch_webview_process(win: &WebviewWindow) {
+    use webview2_com::{
+        Microsoft::Web::WebView2::Win32::{
+            COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED,
+            COREWEBVIEW2_PROCESS_FAILED_REASON, ICoreWebView2ProcessFailedEventArgs2,
+        },
+        ProcessFailedEventHandler,
+    };
+    use wv2_core::Interface;
+
+    if let Err(err) = win.with_webview(|webview| unsafe {
+        // Keep the visible island's renderer warm. If WebView2 loses its
+        // process anyway, record the kind so a flash can be matched to it.
+        let Ok(core) = webview.controller().CoreWebView2() else { return };
+        let handler = ProcessFailedEventHandler::create(Box::new(|_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            args.ProcessFailedKind(&mut kind)?;
+            let reason = args.cast::<ICoreWebView2ProcessFailedEventArgs2>().ok().and_then(|args| {
+                let mut reason = COREWEBVIEW2_PROCESS_FAILED_REASON::default();
+                args.Reason(&mut reason).ok().map(|()| reason.0)
+            });
+            let process = if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_GPU_PROCESS_EXITED {
+                "GPU process exited".to_owned()
+            } else {
+                format!("kind {}", kind.0)
+            };
+            crate::log::line(format!("island webview process failed: {process}, reason {reason:?}"));
+            Ok(())
+        }));
+        if let Err(err) = core.add_ProcessFailed(&handler, &mut 0) {
+            crate::log::line(format!("island webview: could not watch process failures: {err}"));
+        }
+    }) {
+        crate::log::line(format!("island webview: could not attach process watcher: {err}"));
+    }
+}
+
+#[cfg(windows)]
+pub async fn fit_webview_zoom(win: &WebviewWindow) -> bool {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller3;
+    use wv2_core::Interface;
+
+    let (send, receive) = tokio::sync::oneshot::channel();
+    let window = win.clone();
+    // Read the two native scales on the UI thread. JavaScript can still be
+    // reporting the old display's DPR, or the DPR before our last zoom change.
+    let scheduled = win.with_webview(move |webview| {
+        let adjust = || -> Option<bool> {
+            let scale = window.scale_factor().ok()?;
+            let controller = webview.controller();
+            let raster = controller.cast::<ICoreWebView2Controller3>().ok()?;
+            let mut raster_scale = 0.0;
+            let mut zoom = 0.0;
+            unsafe {
+                raster.RasterizationScale(&mut raster_scale).ok()?;
+                controller.ZoomFactor(&mut zoom).ok()?;
+            }
+            let target = calculate_zoom_correction(zoom, scale, raster_scale * zoom)?;
+            unsafe { controller.SetZoomFactor(target).ok()?; }
+            Some(true)
+        };
+        let _ = send.send(adjust().unwrap_or(false));
+    });
+    scheduled.is_ok() && receive.await.unwrap_or(false)
+}
+
 #[cfg(test)]
 mod zoom_tests {
     use super::*;
@@ -406,6 +478,15 @@ mod zoom_tests {
         assert_eq!(calculate_zoom_correction(1.0, 1.0, f64::INFINITY), None);
     }
 
+    #[test]
+    fn monitor_fallback_recomputes_zoom_from_the_new_raster_scale() {
+        // The previous display needed 80% zoom. The laptop's pixels already
+        // match the window scale, so returning to it restores 100% zoom.
+        let zoom = calculate_zoom_correction(0.8, 1.5, 1.5 * 0.8).unwrap();
+        assert!((zoom - 1.0).abs() < 1e-12);
+        assert_eq!(calculate_zoom_correction(zoom, 1.5, 1.5 * zoom), None);
+    }
+
 }
 
 
@@ -446,16 +527,40 @@ fn work_area(m: &Monitor) -> WorkArea {
 #[derive(Clone, Serialize)]
 struct IslandFrame {
     edge: Edge,
-    /// Desired anchor in window-local logical pixels.
-    anchor: f64,
+    /// Distances from the anchor to the two ends of the work area, in logical pixels.
+    before: f64,
+    after: f64,
 }
 
-fn anchor_in_window(work: WorkArea, dock: Dock, x: i32, y: i32, scale: f64) -> f64 {
-    if dock.edge.lateral() {
-        (f64::from(work.y - y) + f64::from(work.h) * dock.offset()) / scale
-    } else {
-        (f64::from(work.x - x) + f64::from(work.w) * dock.offset()) / scale
+fn island_frame(work: WorkArea, dock: Dock, scale: f64) -> IslandFrame {
+    let extent = f64::from(if dock.edge.lateral() { work.h } else { work.w }) / scale;
+    let before = extent * dock.offset();
+    IslandFrame { edge: dock.edge, before, after: extent - before }
+}
+
+#[cfg(any(windows, test))]
+fn folded_region(work: WorkArea, dock: Dock, panel: (u32, u32), closed: (u32, u32)) -> (i32, i32, i32, i32) {
+    let (x, y) = work.place(dock, panel.0, panel.1);
+    let (cx, cy) = work.place(dock, closed.0, closed.1);
+    let (left, top) = (cx - x, cy - y);
+    (left, top, left + closed.0 as i32, top + closed.1 as i32)
+}
+
+#[cfg(test)]
+#[test]
+fn folded_region_uses_the_same_panel_origin_on_every_edge() {
+    let work = WorkArea { x: -1280, y: 40, w: 1280, h: 720 };
+    for (edge, expected) in [
+        (Edge::Top, (280, 0, 440, 30)),
+        (Edge::Bottom, (280, 290, 440, 320)),
+        (Edge::Left, (0, 145, 160, 175)),
+        (Edge::Right, (560, 145, 720, 175)),
+    ] {
+        let dock = Dock { edge, ..Dock::default() };
+        assert_eq!(folded_region(work, dock, (720, 320), (160, 30)), expected);
     }
+    let dock = Dock { edge: Edge::Top, offset: 0.95 };
+    assert_eq!(folded_region(work, dock, (720, 320), (160, 30)), (560, 0, 720, 30));
 }
 
 pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>) {
@@ -466,11 +571,31 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
     let ms = *m.size();
     let dock = placement(app);
     let work = work_area(&m);
-    let (lw, lh) = collapsed.map(|size| clamp_collapsed(size, dock.edge)).unwrap_or_else(|| panel_size(dock.edge));
-    let pw = (lw * scale).round().clamp(1.0, f64::from(work.w.max(1))) as u32;
-    let ph = (lh * scale).round().clamp(1.0, f64::from(work.h.max(1))) as u32;
+    let physical = |(w, h): (f64, f64)| (
+        (w * scale).round().clamp(1.0, f64::from(work.w.max(1))) as u32,
+        (h * scale).round().clamp(1.0, f64::from(work.h.max(1))) as u32,
+    );
+    let panel = physical(panel_size(dock.edge));
+    let closed = collapsed.map(|size| physical(clamp_collapsed(size, dock.edge)));
+    #[cfg(windows)]
+    let (pw, ph) = if let Some(shared) = app.try_state::<crate::Shared>() {
+        let mut current = shared.gate.folded_region.lock().unwrap();
+        let wanted = closed.map(|size| folded_region(work, dock, panel, size));
+        // Moving a shrunk HWND also moves its last composited frame. Keep the
+        // full panel in place and constrain the folded window with a region.
+        if *current == wanted || platform::set_island_region(&win, wanted) {
+            *current = wanted;
+            panel
+        } else {
+            crate::log::line("island: could not change the folded window region");
+            closed.unwrap_or(panel)
+        }
+    } else {
+        closed.unwrap_or(panel)
+    };
+    #[cfg(not(windows))]
+    let (pw, ph) = closed.unwrap_or(panel);
     let (x, y) = work.place(dock, pw, ph);
-    let anchor = anchor_in_window(work, dock, x, y, scale);
 
     // GTK never sizes a non-resizable window below its natural size (200 px
     // here), so on Linux the 6 px wake strip would stay a 200 px block. tao
@@ -479,27 +604,45 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
     // still offers the user nothing to resize it by. (Found by @YossiYad, #44.)
     #[cfg(target_os = "linux")]
     let _ = win.set_resizable(true);
-    let _ = win.set_size(PhysicalSize::new(pw, ph));
-    let _ = win.set_position(PhysicalPosition::new(x, y));
+    let size = PhysicalSize::new(pw, ph);
+    let position = PhysicalPosition::new(x, y);
+    let moves = !cfg!(windows) || win.outer_position().ok() != Some(position);
+    let resizes = !cfg!(windows) || win.inner_size().ok() != Some(size);
+    #[cfg(windows)]
+    let applied_together = moves && resizes && platform::set_island_bounds(&win, x, y, pw, ph);
+    #[cfg(not(windows))]
+    let applied_together = false;
+    if resizes && !applied_together {
+        let _ = win.set_size(size);
+    }
+    if moves && !applied_together {
+        let _ = win.set_position(position);
+    }
     let (lx, ly) = logical_origin(&m);
     platform::pin_to_monitor(&win, lx, ly);
-    // Moving across displays can rescale the window: re-assert the physical size.
-    let _ = win.set_size(PhysicalSize::new(pw, ph));
-    let _ = win.set_always_on_top(true);
+    if moves {
+        let _ = win.set_always_on_top(true);
+    }
 
     // On Windows, moving across displays or waking from the strip can clamp or lag
     // the resize. If the physical inner size differs from what was requested, retry once.
     if let Ok(got) = win.inner_size() {
-        if got.width != pw || got.height != ph {
+        if got != size {
             crate::log::line(format!(
                 "window size mismatch: wanted {pw}x{ph}, got {}x{} (scale {scale}, monitor {}x{})",
                 got.width, got.height, ms.width, ms.height
             ));
-            let _ = win.set_size(PhysicalSize::new(pw, ph));
-            let _ = win.set_position(PhysicalPosition::new(x, y));
+            #[cfg(windows)]
+            let applied_together = platform::set_island_bounds(&win, x, y, pw, ph);
+            #[cfg(not(windows))]
+            let applied_together = false;
+            if !applied_together {
+                let _ = win.set_size(size);
+                let _ = win.set_position(position);
+            }
         }
     }
-    let _ = win.emit("island-frame", IslandFrame { edge: dock.edge, anchor });
+    let _ = win.emit("island-frame", island_frame(work, dock, scale));
 }
 
 /// A closed island never grows past the panel, and never shrinks below one
@@ -661,7 +804,11 @@ fn wake_if_hovered(app: &AppHandle, gate: &PollGate) {
     let (Ok(origin), Ok(size), Some((cx, cy))) = (win.outer_position(), win.inner_size(), cursor_physical()) else { return };
     let x = cx - origin.x as f64;
     let y = cy - origin.y as f64;
-    if x >= 0.0 && y >= 0.0 && x <= size.width as f64 && y <= size.height as f64 + 2.0 {
+    let bounds = (0, 0, size.width as i32, size.height as i32);
+    #[cfg(windows)]
+    let bounds = gate.folded_region.lock().unwrap().unwrap_or(bounds);
+    let (left, top, right, bottom) = bounds;
+    if x >= f64::from(left) && y >= f64::from(top) && x < f64::from(right) && y < f64::from(bottom) + 2.0 {
         gate.ignoring.store(false, Ordering::Relaxed);
         platform::set_click_through(&win, false);
         let _ = win.emit("closed-hover", ());
@@ -797,9 +944,8 @@ fn center_tick(app: &AppHandle, gate: &PollGate) -> bool {
     if progress < 1.0 {
         if let Some(win) = window(app) {
             let (x, y) = motion.work.place(dock, motion.size.width, motion.size.height);
-            let anchor = anchor_in_window(motion.work, dock, x, y, motion.scale);
             let _ = win.set_position(PhysicalPosition::new(x, y));
-            let _ = win.emit("island-frame", IslandFrame { edge: dock.edge, anchor });
+            let _ = win.emit("island-frame", island_frame(motion.work, dock, motion.scale));
         }
         return true;
     }

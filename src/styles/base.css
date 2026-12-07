@@ -291,7 +291,10 @@ body {
 
 /* Where Spotify's loudness cannot be read, the bars dance on their own. */
 #island-lyric .t.eq.fallback i {
-  animation: eq-bounce 0.85s ease-in-out infinite;
+  animation-name: eq-bounce;
+  animation-duration: 0.85s;
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
   animation-delay: var(--d, 0s);
 }
 

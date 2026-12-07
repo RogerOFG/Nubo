@@ -99,7 +99,7 @@ pub fn setup(app: &AppHandle) {
     } else {
         let park = cfg!(windows);
         let mut builder = WebviewWindowBuilder::new(app, LABEL, page_url(app))
-            .additional_browser_args(crate::BROWSER_ARGS)
+            .additional_browser_args(crate::webview_browser_args())
             .title("Nubo")
             .inner_size(BOTTOM.0, BOTTOM.1)
             .resizable(cfg!(target_os = "linux"))

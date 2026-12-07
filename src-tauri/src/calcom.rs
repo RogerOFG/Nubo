@@ -26,7 +26,8 @@ fn active(app: &AppHandle) -> bool {
 
 pub async fn poll(app: AppHandle) {
     if !active(&app) { return; }
-    let Some(key) = crate::secrets::get("calcom-api-key") else { return; };
+    let Some(key) = crate::secrets::get_async("calcom-api-key").await else { return; };
+    if !active(&app) { return; }
     let result = tokio::time::timeout(Duration::from_secs(config().refresh_timeout_seconds), fetch(&app, &key)).await
         .unwrap_or_else(|_| Err(crate::i18n::t("No response text.")));
     if !active(&app) { return; }

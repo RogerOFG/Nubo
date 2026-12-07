@@ -38,10 +38,11 @@ pub fn path_component(s: &str) -> String {
     out
 }
 
-/// The gateway's address as typed: http(s), a host, no `user:pass@`, nothing after the path.
+/// Gateway addresses use HTTPS, with plain HTTP allowed for the local gateway.
 pub fn parse_base(raw: &str) -> Option<Url> {
     let url = Url::parse(raw.trim()).ok()?;
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none_or(str::is_empty) {
+    let host = url.host_str()?;
+    if host.is_empty() || !(url.scheme() == "https" || (url.scheme() == "http" && crate::net::is_loopback_url(&url))) {
         return None;
     }
     if !url.username().is_empty() || url.password().is_some() {
@@ -421,6 +422,8 @@ mod tests {
         let prefixed = parse_base("http://127.0.0.1:3000/gowa/").unwrap();
         assert_eq!(endpoint(&prefixed, "/devices", &[]).unwrap().as_str(), "http://127.0.0.1:3000/gowa/devices");
         assert!(parse_base("ftp://127.0.0.1").is_none());
+        assert!(parse_base("http://gateway.example.com").is_none());
+        assert!(parse_base("https://gateway.example.com").is_some());
         assert!(parse_base("http://user:pass@127.0.0.1:3000").is_none());
         assert!(parse_base("not a url").is_none());
         assert_eq!(basic_auth("user:pass"), "Basic dXNlcjpwYXNz");

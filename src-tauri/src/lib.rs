@@ -269,18 +269,22 @@ fn reposition(app: AppHandle, shared: State<Shared>) {
 /// reports a different devicePixelRatio (it ends up bigger than the window and gets
 /// cut), correct its zoom so one CSS px is one logical px again.
 #[tauri::command]
-fn fit_zoom(app: AppHandle, dpr: f64) -> bool {
+async fn fit_zoom(app: AppHandle, dpr: f64) -> bool {
     let Some(win) = island::window(&app) else { return false };
-    let scale = win.scale_factor().unwrap_or(1.0);
-    static ZOOM: std::sync::Mutex<f64> = std::sync::Mutex::new(1.0);
-    let mut zoom = ZOOM.lock().unwrap();
-    if let Some(new_zoom) = island::calculate_zoom_correction(*zoom, scale, dpr) {
+    #[cfg(windows)]
+    {
+        let _ = dpr;
+        island::fit_webview_zoom(&win).await
+    }
+    #[cfg(not(windows))]
+    {
+        let scale = win.scale_factor().unwrap_or(1.0);
+        static ZOOM: std::sync::Mutex<f64> = std::sync::Mutex::new(1.0);
+        let mut zoom = ZOOM.lock().unwrap();
+        let Some(new_zoom) = island::calculate_zoom_correction(*zoom, scale, dpr) else { return false };
+        if win.set_zoom(new_zoom).is_err() { return false; }
         *zoom = new_zoom;
-        log::line(format!("webview dpr {dpr} != window scale {scale} — setting zoom {new_zoom:.3}"));
-        let _ = win.set_zoom(new_zoom);
         true
-    } else {
-        false
     }
 }
 
@@ -494,15 +498,8 @@ fn set_paused(app: AppHandle, shared: State<Shared>, paused: bool) {
     let active = shared.settings.lock().unwrap().active_integrations.clone();
     spotify::sync(&app, &active);
     whatsapp::pause_changed();
-    flow::sync_pause(&app, paused);
     voice::sync(&app);
-}
-
-#[tauri::command]
-fn set_island_economy(window: WebviewWindow, low: bool) {
-    if window.label() == island::WINDOW_LABEL {
-        webview_memory::set_low(&window, low);
-    }
+    flow::sync_pause(&app, paused);
 }
 
 // ── Claude Code hooks ─────────────────────────────────────────────────────────
@@ -849,6 +846,9 @@ fn github_refresh(section: String) {
 /// Lets the island write to the same log as the Rust side.
 #[tauri::command]
 fn log_line(message: String) {
+    let message: String = message.chars().take(2048)
+        .map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c })
+        .collect();
     log::line(format!("ui  {message}"));
 }
 
@@ -879,7 +879,15 @@ fn shortcuts_suspend(app: AppHandle, shared: State<Shared>, suspended: bool) {
 /// for the *same* arguments as the island (see `additionalBrowserArgs` in
 /// tauri.conf.json) — a mismatch makes the second window come up blank, with no
 /// error anywhere.
-pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI --autoplay-policy=no-user-gesture-required";
+pub(crate) fn webview_browser_args() -> &'static str {
+    const DEFAULT: &str = "--disable-features=msWebOOUI,msPdfOOUI --autoplay-policy=no-user-gesture-required";
+    #[cfg(windows)]
+    if platform::software_webview_rendering() {
+        static SOFTWARE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        return SOFTWARE.get_or_init(|| format!("{DEFAULT} --disable-gpu"));
+    }
+    DEFAULT
+}
 
 /// In a dev build the pages are served by Vite, so the second window needs the
 /// absolute dev URL; a bundled build resolves it inside the app bundle.
@@ -904,7 +912,7 @@ pub const HUB_LABEL: &str = "settings";
 fn create_settings_window(app: &AppHandle) {
     let url = settings_page_url(app);
     match WebviewWindowBuilder::new(app, HUB_LABEL, url)
-        .additional_browser_args(BROWSER_ARGS)
+        .additional_browser_args(webview_browser_args())
         .title("Nubo")
         .inner_size(1100.0, 720.0)
         .min_inner_size(820.0, 560.0)
@@ -1034,6 +1042,20 @@ fn replay_tutorial(window: WebviewWindow, app: AppHandle) -> Result<(), String> 
 
 pub fn run() {
     platform::prepare_environment();
+    let context = tauri::generate_context!();
+    #[cfg(windows)]
+    let context = {
+        let mut context = context;
+        if platform::software_webview_rendering() {
+            for window in &mut context.config_mut().app.windows {
+                if window.label == island::WINDOW_LABEL {
+                    window.additional_browser_args = Some(webview_browser_args().to_owned());
+                }
+            }
+            log::line("island webview: software rendering enabled for this installation");
+        }
+        context
+    };
     let loaded = settings::load_at_launch();
     i18n::set_picked(&loaded.language);
     let gate = Arc::new(PollGate::new());
@@ -1146,7 +1168,6 @@ pub fn run() {
             open_n8n,
             open_settings_window,
             set_paused,
-            set_island_economy,
             shortcuts_status,
             shortcuts_suspend,
             phone_link::phone_link_status,
@@ -1285,14 +1306,27 @@ pub fn run() {
             if let Some(win) = island::window(&handle) {
                 // Where Tauri takes the drop itself (Linux), its paths are the
                 // ones ingest_file may copy (files.rs).
-                win.on_window_event(|event| {
-                    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
-                        files::allow_dropped(paths.iter().map(|p| p.to_string_lossy().to_string()));
+                #[cfg(windows)]
+                let events = win.clone();
+                win.on_window_event(move |event| {
+                    match event {
+                        tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                            files::allow_dropped(paths.iter().map(|p| p.to_string_lossy().to_string()));
+                        }
+                        #[cfg(windows)]
+                        tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                            let _ = events.emit("screen-changed", ());
+                        }
+                        _ => {}
                     }
                 });
                 platform::make_non_activating(&win);
                 #[cfg(windows)]
-                webview_drop::install(&handle);
+                {
+                    platform::disable_island_frame(&win);
+                    island::watch_webview_process(&win);
+                    webview_drop::install(&handle);
+                }
                 island::apply_geometry(&handle, &loaded.screen, None);
                 let _ = win.show();
             }
@@ -1328,7 +1362,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Nubo")
         .run(|app, event| {
             // Withdraw the phone link's announcement on the local network before the process ends.

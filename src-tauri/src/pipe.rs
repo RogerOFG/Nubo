@@ -25,7 +25,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -33,7 +33,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 #[cfg(windows)]
 use tokio::net::windows::named_pipe::NamedPipeServer;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 
 use crate::agy_approvals;
 use crate::island::WINDOW_LABEL;
@@ -48,6 +48,8 @@ const DECISION_TIMEOUT: Duration = Duration::from_secs(108);
 /// see for nearly two minutes.
 const ACK_TIMEOUT: Duration = Duration::from_millis(800);
 const MAX_PAYLOAD: usize = 1 << 20;
+const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
+const MAX_CONNECTIONS: usize = 64;
 
 /// What the island can say about a permission request.
 pub enum Reply {
@@ -102,6 +104,7 @@ pub fn start(app: AppHandle) {
             }
         };
         set_relay_error(&app, None);
+        let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         loop {
             if server.connect().await.is_err() {
                 // A failed instance never connects again (#853): listen on a fresh one.
@@ -127,8 +130,12 @@ pub fn start(app: AppHandle) {
                 log::line("refused a relay connection from another user");
                 continue;
             }
+            let Ok(slot) = slots.clone().try_acquire_owned() else { continue };
             let app = app.clone();
-            tauri::async_runtime::spawn(async move { handle(app, connected).await });
+            tauri::async_runtime::spawn(async move {
+                let _slot = slot;
+                handle(app, connected).await;
+            });
         }
     });
 }
@@ -170,6 +177,7 @@ pub fn start(app: AppHandle) {
         // The runtime directory is already 0700; this is belt and braces.
         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         let uid = unsafe { libc::getuid() };
+        let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         loop {
             let stream = match listener.accept().await {
                 Ok((stream, _)) => stream,
@@ -183,8 +191,12 @@ pub fn start(app: AppHandle) {
                 log::line("refused a relay connection from another user");
                 continue;
             }
+            let Ok(slot) = slots.clone().try_acquire_owned() else { continue };
             let app = app.clone();
-            tauri::async_runtime::spawn(async move { handle(app, stream).await });
+            tauri::async_runtime::spawn(async move {
+                let _slot = slot;
+                handle(app, stream).await;
+            });
         }
     });
 }
@@ -220,26 +232,29 @@ impl Relay for tokio::net::UnixStream {
     }
 }
 
-async fn handle(app: AppHandle, mut pipe: impl Relay) {
+async fn read_frame(pipe: &mut (impl AsyncRead + Unpin)) -> Option<Vec<u8>> {
     let mut buf = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
-        match pipe.read(&mut chunk).await {
-            Ok(0) => break,
-            Ok(n) => {
-                buf.extend_from_slice(&chunk[..n]);
-                if buf.contains(&b'\n') || buf.len() > MAX_PAYLOAD {
-                    break;
-                }
-            }
-            Err(_) => return,
+        let n = pipe.read(&mut chunk).await.ok()?;
+        if n == 0 {
+            return Some(buf);
+        }
+        let newline = chunk[..n].iter().position(|&b| b == b'\n');
+        let end = newline.unwrap_or(n);
+        if buf.len() + end > MAX_PAYLOAD {
+            return None;
+        }
+        buf.extend_from_slice(&chunk[..end]);
+        if newline.is_some() {
+            return Some(buf);
         }
     }
-    let line = match buf.iter().position(|b| *b == b'\n') {
-        Some(i) => &buf[..i],
-        None => &buf[..],
-    };
-    let Ok(mut payload) = serde_json::from_slice::<Value>(line) else { return };
+}
+
+async fn handle(app: AppHandle, mut pipe: impl Relay) {
+    let Ok(Some(line)) = tokio::time::timeout(FRAME_TIMEOUT, read_frame(&mut pipe)).await else { return };
+    let Ok(mut payload) = serde_json::from_slice::<Value>(&line) else { return };
     if !payload.is_object() {
         return;
     }
@@ -549,6 +564,27 @@ mod tests {
 
     fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+    }
+
+    #[test]
+    fn reads_only_the_first_frame_and_preserves_eof_framing() {
+        block_on(async {
+            assert_eq!(read_frame(&mut &b"one\ntwo\n"[..]).await.unwrap(), b"one");
+            assert_eq!(read_frame(&mut &b"one"[..]).await.unwrap(), b"one");
+        });
+    }
+
+    #[test]
+    fn limits_frame_bytes_excluding_the_newline() {
+        block_on(async {
+            let mut exact = vec![b' '; MAX_PAYLOAD];
+            assert_eq!(read_frame(&mut exact.as_slice()).await.unwrap().len(), MAX_PAYLOAD);
+            exact.push(b'\n');
+            assert_eq!(read_frame(&mut exact.as_slice()).await.unwrap().len(), MAX_PAYLOAD);
+            exact.insert(MAX_PAYLOAD, b' ');
+            assert!(read_frame(&mut exact.as_slice()).await.is_none());
+            assert!(read_frame(&mut &exact[..MAX_PAYLOAD + 1]).await.is_none());
+        });
     }
 
     /// The card's fast exit: the relay hanging up (Claude Code ended it because

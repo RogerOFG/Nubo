@@ -147,6 +147,81 @@
       ]
     },
     {
+      "version": "0.5.16",
+      "items": [
+        {
+          "icon": "bug",
+          "title": {
+            "en": "Smoother island",
+            "zh-Hans": "更顺畅的岛屿",
+            "hi": "ज़्यादा सहज आइलैंड",
+            "es": "Una isla más estable",
+            "ar": "جزيرة أكثر سلاسة",
+            "fr": "Une île plus fluide",
+            "bn": "আরও মসৃণ আইল্যান্ড",
+            "pt-BR": "Ilha mais estável",
+            "ru": "Плавная работа острова",
+            "id": "Island lebih stabil",
+            "de": "Stabilere Insel",
+            "tr": "Daha akıcı ada",
+            "ko": "더 매끄러운 아일랜드",
+            "ja": "よりスムーズなアイランド"
+          },
+          "detail": {
+            "en": "The island opens in place, avoids flashes of the Windows frame, and adjusts its size when you unplug a monitor.",
+            "zh-Hans": "岛屿原地打开，避免闪现 Windows 窗框，拔掉显示器时会重新调整大小。",
+            "hi": "आइलैंड अपनी जगह पर खुलता है, Windows फ़्रेम की चमक रोकता है और मॉनिटर हटाने पर आकार ठीक करता है।",
+            "es": "La isla se abre en su sitio, evita destellos del marco de Windows y reajusta su tamaño al desconectar un monitor.",
+            "ar": "تفتح الجزيرة في مكانها، وتتجنب وميض إطار Windows، وتضبط حجمها عند فصل شاشة.",
+            "fr": "L’île s’ouvre sur place, évite le clignotement du cadre Windows et se redimensionne quand un écran est débranché.",
+            "bn": "আইল্যান্ড একই জায়গায় খোলে, Windows ফ্রেমের ঝলক এড়ায় এবং মনিটর খুললে আকার ঠিক করে।",
+            "pt-BR": "A ilha abre no lugar, evita flashes da moldura do Windows e ajusta o tamanho ao desconectar um monitor.",
+            "ru": "Остров открывается на месте, скрывает вспышки рамки Windows и меняет размер при отключении монитора.",
+            "id": "Island terbuka di tempat, menghindari kedipan bingkai Windows, dan menyesuaikan ukuran saat monitor dicabut.",
+            "de": "Die Insel öffnet am selben Ort, unterdrückt ein Aufblitzen des Windows-Rahmens und passt sich beim Trennen eines Monitors an.",
+            "tr": "Ada yerinde açılır, Windows çerçevesinin parlamasını önler ve monitör çıkarıldığında boyutunu ayarlar.",
+            "ko": "아일랜드가 제자리에서 열리고 Windows 창 테두리 깜박임을 방지하며 모니터를 분리하면 크기를 조정합니다.",
+            "ja": "アイランドがその場で開き、Windows の枠のちらつきを抑え、モニターを外すとサイズを調整します。"
+          }
+        },
+        {
+          "icon": "bell",
+          "title": {
+            "en": "Antigravity replies",
+            "zh-Hans": "Antigravity 回复",
+            "hi": "Antigravity के जवाब",
+            "es": "Respuestas de Antigravity",
+            "ar": "ردود Antigravity",
+            "fr": "Réponses d’Antigravity",
+            "bn": "Antigravity-এর উত্তর",
+            "pt-BR": "Respostas do Antigravity",
+            "ru": "Ответы Antigravity",
+            "id": "Balasan Antigravity",
+            "de": "Antigravity-Antworten",
+            "tr": "Antigravity yanıtları",
+            "ko": "Antigravity 응답",
+            "ja": "Antigravity の応答"
+          },
+          "detail": {
+            "en": "Completion alerts show a preview of the answer when Antigravity provides it.",
+            "zh-Hans": "当 Antigravity 提供回复时，完成通知会显示预览。",
+            "hi": "Antigravity जवाब उपलब्ध कराए तो समापन सूचना उसकी झलक दिखाती है।",
+            "es": "Los avisos de finalización muestran un adelanto de la respuesta cuando Antigravity la proporciona.",
+            "ar": "تعرض تنبيهات الإكمال معاينة للرد عندما يوفره Antigravity.",
+            "fr": "Les alertes de fin affichent un aperçu de la réponse quand Antigravity la fournit.",
+            "bn": "Antigravity উত্তর দিলে সমাপ্তির বিজ্ঞপ্তিতে তার কিছু অংশ দেখা যায়।",
+            "pt-BR": "Os avisos de conclusão mostram uma prévia da resposta quando o Antigravity a disponibiliza.",
+            "ru": "Уведомления о завершении показывают фрагмент ответа, если Antigravity его предоставляет.",
+            "id": "Notifikasi selesai menampilkan cuplikan jawaban jika tersedia dari Antigravity.",
+            "de": "Abschlussmeldungen zeigen eine Vorschau der Antwort, wenn Antigravity sie bereitstellt.",
+            "tr": "Antigravity yanıtı sağladığında tamamlanma bildiriminde bir önizleme gösterilir.",
+            "ko": "Antigravity가 응답을 제공하면 완료 알림에 응답 미리보기가 표시됩니다.",
+            "ja": "Antigravity が応答を提供した場合、完了通知にプレビューが表示されます。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.5.15",
       "items": [
         {

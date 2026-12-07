@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 
 use ::windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
 use ::windows::Win32::Foundation::{
-    CloseHandle, HANDLE, HLOCAL, HWND, LPARAM, LocalFree, POINT, RPC_E_CHANGED_MODE,
+    CloseHandle, HANDLE, HLOCAL, HWND, LPARAM, LRESULT, LocalFree, POINT, RPC_E_CHANGED_MODE, WPARAM,
 };
 use ::windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -47,7 +47,7 @@ use ::windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
     IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
     GWL_EXSTYLE, GW_OWNER, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
-    WS_EX_TOOLWINDOW,
+    WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
 use super::LocalTime;
@@ -163,6 +163,13 @@ pub fn ensure_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 
 /// Nothing to set up before the webview starts.
 pub fn prepare_environment() {}
+
+/// All of Nubo's webviews share one environment. Keep this per-installation
+/// override consistent for both startup windows and those built afterward.
+pub fn software_webview_rendering() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| local_dir().join("webview-software-rendering").is_file())
+}
 
 pub fn local_time() -> LocalTime {
     let t = unsafe { GetLocalTime() };
@@ -417,9 +424,131 @@ pub fn make_non_activating(win: &WebviewWindow) {
     let Some(hwnd) = hwnd_of(win) else { return };
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let want = overlay_bits(ex | WS_EX_NOACTIVATE.0 as isize);
+        let mut want = overlay_bits(ex | WS_EX_NOACTIVATE.0 as isize);
+        // Keep the island's layered surface through both pointer states.
+        // Toggling layering would make DWM rebuild the WebView's surface.
+        if win.label() == crate::island::WINDOW_LABEL {
+            want |= WS_EX_LAYERED.0 as isize;
+        }
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
     }
+}
+
+/// The transparent panel paints its own outline. Suppress the compositor's
+/// border and the standard caption, which Windows can paint independently.
+pub fn disable_island_frame(win: &WebviewWindow) {
+    use ::windows::Win32::Graphics::Dwm::{
+        DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_NCRENDERING_POLICY, DwmSetWindowAttribute,
+    };
+    use ::windows::Win32::UI::Shell::SetWindowSubclass;
+    use ::windows::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, SetWindowPos, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER,
+    };
+
+    let Some(hwnd) = hwnd_of(win) else { return };
+    let policy = DWMNCRP_DISABLED.0;
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            hwnd, DWMWA_NCRENDERING_POLICY, (&policy as *const i32).cast(),
+            std::mem::size_of_val(&policy) as u32,
+        )
+    };
+    match result {
+        Ok(()) => crate::log::line("island: native non-client rendering disabled"),
+        Err(err) => crate::log::line(format!("island: native non-client policy unavailable: {err}")),
+    }
+    unsafe {
+        if !SetWindowSubclass(hwnd, Some(island_frame_proc), 1, 0).as_bool() {
+            crate::log::line("island: could not install native frame handler");
+        }
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
+        let bare = island_frame_style(style);
+        let extended = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+        let bare_extended = island_extended_frame_style(extended);
+        if bare != style {
+            SetWindowLongPtrW(hwnd, GWL_STYLE, bare as isize);
+        }
+        if bare_extended != extended {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, bare_extended as isize);
+        }
+        if bare != style || bare_extended != extended {
+            let _ = SetWindowPos(
+                hwnd, None, 0, 0, 0, 0,
+                SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER,
+            );
+        }
+    }
+    const DWMWA_COLOR_NONE: u32 = 0xffff_fffe;
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            hwnd, DWMWA_BORDER_COLOR, (&DWMWA_COLOR_NONE as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        )
+    };
+    match result {
+        Ok(()) => crate::log::line("island: native window border suppressed"),
+        Err(err) => crate::log::line(format!("island: native border option unavailable: {err}")),
+    }
+}
+
+fn island_frame_style(style: u32) -> u32 {
+    use ::windows::Win32::UI::WindowsAndMessaging::{
+        WS_CAPTION, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+    };
+    style & !(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX).0
+}
+
+fn island_extended_frame_style(style: u32) -> u32 {
+    use ::windows::Win32::UI::WindowsAndMessaging::{
+        WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_EX_STATICEDGE, WS_EX_WINDOWEDGE,
+    };
+    style & !(WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME | WS_EX_STATICEDGE | WS_EX_WINDOWEDGE).0
+}
+
+unsafe extern "system" fn island_frame_proc(
+    hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, subclass: usize, _: usize,
+) -> LRESULT {
+    use ::windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    use ::windows::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, STYLESTRUCT, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCDESTROY, WM_NCPAINT,
+        WM_STYLECHANGING,
+    };
+
+    match msg {
+        WM_STYLECHANGING => {
+            // The windowing library can reconstruct the styles. Strip the
+            // frame bits before Windows applies the updated values.
+            if let Some(styles) = unsafe { (lparam.0 as *mut STYLESTRUCT).as_mut() } {
+                match wparam.0 as isize {
+                    kind if kind == GWL_STYLE.0 as isize => styles.styleNew = island_frame_style(styles.styleNew),
+                    kind if kind == GWL_EXSTYLE.0 as isize => styles.styleNew = island_extended_frame_style(styles.styleNew),
+                    _ => {}
+                }
+            }
+        }
+        // The whole HWND is client area. Activation still proceeds, but the
+        // default handler must not repaint a standard active/inactive title.
+        WM_NCCALCSIZE | WM_NCPAINT => return LRESULT(0),
+        WM_NCACTIVATE => return unsafe { DefSubclassProc(hwnd, msg, wparam, LPARAM(-1)) },
+        WM_NCDESTROY => { let _ = unsafe { RemoveWindowSubclass(hwnd, Some(island_frame_proc), subclass) }; }
+        _ => {}
+    }
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+#[cfg(test)]
+#[test]
+fn island_frame_style_removes_only_standard_decorations() {
+    use ::windows::Win32::UI::WindowsAndMessaging::{
+        WS_CAPTION, WS_CLIPSIBLINGS, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
+        WS_EX_CLIENTEDGE, WS_EX_WINDOWEDGE,
+    };
+    let client = (WS_VISIBLE | WS_CLIPSIBLINGS).0;
+    let classic = client | (WS_CAPTION | WS_SYSMENU | WS_THICKFRAME).0;
+    assert_eq!(island_frame_style(classic), client);
+    assert_eq!(island_frame_style(client), client);
+    let overlay = (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW).0;
+    assert_eq!(island_extended_frame_style(overlay | (WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE).0), overlay);
 }
 
 /// Temporarily allow activation so a text field inside the island can be typed in.
@@ -432,7 +561,9 @@ pub fn set_activating(win: &WebviewWindow, activating: bool) {
         } else {
             ex | WS_EX_NOACTIVATE.0 as isize
         });
-        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
+        if want != ex {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
+        }
     }
 }
 
@@ -447,6 +578,20 @@ fn overlay_bits(ex: isize) -> isize {
 /// put back right after, queued on the UI thread behind that change (the cursor
 /// polls call this from their own threads).
 pub fn set_click_through(win: &WebviewWindow, ignore: bool) {
+    if win.label() == crate::island::WINDOW_LABEL {
+        let w = win.clone();
+        let _ = win.run_on_main_thread(move || {
+            let Some(hwnd) = hwnd_of(&w) else { return };
+            let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+            let want = island_input_style(overlay_bits(ex), ignore);
+            if want != ex {
+                // Tao's setter rewrites both styles and issues
+                // SWP_FRAMECHANGED, which can repaint the whole native frame.
+                unsafe { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want); }
+            }
+        });
+        return;
+    }
     let _ = win.set_ignore_cursor_events(ignore);
     let w = win.clone();
     let _ = win.run_on_main_thread(move || {
@@ -461,6 +606,23 @@ pub fn set_click_through(win: &WebviewWindow, ignore: bool) {
     });
 }
 
+fn island_input_style(ex: isize, ignore: bool) -> isize {
+    let input = WS_EX_TRANSPARENT.0 as isize;
+    if ignore { ex | input } else { ex & !input }
+}
+
+#[cfg(test)]
+#[test]
+fn island_hit_testing_keeps_the_layered_surface_and_other_extended_styles() {
+    let base = (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_APPWINDOW | WS_EX_LAYERED).0 as isize;
+    let input = WS_EX_TRANSPARENT.0 as isize;
+    let ignored = island_input_style(base, true);
+    assert_eq!(ignored, base | input);
+    assert_eq!(island_input_style(ignored, true), ignored);
+    assert_eq!(island_input_style(ignored, false), base);
+    assert_eq!(island_input_style(base, false), base);
+}
+
 /// Click-through here is the poll's WS_EX_TRANSPARENT toggle, not a region.
 pub fn set_input_region(_win: &WebviewWindow, _rect: Option<(f64, f64, f64, f64)>) {}
 
@@ -469,6 +631,35 @@ pub fn set_pointer_watch(_active: bool) {}
 
 /// `set_position` already places a Win32 window on the right display.
 pub fn pin_to_monitor(_win: &WebviewWindow, _x: i32, _y: i32) {}
+
+/// Changes the position and size of the undecorated island in the same Win32 operation.
+pub fn set_island_bounds(win: &WebviewWindow, x: i32, y: i32, width: u32, height: u32) -> bool {
+    use ::windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+
+    let Some(hwnd) = hwnd_of(win) else { return false };
+    unsafe { SetWindowPos(hwnd, None, x, y, width as i32, height as i32, SWP_NOACTIVATE | SWP_NOZORDER).is_ok() }
+}
+
+/// Limits both the visible area and mouse input without moving the WebView.
+pub fn set_island_region(win: &WebviewWindow, rect: Option<(i32, i32, i32, i32)>) -> bool {
+    use ::windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
+
+    let Some(hwnd) = hwnd_of(win) else { return false };
+    unsafe {
+        let Some((left, top, right, bottom)) = rect else {
+            return SetWindowRgn(hwnd, None, true) != 0;
+        };
+        let region = CreateRectRgn(left, top, right, bottom);
+        if region.is_invalid() { return false; }
+        if SetWindowRgn(hwnd, Some(region), true) != 0 {
+            // Windows takes ownership on success.
+            true
+        } else {
+            let _ = DeleteObject(region.into());
+            false
+        }
+    }
+}
 
 // ── Session windows ("Open terminal") ─────────────────────────────────────────
 //

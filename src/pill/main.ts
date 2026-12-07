@@ -10,7 +10,7 @@ import { Bridge, onEvent, reloadOnResume } from "../core/bridge";
 import { FlowBridge, clock, type PillState } from "../core/flow";
 import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../nubo/engine";
-import { resolveLanguage, useLanguage, systemLanguages, t } from "../i18n/i18n";
+import { language, resolveLanguage, useLanguage, systemLanguages, t } from "../i18n/i18n";
 import { HUB_ICONS, keyLabel } from "../hub/ui";
 
 const RESTING_LENGTH = 44;
@@ -253,7 +253,7 @@ function render() {
   const length = open ? openLength(l) : RESTING_LENGTH;
   const thickness = open ? OPEN_THICKNESS : RESTING_THICKNESS;
   root.className = `${state.edge}${vertical() ? " vertical" : ""}`;
-  const key = `${l}|${state.edge}|${state.phase}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}`;
+  const key = `${language()}|${l}|${state.edge}|${state.phase}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}`;
   if (!capsule || key !== lastKey) {
     lastKey = key;
     const next = el("div", "capsule");
@@ -546,7 +546,10 @@ async function main() {
   void onEvent<Say>("voice-say", (s) => void say(s));
   void onEvent<Settings>("settings-changed", (s) => {
     void useLanguage(resolveLanguage(s.language, systemLanguages())).then((changed) => {
-      if (changed) render();
+      if (changed) {
+        tooltip = null;
+        render();
+      }
     });
   });
 }

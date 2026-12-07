@@ -7324,20 +7324,20 @@
       "ko": "설정에서 꺼져 있어요",
       "ja": "設定でオフになっています"
     },
-    "The gateway URL isn’t valid (http://…)": {
-      "zh-Hans": "网关地址无效（http://…）",
-      "hi": "गेटवे URL मान्य नहीं है (http://…)",
-      "es": "La URL de la pasarela no es válida (http://…)",
-      "ar": "عنوان البوابة غير صالح (http://…)",
-      "fr": "L’URL de la passerelle n’est pas valide (http://…)",
-      "bn": "গেটওয়ের URL সঠিক নয় (http://…)",
-      "pt-BR": "A URL do gateway não é válida (http://…)",
-      "ru": "Неверный адрес шлюза (http://…)",
-      "id": "URL gateway tidak valid (http://…)",
-      "de": "Die Adresse des Gateways ist ungültig (http://…)",
-      "tr": "Ağ geçidi adresi geçerli değil (http://…)",
-      "ko": "게이트웨이 URL이 이상해요 (http://…)",
-      "ja": "ゲートウェイの URL が無効です（http://…）"
+    "Invalid gateway URL. Remote addresses require HTTPS.": {
+      "zh-Hans": "网关地址无效。远程地址必须使用 HTTPS。",
+      "hi": "गेटवे का URL अमान्य है। दूरस्थ पतों के लिए HTTPS ज़रूरी है।",
+      "es": "La URL de la pasarela no es válida. Las direcciones remotas requieren HTTPS.",
+      "ar": "عنوان البوابة غير صالح. تتطلب العناوين البعيدة HTTPS.",
+      "fr": "L’URL de la passerelle est invalide. Les adresses distantes nécessitent HTTPS.",
+      "bn": "গেটওয়ের URL সঠিক নয়। দূরবর্তী ঠিকানার জন্য HTTPS প্রয়োজন।",
+      "pt-BR": "A URL do gateway é inválida. Endereços remotos exigem HTTPS.",
+      "ru": "Неверный адрес шлюза. Для удалённых адресов требуется HTTPS.",
+      "id": "URL gateway tidak valid. Alamat jarak jauh memerlukan HTTPS.",
+      "de": "Die Gateway-Adresse ist ungültig. Für entfernte Adressen ist HTTPS erforderlich.",
+      "tr": "Ağ geçidi adresi geçersiz. Uzak adresler HTTPS gerektirir.",
+      "ko": "게이트웨이 URL이 잘못되었습니다. 원격 주소에는 HTTPS가 필요합니다.",
+      "ja": "ゲートウェイの URL が無効です。リモートアドレスには HTTPS が必要です。"
     },
     "Connecting to the gateway…": {
       "zh-Hans": "正在连接网关…",
