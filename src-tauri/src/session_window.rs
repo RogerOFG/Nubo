@@ -5,9 +5,9 @@
 // in the terminal or editor whose window we want. When the relay connects, its
 // process is still alive, so walking up from it finds that window's process.
 // What is found is kept per session ID, here in memory only, and looked up when
-// the button is clicked. Where nothing is found — a classic console, whose
-// window belongs to a conhost that is no ancestor, or Linux — the island falls
-// back to VS Code as before.
+// the button is clicked. A classic console can belong to conhost outside that
+// ancestry; its actual window is captured separately. Failure never launches
+// an unrelated editor.
 //
 // On Linux the same walk reads /proc. Which ancestor owns the window is only
 // asked when the button is clicked (the display server answers then, not from
@@ -152,6 +152,36 @@ pub fn folder_name(path: &str) -> &str {
     path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default()
 }
 
+/// Only hosts capable of displaying a Claude Code session. A project title is
+/// never used to infer that a different process owns the session.
+pub fn host_name(exe: &str) -> Option<&'static str> {
+    match exe.to_ascii_lowercase().as_str() {
+        "warp.exe" => Some("Warp"),
+        "windowsterminal.exe" => Some("Windows Terminal"),
+        "claude.exe" => Some("Claude Desktop"),
+        "code.exe" => Some("Visual Studio Code"),
+        "cursor.exe" => Some("Cursor"),
+        "antigravity.exe" => Some("Antigravity"),
+        "conhost.exe" | "openconsole.exe" | "cmd.exe" | "powershell.exe" | "pwsh.exe" => Some("Terminal"),
+        _ => None,
+    }
+}
+
+/// Read only the public session identity and PID, never the companion .key.
+pub fn session_process(raw: &str, session: &str) -> Option<(u32, u64)> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    if value["sessionId"].as_str()? != session { return None; }
+    let pid = u32::try_from(value["pid"].as_u64()?).ok().filter(|pid| *pid > 1)?;
+    let started = value["procStart"].as_str()?.parse::<u64>().ok().filter(|time| *time > 0)?;
+    Some((pid, started))
+}
+
+#[derive(serde::Serialize)]
+pub struct WindowChoice {
+    pub id: String,
+    pub label: String,
+}
+
 // ── Sessions seen so far ──────────────────────────────────────────────────────
 
 /// Session ID → the processes that may own its window, nearest first: the one
@@ -164,6 +194,8 @@ struct SessionWindow {
     id: String,
     owners: Vec<u32>,
     warp: bool,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    window: Option<(isize, u32)>,
 }
 
 static SESSIONS: Mutex<Vec<SessionWindow>> = Mutex::new(Vec::new());
@@ -181,7 +213,7 @@ pub fn remember(session: &str, mut owners: Vec<u32>, warp: bool) {
     owners.truncate(MAX_DEPTH);
     let mut list = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
     list.retain(|entry| entry.id != session);
-    list.push(SessionWindow { id: session.to_owned(), owners, warp });
+    list.push(SessionWindow { id: session.to_owned(), owners, warp, window: None });
     let excess = list.len().saturating_sub(MAX_SESSIONS);
     list.drain(..excess);
 }
@@ -198,12 +230,29 @@ pub fn lookup(session: &str) -> Option<Vec<u32>> {
     list.iter().find(|entry| entry.id == session && !entry.owners.is_empty()).map(|entry| entry.owners.clone())
 }
 
+/// A console can belong to conhost or a broker, outside the relay's ancestry.
+/// Keep its exact window as well as its process, bounded by the same session cache.
+#[cfg(windows)]
+pub fn remember_window(session: &str, window: (isize, u32)) {
+    let mut list = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = list.iter_mut().find(|entry| entry.id == session) {
+        entry.window = Some(window);
+    }
+}
+
+#[cfg(windows)]
+pub fn window(session: &str) -> Option<(isize, u32)> {
+    SESSIONS.lock().unwrap_or_else(|e| e.into_inner()).iter()
+        .find(|entry| entry.id == session).and_then(|entry| entry.window)
+}
+
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_warp(session: &str) -> bool {
     let list = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
     list.iter().any(|entry| entry.id == session && entry.warp)
 }
 
+#[cfg(test)]
 pub fn forget(session: &str) {
     SESSIONS.lock().unwrap_or_else(|e| e.into_inner()).retain(|entry| entry.id != session);
 }
@@ -211,6 +260,29 @@ pub fn forget(session: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_metadata_requires_exact_identity_pid_and_creation_time() {
+        assert_eq!(session_process(r#"{"sessionId":"one","pid":42,"procStart":"123"}"#, "one"), Some((42, 123)));
+        for raw in [r#"{"sessionId":"other","pid":42,"procStart":"123"}"#,
+            r#"{"sessionId":"one","pid":0,"procStart":"123"}"#,
+            r#"{"sessionId":"one","pid":-5,"procStart":"123"}"#,
+            r#"{"sessionId":"one","pid":4294967296,"procStart":"123"}"#,
+            r#"{"sessionId":"one","pid":42}"#, "broken"] {
+            assert_eq!(session_process(raw, "one"), None);
+        }
+    }
+
+    #[test]
+    fn recovery_only_offers_agent_hosts_not_arbitrary_windows() {
+        assert_eq!(host_name("Warp.exe"), Some("Warp"));
+        assert_eq!(host_name("Claude.exe"), Some("Claude Desktop"));
+        assert_eq!(host_name("WindowsTerminal.exe"), Some("Windows Terminal"));
+        assert_eq!(host_name("conhost.exe"), Some("Terminal"));
+        assert_eq!(host_name("explorer.exe"), None);
+        assert_eq!(host_name("msedge.exe"), None);
+        assert_eq!(host_name("notepad.exe"), None);
+    }
 
     fn tree(entries: &[(u32, u32, &str)]) -> HashMap<u32, Proc> {
         entries
@@ -392,6 +464,14 @@ mod tests {
         remember("s-test-1", vec![42], false);
         remember("s-test-1", vec![43, 44], false);
         assert_eq!(lookup("s-test-1"), Some(vec![43, 44]));
+        #[cfg(windows)]
+        {
+            remember_window("s-test-1", (1234, 43));
+            assert_eq!(window("s-test-1"), Some((1234, 43)));
+            assert_eq!(window("different-session"), None);
+            remember("s-test-1", vec![45], false);
+            assert_eq!(window("s-test-1"), None, "replacement must not reuse the old HWND");
+        }
         remember("not a session/../x", vec![7], false);
         assert!(!known("not a session/../x"));
         forget("s-test-1");

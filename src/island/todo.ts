@@ -1,8 +1,11 @@
 // Raise reminders when their due time arrives, including snoozed reminders.
 import { Sound } from "../core/sound";
+import { Notices } from "../core/notifications";
+import { language, t } from "../i18n/i18n";
 import { State } from "../core/state";
 import type { IslandViewName } from "../core/layout";
-import { Todos, dueTasks, hasPendingReminders, loadTodos, markReminded, nextReminderTime, saveTodos } from "../core/todos";
+import { alertNeedsResponse } from "./fsm";
+import { Todos, dueTasks, hasPendingReminders, intervalMinutes, loadTodos, markReminded, nextReminderTime, saveTodos } from "../core/todos";
 
 export function registerTodoReminders(island: { alert(view: IslandViewName): void; reveal(): void }) {
   let timer: number | undefined;
@@ -31,13 +34,29 @@ export function registerTodoReminders(island: { alert(view: IslandViewName): voi
     const now = new Date();
     const due = dueTasks(Todos.tasks, now);
     if (due.length === 0) return;
+    for (const task of due) {
+      const minutes = intervalMinutes(task);
+      const scheduled = task.snoozedUntil || (minutes ? task.nextReminderAt : undefined);
+      const time = scheduled ? new Date(scheduled).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" }) : task.time;
+      const today = new Date(now);
+      const [hour,minute] = task.time.split(":").map(Number);
+      today.setHours(hour||0,minute||0,0,0);
+      const frequency = task.repeatHours && !task.repeatMinutes ? t("Every {0} h", { 0: task.repeatHours })
+        : minutes ? t("Every {0} min", { 0: minutes }) : task.daily ? t("Every day") : t("Once");
+      Notices.add({
+      key: `reminder/${task.id}/${scheduled || `${now.toDateString()}/${task.time}`}`,
+      kind: "reminders", source: "Nubo", title: task.title, detail: `${t("Reminder")} · ${time} · ${frequency}`,
+      scheduledAt: scheduled || today.getTime(),
+      important: true, target: "alarm",
+      });
+    }
     const ids = new Set(due.map((task) => task.id));
     // Mark before saving so a failed write cannot ring on every check.
     Todos.tasks = Todos.tasks.map((task) => ids.has(task.id)
       ? markReminded(task, now) : task);
     void saveTodos({ tasks: Todos.tasks, notes: Todos.notes });
     Sound.play("question");
-    if (!State.pendingApproval) island.alert("tasks");
+    if (!State.pendingApproval && !(State.mode === "expanded" && alertNeedsResponse(State.view))) island.alert("alarm");
     State.notify();
   };
 

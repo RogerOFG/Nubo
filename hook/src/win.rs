@@ -20,6 +20,38 @@ use windows::Win32::System::Threading::{
 
 use crate::CONNECT_TIMEOUT;
 
+/// Capture the console from the short-lived relay, never from Nubo's GUI
+/// process. Detaching/closing a console therefore cannot terminate Nubo.
+pub fn console_window() -> Option<(isize, u32)> {
+    use windows::Win32::System::Console::{AttachConsole, FreeConsole, GetConsoleWindow, GetStdHandle, SetStdHandle,
+        ATTACH_PARENT_PROCESS, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE};
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetWindowThreadProcessId, IsWindowVisible, GA_ROOTOWNER};
+    unsafe {
+        let attached = GetConsoleWindow().0.is_null();
+        // Attach/FreeConsole can replace standard handles. Preserve the hook's
+        // redirected pipes so permission decisions still reach Claude Code.
+        let streams = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE]
+            .map(|stream| (stream, GetStdHandle(stream).ok()));
+        if attached && AttachConsole(ATTACH_PARENT_PROCESS).is_err() { return None; }
+        let console = GetConsoleWindow();
+        let owner = GetAncestor(console, GA_ROOTOWNER);
+        let target = [owner, console].into_iter().find(|hwnd| {
+            !hwnd.0.is_null() && IsWindowVisible(*hwnd).as_bool()
+        }).and_then(|hwnd| {
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            (pid != 0).then_some((hwnd.0 as isize, pid))
+        });
+        if attached {
+            let _ = FreeConsole();
+            for (stream, handle) in streams {
+                if let Some(handle) = handle { let _ = SetStdHandle(stream, handle); }
+            }
+        }
+        target
+    }
+}
+
 /// `ERROR_PIPE_BUSY` — every instance is serving someone else right now. This is
 /// the one error worth retrying: the server exists and a slot will free up.
 const ERROR_PIPE_BUSY: i32 = 231;

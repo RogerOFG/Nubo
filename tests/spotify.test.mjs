@@ -14,6 +14,8 @@ import {
 import { BotEngine, danceTransform, stepDanceLevel } from "../src/nubo/engine.ts";
 import { registerSpotifyHandlers } from "../src/island/spotify.ts";
 import { buildSpotifyCard, buildSpotifyPill } from "../src/views/spotify.ts";
+import { Bridge } from "../src/core/bridge.ts";
+import { currentLyricCredits, currentLyricWindow, setLyricsView, syncLyrics } from "../src/core/lyrics.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
 import { lookup, setLanguage } from "../src/i18n/i18n.ts";
 
@@ -283,6 +285,103 @@ test("the playing card: title, artist · album, times, and the controls", () => 
   Spotify.state = playing({ track: track({ id: "spotify:ad:9", title: "x", artist: "", album: "" }) });
   card.sync();
   assert.ok(card.el.textContent.includes("Advertisement"));
+});
+
+test("the card adjusts the same line timing used by the compact island", async () => {
+  const fetchLyrics = Bridge.spotifyLyrics;
+  Bridge.spotifyLyrics = async () => ({
+    format: "lrc", text: "[00:09.00] Before\n[00:11.50] After", credits: [],
+  });
+  try {
+    Spotify.state = playing({ playing: false, track: track({ id: "timing-test" }) });
+    const card = buildSpotifyCard();
+    setLyricsView(true);
+    syncLyrics();
+    await Promise.resolve();
+    card.sync();
+    assert.equal(currentLyricWindow().current, "Before");
+    card.el.querySelector("np-lyrics-timing-toggle").fire("click");
+    const controls = card.el.querySelector("np-lyrics-timing-controls");
+    assert.equal(controls.hidden, false);
+    const [later, reset, earlier] = controls.children;
+    earlier.fire("click");
+    card.sync();
+    assert.equal(currentLyricWindow().current, "After");
+    later.fire("click");
+    assert.equal(currentLyricWindow().current, "Before");
+    earlier.fire("click");
+    reset.fire("click");
+    assert.equal(currentLyricWindow().current, "Before");
+  } finally {
+    Bridge.spotifyLyrics = fetchLyrics;
+    setLyricsView(false);
+  }
+});
+
+test("lyrics skip plain and failed sources until a timed result with credits arrives", async () => {
+  const fetch = Bridge.spotifyLyrics;
+  const searched = [];
+  const credits = [{ name: "Unison", url: "https://unison.betterlyrics.org/song/example" }];
+  Bridge.spotifyLyrics = async (provider) => {
+    searched.push(provider);
+    if (provider === "lrclib") return { format: "lrc", text: "Untimed", credits: [] };
+    if (provider === "lrcRed") throw new Error("offline");
+    return { format: "lrc", text: "[00:09.00] Timed", credits };
+  };
+  try {
+    Spotify.state = playing({ playing: false, track: track({ id: "provider-test" }) });
+    setLyricsView(true);
+    syncLyrics();
+    await new Promise(setImmediate);
+    assert.deepEqual(searched, ["lrclib", "lrcRed", "unison"]);
+    assert.equal(currentLyricWindow().current, "Timed");
+    assert.deepEqual(currentLyricCredits(), credits);
+  } finally {
+    Bridge.spotifyLyrics = fetch;
+    setLyricsView(false);
+  }
+});
+
+test("if all providers lack timed lyrics the expanded panel keeps its unavailable message", async () => {
+  const fetch = Bridge.spotifyLyrics;
+  Bridge.spotifyLyrics = async () => ({ format: "lrc", text: "Untimed", credits: [] });
+  try {
+    Spotify.state = playing({ playing: false, track: track({ id: "no-timed-lyrics-test" }) });
+    const card = buildSpotifyCard();
+    setLyricsView(true);
+    syncLyrics();
+    await new Promise(setImmediate);
+    card.sync();
+    assert.equal(currentLyricWindow(), null);
+    const fallback = card.el.querySelector("np-lyrics-col");
+    assert.equal(fallback.textContent, "Lyrics not available");
+    assert.equal(fallback.querySelector(".lyric-meter.eq"), null);
+  } finally {
+    Bridge.spotifyLyrics = fetch;
+    setLyricsView(false);
+  }
+});
+
+test("turning off lyrics stops a pending lookup from querying the next provider", async () => {
+  const fetch = Bridge.spotifyLyrics;
+  let complete;
+  const searched = [];
+  Bridge.spotifyLyrics = (provider) => {
+    searched.push(provider);
+    return new Promise((resolve) => { complete = resolve; });
+  };
+  try {
+    Spotify.state = playing({ track: track({ id: "disabled-lyrics-test" }) });
+    setLyricsView(true);
+    syncLyrics();
+    setLyricsView(false);
+    complete(null);
+    await new Promise(setImmediate);
+    assert.deepEqual(searched, ["lrclib"]);
+  } finally {
+    Bridge.spotifyLyrics = fetch;
+    setLyricsView(false);
+  }
 });
 
 test("the pill shows play/pause and next on hover, only with a track", () => {

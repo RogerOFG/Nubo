@@ -9,7 +9,7 @@
 
 pub mod builder;
 #[cfg(windows)]
-mod export;
+pub(crate) mod export;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

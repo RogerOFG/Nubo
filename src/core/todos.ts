@@ -145,8 +145,8 @@ export function hasPendingReminders(): boolean {
   return Todos.tasks.some((task) => pendingReminder(task, day));
 }
 
-export function postponeReminder(task: Task, now = Date.now()): Task {
-  return { ...task, notifiedDay: "", snoozedUntil: now + 5 * 60_000 };
+export function postponeReminder(task: Task, now = Date.now(), minutes: 5 | 10 = 5): Task {
+  return { ...task, notifiedDay: "", snoozedUntil: now + minutes * 60_000 };
 }
 
 export function newId(): string {

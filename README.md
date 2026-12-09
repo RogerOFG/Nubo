@@ -11,12 +11,17 @@ and holds music, lyrics, quick texts, tasks and notes.
 
 ## What this fork adds
 
-- **Spotify lyrics**, synced from [LRCLIB](https://lrclib.net): one line in the
-  compact island (a second ahead, easing in and out) and a lyrics view in the
+- **Spotify lyrics**, synced from [LRCLIB](https://lrclib.net), [LRC.RED](https://lrc.red) when configured,
+  or [Unison](https://unison.betterlyrics.org): one line in the compact island and a lyrics view in the
   Spotify card. A speech-bubble button turns them on and off. With no lyrics,
   sound bars that follow Spotify's loudness.
 - **Quick texts**: cards that copy a text to the clipboard with one click.
 - **Tasks and notes**, with a time to be reminded at (once, or every day).
+- **Task alarms** with an animated Nubo, a 15-second reading period, a persistent
+  compact reminder and buttons to complete or snooze for 5 or 10 minutes.
+- **Notification history**, grouped by agent with filters and read status.
+- **Configuration backups**: export and import preferences, tasks, notes and quick
+  texts from Settings without copying credentials or histories.
 - **Terminal for new sessions**: Windows Terminal, PowerShell, CMD or Warp
   (Warp is best effort).
 - **Swipe sideways** with two fingers to move between the tabs, round the ends.
@@ -40,6 +45,10 @@ npm ci
 npm run tauri -- dev
 npm run tauri -- build --bundles nsis -- --locked
 ```
+
+To enable LRC.RED, set `NUBO_LRC_RED_CONTACT` to a public project contact email
+when building Nubo or in its environment at launch. LRC.RED receives this
+address in the identifying HTTP header its API requires.
 
 ## Updates
 
@@ -84,8 +93,10 @@ See [Microsoft's MSIX readiness checklist](https://learn.microsoft.com/en-us/win
 
 ## Privacy
 
-No telemetry and no account. Lyrics ask `lrclib.net` for the song's title and
-artist, only after you turn lyrics on. Quick texts, tasks and meeting transcripts
+No telemetry and no account. Only when lyrics are enabled, Nubo asks LRCLIB
+and, if needed, LRC.RED or Unison for the song's synced lyrics. See the
+[privacy policy](https://rogerofg.github.io/Nubo/en/privacy.html) for the metadata sent.
+Quick texts, tasks and meeting transcripts
 are stored on your computer. Notetaker transcribes locally. If you request a
 Claude summary or enable automatic Claude summaries, Nubo sends the transcript
 text to the configured Anthropic endpoint using your key. The meeting audio is

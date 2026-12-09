@@ -461,9 +461,12 @@ pub async fn drop_into_session(session_id: String, path: Option<String>, paths: 
     let folder = path.as_deref().map(session_window::folder_name).unwrap_or_default().to_string();
     tauri::async_runtime::spawn_blocking(move || {
         let in_herdr = herdr::focus(&session_id);
-        let focused = session_window::lookup(&session_id)
-            .is_some_and(|owners| platform::focus_session_window(&owners, &folder))
-            || in_herdr;
+        #[cfg(windows)]
+        let exact_console = platform::focus_session_console(&session_id);
+        #[cfg(not(windows))]
+        let exact_console = false;
+        let focused = in_herdr || exact_console || session_window::lookup(&session_id)
+            .is_some_and(|owners| platform::focus_session_window(&owners, &folder));
         crate::log::line(format!("drop: {} file(s) into a session, window found: {focused}", paths.len()));
         if !focused {
             return if flow::paste::copy(&text) { "copied" } else { "failed" }.to_string();

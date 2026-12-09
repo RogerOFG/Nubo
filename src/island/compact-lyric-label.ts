@@ -2,8 +2,12 @@ import { Bridge } from "../core/bridge";
 
 export class CompactLyricLabel {
   /** The line, or — when the song has none — five bars dancing, as a sound meter. */
-  setLabel(span: HTMLElement, label: string) {
+  setLabel(span: HTMLElement, label: string, animate = true) {
     const bars = label === "♪";
+    animate = bars && animate;
+    if (this.label === label && this.animate === animate) return;
+    this.label = label;
+    this.animate = animate;
     span.classList.toggle("eq", bars);
     if (!bars) {
       this.stopEq();
@@ -11,6 +15,7 @@ export class CompactLyricLabel {
       span.textContent = label;
       return;
     }
+    this.stopEq();
     span.classList.remove("fallback");
     span.textContent = "";
     for (let i = 0; i < 5; i++) {
@@ -18,9 +23,11 @@ export class CompactLyricLabel {
       bar.style.setProperty("--d", `${-i * 0.17}s`);
       span.append(bar);
     }
-    this.startEq(span);
+    if (animate) this.startEq(span);
   }
 
+  private label?: string;
+  private animate = false;
   private eqTimer?: number;
   private eqLevel = 0;
   private eqBusy = false;
@@ -31,9 +38,13 @@ export class CompactLyricLabel {
    * read they dance on their own (`fallback`).
    */
   private startEq(span: HTMLElement) {
-    this.stopEq();
     const weights = [0.62, 0.9, 1, 0.82, 0.66];
     const timer = window.setInterval(() => {
+      if (!span.isConnected) {
+        this.animate = false;
+        this.stopEq();
+        return;
+      }
       if (this.eqBusy) return;
       this.eqBusy = true;
       void Bridge.spotifyLevel().then((level) => {

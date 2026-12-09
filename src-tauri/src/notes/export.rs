@@ -19,22 +19,28 @@ impl Apartment {
 impl Drop for Apartment { fn drop(&mut self) { unsafe { CoUninitialize(); } } }
 
 fn configured_dialog(name: &str) -> windows::core::Result<IFileSaveDialog> {
+    configured_dialog_kind(name, false)
+}
+
+fn configured_dialog_kind(name: &str, json: bool) -> windows::core::Result<IFileSaveDialog> {
     unsafe {
         let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
         // Retain the native defaults, including overwrite confirmation.
         dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST)?;
-        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Markdown"), pszSpec: w!("*.md") }])?;
+        dialog.SetFileTypes(&[if json {
+            COMDLG_FILTERSPEC { pszName: w!("Nubo configuration"), pszSpec: w!("*.json") }
+        } else { COMDLG_FILTERSPEC { pszName: w!("Markdown"), pszSpec: w!("*.md") } }])?;
         dialog.SetFileTypeIndex(1)?;
-        dialog.SetDefaultExtension(w!("md"))?;
+        dialog.SetDefaultExtension(if json { w!("json") } else { w!("md") })?;
         dialog.SetFileName(&HSTRING::from(name))?;
-        dialog.SetTitle(&HSTRING::from(crate::i18n::t("Export as Markdown…")))?;
+        dialog.SetTitle(&HSTRING::from(crate::i18n::t(if json { "Export configuration" } else { "Export as Markdown…" })))?;
         Ok(dialog)
     }
 }
 
-fn show(owner: isize, name: &str) -> windows::core::Result<Option<PathBuf>> {
+fn show(owner: isize, name: &str, json: bool) -> windows::core::Result<Option<PathBuf>> {
     let _apartment = Apartment::enter()?;
-    let dialog = configured_dialog(name)?;
+    let dialog = if json { configured_dialog_kind(name, true)? } else { configured_dialog(name)? };
     unsafe {
         if let Err(error) = dialog.Show(Some(HWND(owner as *mut _))) {
             return if error.code() == HRESULT::from_win32(ERROR_CANCELLED.0) { Ok(None) } else { Err(error) };
@@ -47,10 +53,18 @@ fn show(owner: isize, name: &str) -> windows::core::Result<Option<PathBuf>> {
 }
 
 pub async fn choose_path(owner: isize, name: String) -> Result<Option<PathBuf>, String> {
+    choose(owner, name, false).await
+}
+
+pub async fn choose_json_path(owner: isize, name: String) -> Result<Option<PathBuf>, String> {
+    choose(owner, name, true).await
+}
+
+async fn choose(owner: isize, name: String, json: bool) -> Result<Option<PathBuf>, String> {
     let (send, receive) = tokio::sync::oneshot::channel();
     // A dedicated STA avoids inheriting an MTA from a reused blocking worker.
     std::thread::Builder::new().name("nubo-note-export".into()).spawn(move || {
-        let _ = send.send(show(owner, &name).map_err(|error| error.to_string()));
+        let _ = send.send(show(owner, &name, json).map_err(|error| error.to_string()));
     }).map_err(|error| error.to_string())?;
     receive.await.map_err(|error| error.to_string())?
 }
@@ -69,13 +83,15 @@ mod tests {
     fn native_save_dialog_retains_overwrite_and_filesystem_checks() {
         std::thread::spawn(|| {
             let _apartment = Apartment::enter().unwrap();
-            let dialog = configured_dialog("Synthetic call.md").unwrap();
-            unsafe {
+            for json in [false, true] {
+              let dialog = configured_dialog_kind(if json { "Synthetic configuration.json" } else { "Synthetic call.md" }, json).unwrap();
+              unsafe {
                 let options = dialog.GetOptions().unwrap();
                 for flag in [FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_FORCEFILESYSTEM] {
                     assert_eq!(options.0 & flag.0, flag.0);
                 }
                 assert_eq!(dialog.GetFileTypeIndex().unwrap(), 1);
+              }
             }
         }).join().unwrap();
     }

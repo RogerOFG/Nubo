@@ -14,7 +14,10 @@ import { buildPrompt } from "./chat";
 import { buildUpload, buildUploading } from "./upload";
 import { buildSnippets } from "./snippets";
 import { buildTasks } from "./tasks";
+import { buildAlarm } from "./alarm";
 import { buildTutorial } from "./tutorial";
+import { buildNotifications } from "./notifications";
+import { Notices } from "../core/notifications";
 import { setLyricsBack } from "../core/lyrics";
 import { renderIntegrationCard, type IntegrationCardHooks } from "./integrations";
 import { highlightRow, listRows, openRow } from "./github";
@@ -24,6 +27,7 @@ import {
 } from "./usage";
 import { buildDiffCard } from "./diff";
 import { lastTextStep } from "../core/diff";
+import { completionText } from "../core/agent-message";
 import { Bridge } from "../core/bridge";
 import { buildRecap } from "./recap";
 import { buildWardrobe } from "./wardrobe";
@@ -41,9 +45,11 @@ import { language, t, tl, type Msg } from "../i18n/i18n";
 import type { ViewCommand } from "../island/shortcuts";
 
 export interface ViewActions {
+  setPinned(on: boolean): void;
   setView(v: IslandViewName): void;
   /** "Cancel" on a dropped file: forgets it and goes back home. */
   collapse(): void;
+  alarmResponding?(busy: boolean): void;
   /** Folds a waiting card to the compact island without answering it. */
   foldApproval(): void;
   setFocus(id: string): void;
@@ -143,8 +149,18 @@ export function buildHeader(actions: ViewActions): ViewHost {
     svg(ICONS.terminal, 17, { stroke: 1.7 }),
   );
 
-  const gearBtn = h("button", { title: tl("Settings"), onclick: () => go("settings") }, svg(ICONS.gearLine, 18, { stroke: 1.6 }));
-  const soundBtn = h("button", { title: tl("Mute"), onclick: () => actions.toggleSound() }, svg(ICONS.speakerLine, 18, { stroke: 1.6 }));
+  // Keep the same SVG when selected and across state updates: replacing it
+  // used a different, malformed filled path and would interrupt the spin.
+  const gearIcon = svg(ICONS.gearLine, 18, { stroke: 1.6 });
+  let gearSpin: Animation | null = null;
+  const gearBtn = h("button", { class: "settings-button", title: tl("Settings"), onclick: () => {
+    gearSpin?.cancel();
+    gearSpin = gearIcon.animate([{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }],
+      { duration: 1000, easing: "cubic-bezier(.22,.61,.36,1)" });
+    go("settings");
+  } }, gearIcon);
+  const noticesBtn = h("button", { class: "notifications-button", title: tl("Notifications"),
+    onclick: () => go("notifications") }, svg(ICONS.bell, 17, { stroke: 1.7 }), h("span", { class: "notice-dot" }));
   // Folds back to the compact island now, without waiting for the timer (the
   // Mac's ✕). A card waiting for an answer keeps the island open: no ✕ then.
   const closeBtn = h("button", { class: "close", title: tl("Close"), onclick: () => actions.collapse() }, svg(ICONS.xmark, 17));
@@ -163,7 +179,7 @@ export function buildHeader(actions: ViewActions): ViewHost {
     "div",
     { id: "header" },
     h("div", { class: "tabs" }, tabHome, tabChat, tabDrop, tabSnippets, tabTasks, tabLaunch),
-    h("div", { class: "header-actions" }, planPills, gearBtn, soundBtn, closeBtn),
+    h("div", { class: "header-actions" }, planPills, gearBtn, noticesBtn, closeBtn),
   );
   const headerActions = el.lastElementChild as HTMLElement;
 
@@ -179,10 +195,9 @@ export function buildHeader(actions: ViewActions): ViewHost {
       tabTasks.classList.toggle("task-reminder", hasPendingReminders());
       tabLaunch.classList.toggle("on", v === "launch");
       gearBtn.classList.toggle("on", v === "settings");
-      clear(gearBtn);
-      gearBtn.append(v === "settings" ? svg(ICONS.gearFill, 18) : svg(ICONS.gearLine, 18, { stroke: 1.6 }));
-      clear(soundBtn);
-      soundBtn.append(svg(State.settings.soundEnabled ? ICONS.speakerLine : ICONS.speakerSlashLine, 18, { stroke: 1.6 }));
+      noticesBtn.classList.toggle("on", v === "notifications");
+      noticesBtn.classList.toggle("has-unread", Notices.unread > 0);
+      noticesBtn.setAttribute("aria-label", t("Notifications") + (Notices.unread ? ` · ${Notices.unread}` : ""));
       closeBtn.style.display = State.pendingApproval ? "none" : "";
       syncPlanPills();
       el.style.opacity = v === "confused" ? "0" : "1";
@@ -638,7 +653,7 @@ function buildApproval(actions: ViewActions): ViewHost {
 
 // ── Question ──────────────────────────────────────────────────────────────────
 
-function buildQuestion(actions: ViewActions): ViewHost {
+export function buildQuestion(actions: ViewActions): ViewHost {
   const who = h("div");
   const title = h("div", { class: "title question-text" });
   const row = h("div", { class: "actions options" });
@@ -667,6 +682,7 @@ function buildQuestion(actions: ViewActions): ViewHost {
     el,
     sync() {
       const questions = State.pendingApproval?.questions;
+      title.classList.toggle("codex-input-question", !questions && !!State.focusTask?.inputQuestion);
       clear(who);
       // Only a request that is waiting can be folded away and come back.
       fold.style.display = State.pendingApproval ? "" : "none";
@@ -675,6 +691,19 @@ function buildQuestion(actions: ViewActions): ViewHost {
       if (!questions) {
         who.append(agentWho(State.focusTask, t("is asking a question")));
         const task = State.focusTask;
+        if (task?.inputQuestion) {
+          title.textContent = task.inputQuestion.message;
+          title.title = title.textContent;
+          const passiveKey = `passive/${task.id}`;
+          if (rowKey !== passiveKey) {
+            rowKey = passiveKey;
+            clear(row);
+            row.append(btn(task.id === "agent_codex" ? tl("Open Codex") : tl("Open the chat"), "primary", () => actions.openTerminal()),
+              btn(tl("OK"), "secondary", () => actions.collapse()));
+            row.append(h("div", { class: "sub", text: tl("Answer in the source app or terminal.") }));
+          }
+          return;
+        }
         title.textContent = (task && lastTextStep(task.steps)) ?? t("Claude needs an answer.");
         title.title = title.textContent;
         if (rowKey !== "terminal") {
@@ -781,13 +810,12 @@ function buildFinished(actions: ViewActions): ViewHost {
       who.append(agentWho(State.focusTask, agent ? t("finished") : t("Claude Code finished")));
       // The final message, else the last step that is not a diff (FinishedView).
       const task = State.focusTask;
-      title.textContent = task?.finalLine || (task?.id === "agent_codex"
-        ? t("Done")
-        : (task && lastTextStep(task.steps)) || t("Session finished"));
+      title.textContent = completionText(task, task?.finalLine);
       title.title = title.textContent;
       // Sessions from the Claude desktop app live there, not in a terminal.
       const label = task?.id === "agent_codex" ? t("Open Codex")
-        : task?.id === "agent_claude-desktop" ? t("Open Claude") : t("Open terminal");
+        : task?.id === "agent_claude-desktop" ? t("Open Claude")
+        : task?.id === "agent_antigravity" ? t("Open the chat") : t("Open terminal");
       const span = open.firstElementChild as HTMLElement;
       if (span.textContent !== label) span.textContent = label;
     },
@@ -807,13 +835,31 @@ function buildConfused(): ViewHost {
 
 // ── Note ──────────────────────────────────────────────────────────────────────
 
-function buildNote(): ViewHost {
+export function buildNote(): ViewHost {
   const title = h("div", { class: "title" });
-  const el = h("div", { class: "view" }, card(null, stack(98, 18, title)));
+  const choices = h("div", { class: "session-window-choices" });
+  const el = h("div", { class: "view" }, card(null, stack(98, 18, title, choices)));
+  let current: typeof State.sessionWindowPicker = null;
   return {
     el,
     sync() {
       title.textContent = State.noteMessage ?? "";
+      title.classList.toggle("session-window-title", !!State.sessionWindowPicker);
+      if (current === State.sessionWindowPicker) return;
+      current = State.sessionWindowPicker;
+      clear(choices);
+      if (!current) return;
+      const picker = current;
+      let busy = false;
+      const choose = async (id: string | null) => {
+        if (busy) return;
+        busy = true;
+        try { await picker.choose(id); } finally { busy = false; }
+      };
+      for (const item of picker.choices) {
+        choices.append(btn(item.label, "secondary", () => void choose(item.id)));
+      }
+      choices.append(btn(tl("Cancel"), "secondary", () => void choose(null)));
     },
   };
 }
@@ -927,6 +973,8 @@ export function buildViews(
   map.set("launch", buildLaunch(actions));
   map.set("snippets", buildSnippets(actions));
   map.set("tasks", buildTasks(actions));
+  map.set("alarm", buildAlarm(actions));
+  map.set("notifications", buildNotifications(actions));
   // Not in the Windows v1: sending a file by email, window attach + web result.
   map.set("mail", buildPlaceholder(tl("Sending by email isn't in this version."), ""));
   map.set("searching", buildPlaceholder(tl("Claude is searching…"), ""));

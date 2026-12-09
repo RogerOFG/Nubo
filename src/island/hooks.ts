@@ -11,13 +11,29 @@ import { Sound } from "../core/sound";
 import { State, type ApprovalInfo, type AskedQuestion } from "../core/state";
 import { pillDefinition } from "../core/pills";
 import { agentColor, agentName, takesCard, validateAgent } from "./agents";
-import { RESPONSE_ALERT_SECONDS } from "./fsm";
+import { alertNeedsResponse, RESPONSE_ALERT_SECONDS } from "./fsm";
 import type { Island } from "./island";
 import { parseClaudePlan, restorePlanUsage } from "../core/plan";
 import { setClaudePlanUsage, storedClaudePlanUsage } from "../views/usage";
 import { N_, t } from "../i18n/i18n";
 import { Launch } from "../core/launch";
 import { SPOTIFY_ID } from "../core/spotify";
+import { Notices } from "../core/notifications";
+import { completionText } from "../core/agent-message";
+import { answeredQuestionIds, isCodexQuestion, questionText } from "../core/agent-question";
+
+const completionKeys = new Map<string, string>();
+let observedQuestionSequence = 0;
+function completionKey(agent: string, session: string, turn?: string) {
+  if (!session && !turn) return `finished/${agent}/unknown/${crypto.randomUUID()}`;
+  const slot = `${agent}/${session}`;
+  let key = turn ? `finished/${slot}/turn/${turn}` : completionKeys.get(slot);
+  if (!key) key = `finished/${slot}/${crypto.randomUUID()}`;
+  completionKeys.delete(slot);
+  completionKeys.set(slot, key);
+  if (completionKeys.size > 256) completionKeys.delete(completionKeys.keys().next().value!);
+  return key;
+}
 
 const CLAUDE_ID = "integration_claude";
 const CURSOR_ID = "agent_cursor";
@@ -98,6 +114,9 @@ let alertPill: string | null = null;
 
 function showsAlert(pill: string, focused: boolean, forcePill = false): boolean {
   if (State.pendingApproval) return false;
+  if (State.mode === "expanded" && State.view === "alarm") return false;
+  if (State.mode === "expanded" && alertNeedsResponse(State.view)) return false;
+  if (State.mode === "expanded" && State.view === "notifications") return false;
   if (focused) return true;
   if (!forcePill && !State.settings.alertsFromAllPills) return false;
   if (State.mode === "expanded" && !["overview", "finished", "error", "empty"].includes(State.view)) {
@@ -186,6 +205,7 @@ interface HookPayload {
   last_assistant_message?: string;
   tool_name?: string;
   tool_use_id?: string;
+  call_id?: string;
   toolCall?: { id?: string };
   tool_input?: Record<string, unknown>;
   /** Set by the relay when an edit was too big to forward whole (> 256 KB). */
@@ -380,7 +400,7 @@ export function registerHookHandlers(island: Island) {
 }
 
 let completedCodexTurn: { session: string; turn: string } | null = null;
-let watchedCodexTurn: { session: string; turn: string; timer: number } | null = null;
+let watchedCodexTurn: { session: string; turn: string; timer: number; finishedChecks?: number } | null = null;
 
 function stopWatchingCodexTurn() {
   if (!watchedCodexTurn) return;
@@ -394,22 +414,28 @@ function watchCodexTurn(island: Island, payload: HookPayload) {
   if (watchedCodexTurn?.session === session && watchedCodexTurn.turn === turn) return;
   stopWatchingCodexTurn();
   let checks = 0;
-  const watch = { session, turn, timer: 0 };
+  const watch: NonNullable<typeof watchedCodexTurn> = { session, turn, timer: 0 };
   watchedCodexTurn = watch;
   const isCurrent = () => {
     const task = State.tasks.find((entry) => entry.id === "agent_codex");
     return watchedCodexTurn === watch && !State.paused && task?.sessionId === session
-      && task.sessionTurnId === turn && ["thinking", "working", "approval", "question"].includes(task.state);
+      && task.sessionTurnId === turn && (["thinking", "working", "approval", "question"].includes(task.state) || !!task.inputQuestion
+        || (watch.finishedChecks != null && watch.finishedChecks < 2));
   };
   const check = async () => {
     if (isCurrent()) {
       const result = await Bridge.codexTurnResult(path ?? "", session, turn);
       if (isCurrent() && result) {
-        handleHook(island, { ...payload, hook_event_name: result.event, last_assistant_message: result.message }, true);
-        if (result.event === "Stop") completedCodexTurn = { session, turn };
-        return;
+        if (result.event === "UserInput") {
+          handleHook(island, { ...payload, hook_event_name: "UserInputRequest", tool_use_id: result.call_id, message: result.message }, true);
+        } else {
+          handleHook(island, { ...payload, hook_event_name: result.event, last_assistant_message: result.message }, true);
+          if (result.event === "Stop") completedCodexTurn = { session, turn };
+          return;
+        }
       }
       if (isCurrent() && ++checks < 450) {
+        if (watch.finishedChecks != null) watch.finishedChecks++;
         watch.timer = window.setTimeout(check, 4000);
         return;
       }
@@ -450,6 +476,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
   const isExternalAgent = validAgent !== null;
   const sessionId = payload.session_id ?? "";
   const isCodex = validAgent === "codex";
+  if (name === "UserPromptSubmit" || name === "PreToolUse") completionKeys.delete(`${agentId}/${sessionId}`);
   // Release unsupported permission hooks before they can affect session state.
   // This includes Codex sessions with an older copy of Nubo's hook loaded.
   if (name === "PermissionRequest" && !takesCard(validAgent, payload.nubo_kind)) {
@@ -492,7 +519,11 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         codexStop = { timer, sessionId, turnId: payload.turn_id };
         return;
       }
-      stopWatchingCodexTurn();
+      if (name === "Stop" && watchedCodexTurn?.session === sessionId && watchedCodexTurn.turn === payload.turn_id) {
+        // Async questions can be accepted just before Stop, before the first
+        // four-second poll. Keep a short final observation window.
+        watchedCodexTurn.finishedChecks = 0;
+      } else stopWatchingCodexTurn();
     } else if (CODEX_WORK_EVENTS.has(name)) {
       // A delayed tool result from an earlier turn can't undo the current turn.
       if (differentTurn && working && name !== "UserPromptSubmit") return;
@@ -501,7 +532,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
   }
 
   /** Alerts force the island open; work events only reveal the compact island. */
-  const surface = (view: Parameters<Island["alert"]>[0], isAlert: boolean) => {
+  const surface = (view: Parameters<Island["alert"]>[0], isAlert: boolean, noticeId?: string) => {
     if (State.mode === "expanded") {
       if (isAlert) island.setView(view);
     } else if (isAlert) {
@@ -509,6 +540,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
     } else if (State.mode === "hidden") {
       island.reveal();
     }
+    if (isAlert) Notices.present(view, agentId, State.pendingApproval?.requestId, noticeId);
   };
 
   /** Ensure the agent pill exists (no-op for Claude Code). */
@@ -530,6 +562,33 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
     }
   };
 
+  const inputQuestion = (id: string, message: string) => {
+    if (!id || !message) return;
+    ensurePill();
+    const key = `question/${agentId}/${sessionId}/${id}`;
+    const task = State.tasks.find((entry) => entry.id === agentId);
+    if (!task || task.inputQuestion?.id === id) return;
+    const previous = Notices.items.find((item) => item.key === key);
+    task.inputQuestion = { id, message, acknowledged: previous?.read ?? false, sessionId };
+    if (previous?.read) return;
+    State.updateTask(agentId, "question");
+    const notice = previous ?? Notices.add({ key, kind: "agents", source: agentName(validAgent ?? "claude"),
+      title: t("Question"), detail: message, important: true, pill: agentId,
+      request: `${isCodex ? "codex-question" : `agent-question/${agentId}`}/${id}`, view: "question" });
+    Sound.play("question");
+    if (showsAlert(agentId, focused, true)) surface("question", true, notice.id);
+    else State.setPillBadge(agentId, "approval");
+  };
+
+  const resolveQuestion = (id: string) => {
+    Notices.acknowledgeRequest(`${isCodex ? "codex-question" : `agent-question/${agentId}`}/${id}`);
+    const task = State.tasks.find((entry) => entry.id === agentId);
+    if (task?.inputQuestion?.id !== id) return;
+    delete task.inputQuestion;
+    if (task.state === "question") State.updateTask(agentId, "working");
+    if (State.view === "question" && State.focusId === agentId && !State.pendingApproval) island.setView("overview");
+  };
+
   /**
    * Called where a handler is about to replace `finished` with a newer state:
    * the timer Stop armed would otherwise put the pill back to idle over it. The
@@ -549,6 +608,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
     approval, name, agentId, sessionId, payload.tool_name, payload.tool_input, toolCallId,
   );
   for (const approval of dropQueued(settled)) {
+    if (name === "PostToolUse" || name === "PostToolUseFailure") Notices.acknowledgeRequest(approval.requestId);
     if (approval.requestId) void Bridge.approvalDecline(approval.requestId);
   }
 
@@ -557,6 +617,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
   // relay is released without a decision. Same rule as the Mac.
   const pending = State.pendingApproval;
   if (pending && settled(pending)) {
+    if (name === "PostToolUse" || name === "PostToolUseFailure") Notices.acknowledgeRequest(pending.requestId);
     if (pending.requestId) void Bridge.approvalDecline(pending.requestId);
     dropPendingCard(island);
   }
@@ -581,6 +642,16 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       break;
 
     case "UserPromptSubmit": {
+      if (isCodex) for (const id of answeredQuestionIds(payload.prompt ?? "")) resolveQuestion(id);
+      {
+        const previous = State.tasks.find((entry) => entry.id === agentId);
+        // A new user turn supersedes the old overlay. Without an explicit
+        // answer its historical notice stays unread rather than pretending it was answered.
+        if (previous?.inputQuestion) {
+          delete previous.inputQuestion;
+          if (State.view === "question" && State.focusId === agentId && !State.pendingApproval) island.setView("overview");
+        }
+      }
       ensurePill();
       supersedeStop();
       clearFinalLine(agentId);
@@ -602,13 +673,21 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       supersedeStop();
       clearFinalLine(agentId);
       const tool = payload.tool_name ?? "Tool";
+      if (isCodex && isCodexQuestion(tool)) {
+        // Async tools return before the user answers. Wait for the app's
+        // accepted confirmation in the bounded transcript watcher.
+        if (!tool.endsWith("_async")) {
+          inputQuestion(payload.tool_use_id || payload.toolCall?.id || payload.call_id || "", questionText(payload.tool_input ?? {}));
+        }
+        break;
+      }
       const isQuestion = tool === "ask_question" || tool.endsWith(":ask_question");
       if (isQuestion) {
-        State.updateTask(agentId, "question");
         State.appendStep(agentId, stepLabel(tool, payload.tool_input ?? {}));
-        Sound.play("question");
-        if (State.focusTask?.id === SPOTIFY_ID && showsAlert(agentId, focused, true)) island.alert("overview");
-        else if (!State.pendingApproval) surface("overview", true);
+        // This is an observation, not a waiting hook that can receive an answer.
+        // Keep the exact question and direct the user to its source application.
+        inputQuestion(payload.tool_use_id || payload.toolCall?.id || `${sessionId}/${tool}/${Date.now()}/${++observedQuestionSequence}`,
+          questionText(payload.tool_input ?? {}) || t("Needs input"));
       } else {
         State.updateTask(agentId, "working");
         State.appendStep(agentId, stepLabel(tool, payload.tool_input ?? {}));
@@ -619,6 +698,16 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
 
     case "PostToolUse":
       if (isCodex) ensurePill();
+      if (payload.tool_name === "ask_question" || payload.tool_name?.endsWith(":ask_question")) {
+        const active = State.tasks.find((entry) => entry.id === agentId)?.inputQuestion;
+        const id = payload.tool_use_id || payload.toolCall?.id
+          || (active?.sessionId === sessionId ? active?.id : undefined);
+        if (id) resolveQuestion(id);
+      }
+      if (isCodex && ["request_user_input", "functions.request_user_input"].includes(payload.tool_name ?? "")) {
+        const id = payload.tool_use_id || payload.toolCall?.id;
+        if (id) resolveQuestion(id);
+      }
       supersedeStop();
       // The question was answered in the terminal: the card would be lying.
       if (
@@ -626,6 +715,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         State.pendingApproval?.questions &&
         State.pendingApproval.sessionId === (payload.session_id ?? "")
       ) {
+        Notices.acknowledgeRequest(State.pendingApproval.requestId);
         dropPendingCard(island);
       }
       State.updateTask(agentId, "working");
@@ -641,6 +731,12 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
 
     case "Notification": {
       const message = payload.message ?? "";
+      if (message.trim()) Notices.add({
+        key: `agent-message/${agentId}/${sessionId}/${message}/${Math.floor(Date.now() / 60000)}`,
+        kind: "agents", source: agentName(validAgent ?? "claude"), title: message,
+        detail: message, important: message.trim().endsWith("?"), pill: agentId,
+        ...(message.trim().endsWith("?") ? { view: "question" as const } : {}),
+      });
       const lower = message.toLowerCase();
       if (lower.includes("rate limit") || lower.includes("limite d")) {
         supersedeStop();
@@ -658,7 +754,27 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       break;
     }
 
+    case "UserInputRequest":
+      if (isCodex) inputQuestion(payload.tool_use_id ?? "", payload.message ?? "");
+      break;
+
     case "Stop": {
+      const key = completionKey(agentId, sessionId, payload.turn_id);
+      const prior = Notices.items.find((item) => item.key === key);
+      const message = payload.last_assistant_message?.trim() || payload.message?.trim() || "";
+      if (prior) {
+        // A second Stop can deliver the final reply later. Enrich the same
+        // record without reopening an accepted alert or making it unread again.
+        if (message) {
+          Notices.add({ ...prior, detail: message });
+          const current = State.tasks.find((task) => task.id === agentId);
+          if (current?.finishedOrigin?.sessionId === sessionId && current.state === "finished") {
+            current.finalLine = toOneLine(message);
+            State.notify();
+          }
+        }
+        break;
+      }
       // The first event after Nubo restarts can be the answer from an already
       // open Claude Code session. Route the card back to the session that sent it.
       if (isCodex || (sessionId && cwd)) ensurePill();
@@ -667,9 +783,22 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         if (task) task.sessionId = sessionId;
       }
       State.updateTask(agentId, "finished");
+      const finishedTask = State.tasks.find((task) => task.id === agentId);
+      if (finishedTask) finishedTask.finishedOrigin = {
+        sessionId: sessionId || finishedTask.sessionId || null,
+        path: cwd || finishedTask.sessionCwd || null,
+        projectName: finishedTask.name,
+      };
       // The Antigravity relay extracts the answer locally before forwarding
       // Stop. Claude Code and other agents can send the text directly.
-      const finalText = toOneLine(payload.last_assistant_message?.trim() || payload.message || "");
+      const detail = completionText(finishedTask, message);
+      const finalText = toOneLine(detail);
+      const notice = Notices.add({
+        key,
+        kind: "agents", source: State.tasks.find((task) => task.id === agentId)?.name ?? agentName(validAgent ?? "claude"),
+        title: t("Session finished"), detail,
+        important: false, pill: agentId, view: "finished",
+      });
       if (finalText) {
         State.appendStep(agentId, finalText);
         const t = State.tasks.find((x) => x.id === agentId);
@@ -677,15 +806,18 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       }
       Sound.play("finish");
       // A card waiting for an answer is never covered by another alert.
-      if (showsAlert(agentId, focused, isCodex && !pending)) {
-        if (isCodex) island.alert("finished");
-        else surface("finished", true);
-      } else State.setPillBadge(agentId, "finished");
+      if (!(finishedTask?.inputQuestion && !finishedTask.inputQuestion.acknowledged) && showsAlert(agentId, focused, isCodex && !pending)) {
+        if (isCodex) {
+          island.alert("finished");
+          Notices.present("finished", agentId, undefined, notice.id);
+        } else surface("finished", true, notice.id);
+      } else State.setPillBadge(agentId, finishedTask?.inputQuestion && !finishedTask.inputQuestion.acknowledged ? "approval" : "finished");
       cancelStopTimer(agentId);
       stopTimers.set(
         agentId,
         window.setTimeout(() => {
           stopTimers.delete(agentId);
+          if (finishedTask?.inputQuestion && !finishedTask.inputQuestion.acknowledged) return;
           // While the island is open the alert's card stays on its own pill, and the
           // pill you had comes back when it closes (island.ts), as on the Mac. An agent
           // pill about to go hands the front back now.
@@ -706,13 +838,23 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       supersedeStop();
       State.updateTask(agentId, "idle");
       State.setPillBadge(agentId, null);
+      {
+        const current = State.tasks.find((entry) => entry.id === agentId);
+        if (current?.inputQuestion) {
+          delete current.inputQuestion;
+          if (State.view === "question" && State.focusId === agentId && !State.pendingApproval) island.setView("overview");
+        }
+      }
       break;
 
     case "StopFailure":
+      const failure = Notices.add({ key: `error/${agentId}/${sessionId}/${Math.floor(Date.now() / 10000)}`,
+        kind: "agents", source: agentName(validAgent ?? "claude"), title: t("Error"),
+        detail: payload.message || t("Session stopped on an error."), important: true, pill: agentId, view: "error" });
       supersedeStop();
       State.updateTask(agentId, "error");
       Sound.play("error");
-      if (showsAlert(agentId, focused)) surface("error", true);
+      if (showsAlert(agentId, focused)) surface("error", true, failure.id);
       else State.setPillBadge(agentId, "error");
       break;
 
@@ -782,6 +924,10 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         command: approvalTarget(tool, input),
         ...(questions ? { questions } : {}),
       };
+      Notices.add({ key: `request/${requestId}`, kind: "agents",
+        source: State.tasks.find((task) => task.id === agentId)?.name ?? agentId,
+        title: questions ? t("Question") : t("Permission required"), detail: tool,
+        important: true, pill: agentId, request: requestId, target: "approval" });
 
       // Nubo answers within 108 s or not at all; after that the terminal has
       // taken over and the card would be lying.

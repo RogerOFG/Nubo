@@ -78,7 +78,7 @@ fn clean_day(s: &str) -> String {
     if ok { s.to_string() } else { String::new() }
 }
 
-fn clean(todo: Todo) -> Todo {
+pub(crate) fn clean(todo: Todo) -> Todo {
     let mut seen = std::collections::HashSet::new();
     let tasks = todo
         .tasks

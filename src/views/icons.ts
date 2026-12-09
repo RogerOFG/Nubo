@@ -2,6 +2,14 @@
 // Drawn on a 24×24 grid so they read at the same optical size.
 
 export const ICONS = {
+  alarm: "M6 3 3 6m15-3 3 3M7 20l-2 2m12-2 2 2M12 7v5l3 2M20 12a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z",
+  pin: "M8 3h8l-1 6 4 4v2H5v-2l4-4-1-6M12 15v7",
+  layers: "M12 3 2 8l10 5 10-5-10-5M3 12l9 5 9-5M3 16l9 5 9-5",
+  link: "M10 14l4-4M8 16l-2 2a4 4 0 0 1-6-6l5-5a4 4 0 0 1 6 0M16 8l2-2a4 4 0 0 1 6 6l-5 5a4 4 0 0 1-6 0",
+  cloud: "M6 18h12a4 4 0 0 0 0-8 6 6 0 0 0-12-1 4.5 4.5 0 0 0 0 9Z",
+  envelope: "M3 5h18v14H3ZM3 6l9 7 9-7",
+  bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
+  trash: "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7",
   // house.fill
   house: "M12 3.2 2.8 10.6V21h6.6v-5.4h5.2V21h6.6V10.6L12 3.2z",
   // bubble.left.fill

@@ -8,6 +8,8 @@ import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { WHATSAPP_ID, WhatsApp, type WaIslandView } from "../core/whatsapp";
 import type { BotEmoteName } from "../core/layout";
+import { Notices } from "../core/notifications";
+import { N_, t as translate } from "../i18n/i18n";
 
 export interface WhatsAppHost {
   /** The compact island, so the badge is seen. */
@@ -58,6 +60,9 @@ export function handlePillEvent(island: WhatsAppHost, e: WaPillEvent, now = perf
       t.steps = [e.name];
       t.stepIndex = 0;
       if (State.focusId !== WHATSAPP_ID) t.pillBadge = "finished";
+      Notices.add({ key: `whatsapp/${e.name}/${Math.floor(Date.now() / 4000)}`,
+          kind: "integrations", source: "WhatsApp", title: translate(N_("New message")), detail: e.name,
+          important: false, pill: WHATSAPP_ID });
       if (now - lastAnnounce > ANNOUNCE_GAP_MS) {
         lastAnnounce = now;
         island.emote("happy");

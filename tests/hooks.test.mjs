@@ -10,6 +10,9 @@ import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
 import { Bridge } from "../src/core/bridge.ts";
 import { Sound } from "../src/core/sound.ts";
 import { setLanguage } from "../src/i18n/i18n.ts";
+import { Notices } from "../src/core/notifications.ts";
+import { sessionTarget } from "../src/core/session-target.ts";
+import { completionText } from "../src/core/agent-message.ts";
 
 const CLAUDE = "integration_claude";
 const SPOTIFY = "integration_spotify";
@@ -29,6 +32,8 @@ const task = (id = CLAUDE) => State.tasks.find((t) => t.id === id);
 const seconds = (n) => mock.timers.tick(n * 1000);
 
 beforeEach(() => {
+  for (const item of [...Notices.items]) Notices.remove(item.id);
+  Notices.finishPresentation();
   setLanguage("en");
   mock.timers.enable({ apis: ["setTimeout"] });
   asked = [];
@@ -56,6 +61,19 @@ afterEach(() => {
 });
 
 // ── Paused ────────────────────────────────────────────────────────────────────
+
+test("a completion into an already open island stays pending until missed or acknowledged", () => {
+  State.mode = "expanded";
+  State.view = "overview";
+  State.setFocus(CLAUDE);
+  hook({ hook_event_name: "Stop", session_id: "visible-history", message: "Visible completion for history" });
+  const item = Notices.items.find(x => x.detail === "Visible completion for history");
+  assert.ok(item);
+  assert.equal(Notices.isUnread(item), false);
+  Notices.acknowledge("finished", CLAUDE);
+  Notices.finishPresentation();
+  assert.equal(Notices.items.find(x => x.id === item.id).read, true);
+});
 
 test("a paused island hands a permission request straight back to the terminal", () => {
   State.paused = true;
@@ -185,6 +203,45 @@ test("an unknown event changes nothing", () => {
 
 // ── Stop ──────────────────────────────────────────────────────────────────────
 
+test("a repeated Antigravity Stop enriches an accepted notification without alerting twice", () => {
+  const payload = { hook_event_name: "Stop", nubo_agent: "antigravity", session_id: "ag-duplicate", cwd: "C:/project" };
+  hook(payload);
+  const notice = Notices.items[0];
+  assert.equal(notice.detail, completionText(task("agent_antigravity"), task("agent_antigravity").finalLine));
+  Notices.acknowledge("finished", "agent_antigravity");
+  const alerts = asked.length;
+  seconds(12);
+  hook({ ...payload, last_assistant_message: "Actual final answer" });
+  assert.equal(Notices.items.length, 1);
+  assert.equal(Notices.items[0].id, notice.id);
+  assert.equal(Notices.items[0].read, true);
+  assert.equal(Notices.items[0].detail, "Actual final answer");
+  assert.equal(asked.length, alerts);
+  hook({ hook_event_name: "UserPromptSubmit", nubo_agent: "antigravity", session_id: "ag-duplicate", cwd: "C:/project" });
+  hook({ ...payload, last_assistant_message: "Actual final answer" });
+  assert.equal(Notices.items.length, 2, "a genuine new turn gets its own notification");
+  assert.equal(Notices.items.filter(x => !x.read).length, 1);
+});
+
+test("history freezes the same fallback text as the completion card", () => {
+  hook({ hook_event_name: "PreToolUse", session_id: "fallback-history", cwd: "C:/project", tool_name: "Bash", tool_input: { command: "npm test" } });
+  hook({ hook_event_name: "Stop", session_id: "fallback-history", cwd: "C:/project" });
+  const detail = Notices.items[0].detail;
+  assert.ok(detail.length);
+  assert.equal(detail, completionText(task(), task().finalLine));
+  hook({ hook_event_name: "PreToolUse", session_id: "fallback-history", cwd: "C:/project", tool_name: "Read", tool_input: { file_path: "next.ts" } });
+  assert.equal(Notices.items[0].detail, detail);
+});
+
+test("a finished card keeps its terminal origin when another Claude session sends work", () => {
+  hook({ hook_event_name: "Stop", session_id: "first-session", cwd: "C:/projects/first", message: "done" });
+  hook({ hook_event_name: "PreToolUse", session_id: "second-session", cwd: "C:/projects/second", tool_name: "Bash" });
+  assert.equal(task().sessionId, "second-session");
+  const target = sessionTarget(task(), "finished", null);
+  assert.equal(target.sessionId, "first-session");
+  assert.equal(target.path, "C:/projects/first");
+});
+
 test("a finished session opens the finished view, then goes idle after 10 s", () => {
   hook({ hook_event_name: "Stop", message: "done" });
   assert.equal(task().state, "finished");
@@ -200,6 +257,16 @@ test("an alert on an island that is already open only switches its view", () => 
   State.mode = "expanded";
   hook({ hook_event_name: "Stop" });
   assert.deepEqual(asked, ["setView:finished"]);
+});
+
+test("agent completions cannot replace an unanswered update or weekly recap", () => {
+  for (const view of ["update", "recap"]) {
+    State.mode = "expanded";
+    State.view = view;
+    hook({ hook_event_name: "Stop" });
+    assert.deepEqual(asked, []);
+    assert.equal(State.view, view);
+  }
 });
 
 test("a session finishing behind another pill only badges its own, for 10 s", () => {
@@ -621,6 +688,66 @@ test("a recorded Codex completion alerts once even when Stop is delayed", async 
   }
 });
 
+test("an accepted asynchronous Codex question alerts once, preserves its text during work and resolves on the user's reply", async () => {
+  const result = mock.method(Bridge, "codexTurnResult", async () => ({ event: "UserInput", call_id: "codex-question-1", message: "Keep the notification as read?" }));
+  try {
+    codexHook("UserPromptSubmit", "question-chat", "question-turn");
+    State.setFocus("agent_codex");
+    asked = [];
+    seconds(4); await Promise.resolve();
+    assert.equal(task("agent_codex").inputQuestion.message, "Keep the notification as read?");
+    assert.equal(State.pendingApproval, null, "questions never become approval requests");
+    assert.deepEqual(asked, ["alert:question"]);
+    const notice = Notices.items.find(x => x.title === "Question");
+    assert.equal(notice.detail, "Keep the notification as read?");
+    State.mode = "expanded";
+    State.view = "question";
+    codexHook("PreToolUse", "question-chat", "question-turn", { tool_name: "apply_patch" });
+    assert.equal(task("agent_codex").inputQuestion.message, notice.detail);
+    seconds(4); await Promise.resolve();
+    assert.equal(Notices.items.filter(x => x.title === "Question").length, 1);
+    assert.deepEqual(asked, ["alert:question"]);
+    const reply = JSON.stringify([{ questionItemId: JSON.stringify(["request_user_input_async", "codex-question-1", 0]), answer: "Keep it" }]);
+    codexHook("UserPromptSubmit", "question-chat", "answer-turn", { prompt: `<send_user_message_question_reply>${reply}</send_user_message_question_reply>` });
+    assert.equal(task("agent_codex").inputQuestion, undefined);
+    assert.equal(Notices.items.find(x => x.id === notice.id).read, true);
+  } finally {
+    codexHook("Interrupt", "question-chat", "answer-turn");
+    result.mock.restore();
+  }
+});
+
+test("a fast Codex Stop does not cancel detection of an accepted asynchronous question", async () => {
+  const result = mock.method(Bridge, "codexTurnResult", async () => ({ event: "UserInput", call_id: "fast-question", message: "Choose one?" }));
+  try {
+    codexHook("UserPromptSubmit", "fast-question-chat", "fast-turn");
+    State.setFocus("agent_codex");
+    codexHook("Stop", "fast-question-chat", "fast-turn", { last_assistant_message: "Waiting for your choice." });
+    seconds(2);
+    seconds(2); await Promise.resolve();
+    assert.equal(task("agent_codex").inputQuestion.id, "fast-question");
+    assert.equal(asked.at(-1), "alert:question");
+    seconds(10);
+    assert.equal(task("agent_codex").state, "question");
+  } finally {
+    codexHook("Interrupt", "fast-question-chat", "fast-turn");
+    result.mock.restore();
+  }
+});
+
+test("a new user turn retires an old Codex question overlay without marking an unanswered notice read", () => {
+  codexHook("UserPromptSubmit", "superseded-question", "first");
+  State.setFocus("agent_codex");
+  codexHook("UserInputRequest", "superseded-question", "first", { tool_use_id: "old-question", message: "Choose one?" });
+  const notice = Notices.items.find(x => x.title === "Question");
+  State.mode = "expanded";
+  State.view = "question";
+  codexHook("UserPromptSubmit", "superseded-question", "second", { prompt: "Continue with a different task" });
+  assert.equal(task("agent_codex").inputQuestion, undefined);
+  assert.equal(Notices.items.find(x => x.id === notice.id).read, false);
+  codexHook("Interrupt", "superseded-question", "second");
+});
+
 test("Codex work arriving after a completion replaces the stale card", () => {
   codexHook("UserPromptSubmit");
   State.setFocus("agent_codex");
@@ -1013,13 +1140,18 @@ for (const tool_name of ["ask_question", "default_api:ask_question"]) {
     const active = task("agent_antigravity");
     assert.equal(active.state, "question");
     assert.equal(active.steps.at(-1), "Needs input · Which deployment strategy should we use?");
-    assert.deepEqual(asked, ["alert:overview"]);
+    assert.deepEqual(asked, ["alert:question"]);
+    assert.equal(active.inputQuestion.message, "Which deployment strategy should we use?");
+    const notice = Notices.items.find(item => item.view === "question");
+    assert.equal(notice.detail, active.inputQuestion.message);
     assert.deepEqual(sound.mock.calls.map((call) => call.arguments), [["question"]]);
     assert.equal(State.pendingApproval, null, "the answer stays in Antigravity");
     assert.deepEqual(sent("approval_ack"), []);
 
     hook({ hook_event_name: "PostToolUse", nubo_agent: "antigravity", tool_name });
     assert.equal(active.state, "working");
+    assert.equal(active.inputQuestion, undefined);
+    assert.equal(Notices.items.find(item => item.id === notice.id).read, true);
     assert.equal(sound.mock.callCount(), 1);
   });
 }
@@ -1051,5 +1183,5 @@ test("Antigravity questions without usable text still alert with a translated la
     assert.equal(task("agent_antigravity").steps.at(-1), "Needs input");
   }
   assert.equal(asked.length, 5);
-  assert.ok(asked.every((request) => request === "alert:overview"));
+  assert.ok(asked.every((request) => request === "alert:question"));
 });

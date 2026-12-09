@@ -573,3 +573,10 @@ html[dir="rtl"] :is(.diff, .path, .keycap, input[type="password"], input[type="t
     inline-size: 100%;
   }
 }
+
+.configuration-preview { margin-top:12px; padding:13px; border:1px solid #a796d333; background:#a796d308; border-radius:12px; }
+.configuration-preview[hidden] { display:none; }
+.configuration-filename { display:block; overflow-wrap:anywhere; font-size:12px; }
+.configuration-counts { display:flex; flex-wrap:wrap; gap:7px; margin:10px 0; }
+.configuration-counts > span { color:var(--dim); padding:5px 8px; background:#ffffff08; border:1px solid #ffffff10; border-radius:8px; font-size:11px; }
+.configuration-counts b { color:var(--ink); }

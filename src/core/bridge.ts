@@ -10,6 +10,7 @@ import type { Settings } from "./state";
 import type { OutfitSelection } from "../nubo/wardrobe";
 import type { RecapHistory, RecapPrefs } from "../recap/summary";
 import type { SpotifyState } from "./spotify";
+import type { LyricProvider, TimedLyrics } from "./lyrics";
 import type { Snippet } from "./snippets";
 import type { TodoData } from "./todos";
 import type { UpdateStatus } from "./update";
@@ -17,6 +18,15 @@ import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
 
 export const IS_TAURI =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export interface ConfigurationPreview {
+  appVersion: string;
+  settings: number;
+  tasks: number;
+  notes: number;
+  snippets: number;
+  dictation: boolean;
+}
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
   if (!IS_TAURI) return null;
@@ -218,6 +228,11 @@ export const Bridge = {
   setSystemLanguages: (languages: string[]) => call<void>("set_system_languages", { languages }),
 
   saveSettings: (settings: Settings) => call<void>("save_settings", { settings }),
+  configurationExport: () => callOrThrow<string | null>("configuration_export"),
+  configurationPreview: (text: string) => callOrThrow<ConfigurationPreview>("configuration_preview", { text }),
+  configurationImport: (text: string) => callOrThrow<void>("configuration_import", { text }),
+  configurationRestart: () => callOrThrow<void>("configuration_restart"),
+  configurationStatus: () => call<string>("configuration_status"),
   setPillOutfit: (pillId: string, outfit: OutfitSelection) =>
     call<boolean>("set_pill_outfit", { pillId, outfit }),
 
@@ -268,13 +283,16 @@ export const Bridge = {
 
   /**
    * "Open terminal": the window the session runs in when Rust found it
-   * (Windows; Linux on X11 and KDE Plasma), else the folder in VS Code.
+   * (Windows; Linux on X11 and KDE Plasma). False when the origin is unavailable.
    */
   openSession: (sessionId: string | null, path: string | null, projectName: string | null) =>
     call<boolean>("open_session", { sessionId, path, projectName }),
+  sessionWindowChoices: () => call<{ id: string; label: string }[]>("session_window_choices"),
+  selectSessionWindow: (sessionId: string, id: string) => call<boolean>("select_session_window", { sessionId, id }),
 
   /** The Claude desktop app, for the Claude Desktop pill (Windows only). */
   openClaudeDesktop: () => call<boolean>("open_claude_desktop"),
+  openAntigravity: () => call<boolean>("open_antigravity"),
   openCodexDesktop: (sessionId: string | null) => call<boolean>("open_codex_desktop", { sessionId }),
 
   /**
@@ -348,7 +366,7 @@ export const Bridge = {
    */
   codexPlanUsage: () => call<unknown>("codex_plan_usage"),
   codexTurnResult: (path: string, sessionId: string, turnId: string) =>
-    call<{ event: "Stop" | "Interrupt"; message?: string }>("codex_turn_result", { path, sessionId, turnId }),
+    call<{ event: "Stop" | "Interrupt" | "UserInput"; message?: string; call_id?: string }>("codex_turn_result", { path, sessionId, turnId }),
 
   approvalDecision: (requestId: string, decision: "allow" | "deny") =>
     call<void>("approval_decision", { requestId, decision }),
@@ -522,9 +540,9 @@ export const Bridge = {
   /** Puts the text on the clipboard, ready to paste; false when it was refused. */
   snippetCopy: (text: string) => call<boolean>("snippet_copy", { text }),
 
-  /** Synced lyrics (raw LRC) from LRCLIB, or null when there are none. */
-  spotifyLyrics: (title: string, artist: string, album: string, duration: number) =>
-    call<string | null>("spotify_lyrics", { title, artist, album, duration }),
+  /** A timecoded document from one source, or null when there is no match. */
+  spotifyLyrics: (provider: LyricProvider, title: string, artist: string, album: string, duration: number) =>
+    call<TimedLyrics>("spotify_lyrics", { provider, title, artist, album, duration }),
 
   // ── WhatsApp (src-tauri/src/whatsapp) ─────────────────────────────────────
   /** The island's copy, asked once at start (then the "whatsapp" event). Island only. */

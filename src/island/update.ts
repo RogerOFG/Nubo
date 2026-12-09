@@ -10,6 +10,8 @@ import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { NO_UPDATE, mayOffer, type UpdateOffer, type UpdateStatus } from "../core/update";
 import { updateWaiting, type Later } from "../whats-new/whats-new";
+import { Notices } from "../core/notifications";
+import { t } from "../i18n/i18n";
 
 /**
  * "Later" for the blue Nubo (whats-new.ts): which version, and when. Rust
@@ -55,8 +57,15 @@ class UpdateController {
     this.host = host;
     const status = await Bridge.updateStatus();
     if (status) this.status = status;
+    this.recordAvailable();
     await onEvent<UpdateStatus>("update-status", (s) => {
+      const previousPhase = this.status.phase;
       this.status = s;
+      if (s.phase.kind === "error" && (previousPhase.kind !== "error" || previousPhase.message !== s.phase.message)) {
+        Notices.add({ key: `update-error/${s.latest?.version ?? s.current}/${s.phase.message}/${Math.floor(Date.now() / 60000)}`,
+          kind: "updates", source: "Nubo", title: t("Error"), detail: s.phase.message, important: true, target: "update" });
+      }
+      this.recordAvailable();
       State.notify();
       this.syncTray();
     });
@@ -71,6 +80,13 @@ class UpdateController {
   }
 
   private trayBlue = false;
+  private recordAvailable() {
+    const latest = this.status.latest;
+    if (!latest) return;
+    Notices.add({ key: `update/${latest.version}`, kind: "updates", source: "Nubo",
+      title: t("Nubo {version} is out", { version: latest.version }), detail: latest.headline ?? "",
+      important: true, target: "update" });
+  }
   private trayLook = false;
 
   /** The tray Nubo follows: blue while a new version waits, like the island's. */
@@ -121,14 +137,17 @@ class UpdateController {
   }
 
   install() {
+    Notices.acknowledge("update");
     void Bridge.updateInstall();
   }
 
   openPage() {
+    Notices.acknowledge("update");
     void Bridge.updateOpenPage();
   }
 
   later() {
+    Notices.acknowledge("update");
     const version = this.status.latest?.version;
     if (version) {
       this.laterMemo = { version, at: Date.now() };
@@ -150,6 +169,7 @@ class UpdateController {
 
   /** OK on a failed update or on "up to date". */
   dismiss() {
+    Notices.acknowledge("update");
     void Bridge.updateDismiss();
     this.host?.collapse();
   }

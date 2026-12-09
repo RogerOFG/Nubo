@@ -9,8 +9,10 @@ import { h, clear, svg } from "./dom";
 import { ICONS } from "./icons";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
+import { Notices } from "../core/notifications";
+import { buildTimePicker } from "./time-picker";
 import {
-  Todos, counts, dayOf, firstIntervalReminder, intervalMinutes, isDone, isOverdue, loadTodos, minutesOf, newId, pendingReminder, postponeReminder, saveTodos, tasksFor, type Note, type Task,
+  Todos, counts, dayOf, firstIntervalReminder, intervalMinutes, isDone, isOverdue, loadTodos, newId, pendingReminder, postponeReminder, saveTodos, tasksFor, type Note, type Task,
 } from "../core/todos";
 import { t, tl } from "../i18n/i18n";
 import type { ViewActions, ViewHost } from "./views";
@@ -33,8 +35,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
 
   const taskTitle = h("input", { class: "tk-input", type: "text", placeholder: tl("What needs doing?"), spellcheck: false }) as HTMLInputElement;
   taskTitle.maxLength = MAX_TITLE;
-  const taskTime = h("input", { class: "tk-input tk-time", type: "text", placeholder: "HH:MM", maxlength: 5, "aria-label": tl("Reminder time") });
-  taskTime.title = "HH:MM (24 h)";
+  const taskTime = buildTimePicker();
   const frequency = h("select", { class: "tk-input tk-frequency", "aria-label": tl("Frequency") },
     h("option", { value: "once", text: tl("Once") }),
     h("option", { value: "daily", text: tl("Every day") }),
@@ -53,7 +54,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
     "div",
     { class: "tk-editor" },
     taskTitle,
-    h("div", { class: "tk-editor-row" }, taskTime, frequency),
+    h("div", { class: "tk-editor-row tk-schedule-row" }, taskTime.el, frequency),
     intervalRow,
     h("div", { class: "tk-editor-row" }, taskSave, taskCancel, taskDelete),
   );
@@ -130,8 +131,8 @@ export function buildTasks(actions: ViewActions): ViewHost {
     intervalUnit.value = inHours ? "hours" : "minutes";
     intervalAmount.value = String(inHours ? interval / 60 : interval || 45);
     taskTitle.value = task?.title ?? "";
-    taskTime.value = shownTime;
-    taskTime.setCustomValidity("");
+    taskTime.setValue(shownTime);
+    taskTime.close();
     taskDelete.style.display = task ? "" : "none";
     updateScheduleFields();
     render();
@@ -141,6 +142,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
 
   function closeTask(release = true) {
     if (!editingTask) return;
+    taskTime.close();
     editingTask = null;
     render();
     if (release) keyboard();
@@ -154,10 +156,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
     }
     const id = editingTask.id;
     const old = id ? Todos.tasks.find((x) => x.id === id) : undefined;
-    const rawTime = taskTime.value.trim();
-    const time = rawTime ? rawTime.padStart(5, "0") : "";
-    taskTime.setCustomValidity(time && minutesOf(time) == null ? t("Use 24-hour time, e.g. 19:45.") : "");
-    if (!taskTime.reportValidity()) return;
+    const time = taskTime.value;
     const repeating = frequency.value === "interval";
     const daily = frequency.value === "daily";
     if (repeating && !intervalAmount.reportValidity()) return;
@@ -184,6 +183,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
   }
 
   async function toggleDone(task: Task) {
+    for (const item of Notices.items.filter((item) => item.key.startsWith(`reminder/${task.id}/`))) Notices.markRead(item.id);
     if (intervalMinutes(task)) {
       await persist({ tasks: Todos.tasks.map((x) => x.id === task.id ? { ...x, notifiedDay: "", snoozedUntil: undefined } : x) });
       return;
@@ -261,6 +261,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
         title: t("in {m} min", { m: 5 }),
         onclick: (event: Event) => {
           event.stopPropagation();
+          for (const item of Notices.items.filter((item) => item.key.startsWith(`reminder/${task.id}/`))) Notices.markRead(item.id);
           void persist({ tasks: Todos.tasks.map((entry) => entry.id === task.id ? postponeReminder(entry) : entry) });
         },
       }) : null;
@@ -318,7 +319,6 @@ export function buildTasks(actions: ViewActions): ViewHost {
   });
   frequency.addEventListener("change", updateScheduleFields);
   intervalUnit.addEventListener("change", updateScheduleFields);
-  taskTime.addEventListener("input", () => taskTime.setCustomValidity(""));
   taskSave.addEventListener("click", () => void saveTask());
   taskCancel.addEventListener("click", () => closeTask());
   taskDelete.addEventListener("click", () => {
@@ -339,7 +339,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
       e.preventDefault();
       closeTask();
       closeNote();
-    } else if (key === "Enter" && (e.target === taskTitle || e.target === taskTime || e.target === intervalAmount)) {
+    } else if (key === "Enter" && (e.target === taskTitle || e.target === intervalAmount)) {
       e.preventDefault();
       void saveTask();
     } else if (key === "Enter" && e.target === noteTitle) {
@@ -351,7 +351,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
     }
     e.stopPropagation(); // Escape closes the editor, not the island
   };
-  for (const input of [taskTitle, taskTime, frequency, intervalAmount, intervalUnit, noteTitle, noteText]) input.addEventListener("keydown", keys);
+  for (const input of [taskTitle, frequency, intervalAmount, intervalUnit, noteTitle, noteText]) input.addEventListener("keydown", keys);
 
   render();
   return {

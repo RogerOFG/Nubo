@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Nubo — copia de configuración</title><style>
+body{padding:24px!important}#preview{width:min(670px,100%);margin:0 auto}
+</style></head><body><main id="preview"></main><script type="module">
+import '../src/settings/settings.css';
+import {configurationSection} from '../src/settings/configuration';
+import {Bridge} from '../src/core/bridge';
+import {loadLanguage,setLanguage} from '../src/i18n/i18n';
+await loadLanguage('es');setLanguage('es');
+Bridge.configurationStatus=async()=>'';
+Bridge.configurationExport=async()=>null;
+Bridge.configurationPreview=async text=>{const data=JSON.parse(text);if(data.format!=='nubo-configuration')throw Error('invalid');return{appVersion:'0.5.16',settings:28,tasks:2,notes:1,snippets:3,dictation:true}};
+Bridge.configurationImport=async()=>{};
+Bridge.configurationRestart=async()=>{};
+document.querySelector('#preview').append(configurationSection());
+</script></body></html>

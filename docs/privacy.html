@@ -100,7 +100,7 @@
         <h2>Contenido</h2>
         <a href="#sin-telemetria">1. Cero telemetría y sin cuenta</a>
         <a href="#almacenamiento">2. Almacenamiento local</a>
-        <a href="#lrclib">3. Letras de canciones (LRCLIB)</a>
+        <a href="#lrclib">3. Letras de canciones</a>
         <a href="#resumenes-ia">4. Resúmenes con IA y chat (BYOK)</a>
         <a href="#integraciones-opcionales">5. Integraciones y actualizaciones</a>
         <a href="#codigo-abierto">6. Transparencia MIT y contacto</a>
@@ -119,6 +119,7 @@
 
         <article id="almacenamiento" class="doc-card">
           <h2>2. Almacenamiento local de tus datos</h2>
+            <p>El centro de notificaciones conserva localmente hasta 200 avisos durante 30 días, incluidos sus títulos y textos. Puedes eliminarlos individualmente o limpiar los avisos leídos desde la campana. Este historial no se envía al editor de Nubo.</p>
           <p>
             Toda la información personal que gestionas dentro de Nubo permanece almacenada localmente en tu equipo bajo Windows (carpeta de datos <code class="capture-file">%APPDATA%\Nubo</code> y archivos locales configurados):
           </p>
@@ -132,12 +133,12 @@
         </article>
 
         <article id="lrclib" class="doc-card">
-          <h2>3. Consulta opcional de letras mediante LRCLIB</h2>
+          <h2>3. Consulta opcional de letras sincronizadas</h2>
           <p>
             Las letras sincronizadas de Spotify están desactivadas hasta que el usuario las activa expresamente mediante el botón correspondiente.
           </p>
           <p>
-            Cuando activas las letras, Nubo consulta a <a class="inline-link" href="https://lrclib.net" target="_blank" rel="noopener noreferrer">LRCLIB</a> con el título y el artista de la canción y, cuando están disponibles, el álbum y la duración. Si desactivas las letras, Nubo deja de hacer nuevas consultas para esa función.
+            Cuando activas las letras, Nubo consulta a <a class="inline-link" href="https://lrclib.net">LRCLIB</a> con el título, el artista y, cuando están disponibles, el álbum y la duración. Si esa fuente no tiene una letra sincronizada, Nubo puede buscar el título y el artista en <a class="inline-link" href="https://lrc.red">LRC.RED</a> cuando esté configurado, y enviar los mismos datos de la canción que a LRCLIB a <a class="inline-link" href="https://unison.betterlyrics.org">Unison</a>. Si desactivas las letras, Nubo deja de iniciar nuevas consultas.
           </p>
         </article>
 

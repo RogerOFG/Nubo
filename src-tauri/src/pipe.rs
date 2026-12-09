@@ -448,8 +448,10 @@ async fn client_gone(pipe: &mut impl Relay) {
 /// have exited, and then a later event of the session tries again.
 fn note_session_window(pipe: &impl Relay, payload: &Value, event: &str) {
     let Some(session) = payload.get("session_id").and_then(Value::as_str) else { return };
+    if !session_window::valid_session(session) { return; }
     if event == "SessionEnd" {
-        session_window::forget(session);
+        // A completion card can still be waiting for "Open terminal". Retain
+        // its bounded association; focusing verifies the window still exists.
         return;
     }
     let warp = cfg!(windows) && payload["term_program"].as_str()
@@ -457,15 +459,24 @@ fn note_session_window(pipe: &impl Relay, payload: &Value, event: &str) {
     if session_window::known(session) && (!warp || session_window::is_warp(session)) {
         return;
     }
-    let ancestors = pipe.client_pid().map(crate::platform::process_ancestors).unwrap_or_default();
+    let client = pipe.client_pid();
+    let ancestors = client.map(crate::platform::process_ancestors).unwrap_or_default();
     #[cfg(windows)]
-    let (owners, warp) = crate::platform::session_window_context(
+    let console = crate::platform::session_console_window(payload);
+    #[cfg(windows)]
+    let (mut owners, warp) = crate::platform::session_window_context(
         &ancestors, warp || session_window::is_warp(session),
     );
+    #[cfg(windows)]
+    if let Some((_, pid)) = console { owners = vec![pid]; }
     #[cfg(not(windows))]
     let owners = crate::platform::window_owners(&ancestors);
-    if warp || !ancestors.is_empty() {
+    if warp || !ancestors.is_empty() || !owners.is_empty() {
+        #[cfg(windows)]
+        log::line(format!("session window: session={session} owners={owners:?} console={} warp={warp}", console.is_some()));
         session_window::remember(session, owners, warp);
+        #[cfg(windows)]
+        if let Some(window) = console { session_window::remember_window(session, window); }
     }
 }
 

@@ -28,6 +28,7 @@ import { phoneSection } from "./phone";
 import { whatsappSection } from "./whatsapp";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { updatesSection, updatesListener } from "./updates";
+import { configurationSection } from "./configuration";
 import { colorDot } from "./colors";
 import { renderDiff, settingsCard, settingsField, statusDot } from "./parts";
 import {
@@ -1253,6 +1254,7 @@ function generalSection(): HTMLElement {
       languageRow(),
     ),
     updatesSection(toggle, version),
+    configurationSection(),
     settingsCard(t("Island tutorial"),
       h("div", { class: "general-actions" },
         h("button", { text: t("Replay tutorial"), onclick: () => void Bridge.replayTutorial() }),

@@ -39,6 +39,9 @@ export interface AgentTask {
   sessionTurnId?: string;
   /** Claude Code's session, so "Open terminal" can find the window it runs in. */
   sessionId?: string | null;
+  /** Source of the completion card, retained if another session updates the pill. */
+  finishedOrigin?: { sessionId: string | null; path: string | null; projectName: string | null };
+  inputQuestion?: { id: string; message: string; acknowledged: boolean; sessionId?: string };
   /** Claude's final message after Stop, one line; cleared when a new turn starts. */
   finalLine?: string | null;
 }
@@ -254,6 +257,8 @@ class AppState {
   promptFile: { name: string; path: string } | null = null;
   droppedFile: { name: string; path: string } | null = null;
   noteMessage: string | null = null;
+  sessionWindowPicker: { choices: { id: string; label: string }[];
+    choose: (id: string | null) => Promise<void> } | null = null;
   searchResult: SearchResult | null = null;
   chatHistory: ChatMessage[] = [];
   pendingApproval: ApprovalInfo | null = null;
@@ -599,6 +604,7 @@ class AppState {
    */
   defaultView(): IslandViewName {
     if (this.pendingApproval) return this.pendingApproval.questions ? "question" : "approval";
+    if (this.focusTask?.inputQuestion && !this.focusTask.inputQuestion.acknowledged) return "question";
     return this.tasks.length === 0 ? "empty" : "overview";
   }
 }

@@ -7,16 +7,18 @@ export type FsmState = "hidden" | "petit" | "home" | "nubo";
 
 export const RESPONSE_ALERT_SECONDS = 10;
 
+/** These cards wait for an explicit response, regardless of inactivity. */
+export function alertNeedsResponse(view: IslandViewName): boolean {
+  return view === "update" || view === "recap";
+}
+
 /** Seconds to read an alert once the pointer is outside the island. */
 export function alertCloseDelay(view: IslandViewName): number | null {
   switch (view) {
     case "finished":
     case "error":
       return RESPONSE_ALERT_SECONDS;
-    case "update":
-      return 30;
     case "whatsNew":
-    case "recap":
       return 45;
     default:
       return null;

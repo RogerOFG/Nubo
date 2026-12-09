@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { alertCloseDelay, IslandStateMachine } from "../src/island/fsm.ts";
+import { alertCloseDelay, alertNeedsResponse, IslandStateMachine } from "../src/island/fsm.ts";
 
 let fsm;
 let transitions;
@@ -444,7 +444,7 @@ test("a pending task reminder stays open and can still be closed explicitly", ()
 
 test("reading cards keep their own time regardless of the normal one-second delay", () => {
   fsm.homeToPetitDelay = 1;
-  for (const [view, delay] of [["whatsNew", 45], ["recap", 45], ["update", 30], ["finished", 10], ["error", 10]]) {
+  for (const [view, delay] of [["whatsNew", 45], ["finished", 10], ["error", 10]]) {
     fsm.alertHomeDelay = () => alertCloseDelay(view);
     fsm.forceHome();
     fsm.mouseLeft();
@@ -461,23 +461,28 @@ test("reading cards keep their own time regardless of the normal one-second dela
   assert.equal(fsm.state, "petit");
 });
 
-test("an update can hold the island open then give its result its full reading time", () => {
-  fsm.homeToPetitDelay = 1;
-  fsm.alertHomeDelay = () => alertCloseDelay("update");
-  let working = false;
-  fsm.keepHomeOpen = () => working;
-  fsm.forceHome();
-  fsm.mouseLeft();
-  seconds(25);
-  working = true;
-  fsm.mouseLeft();
-  assert.equal(fsm.homeCollapseDueAt, null);
-  seconds(60);
-  assert.equal(fsm.state, "home");
-  working = false;
-  fsm.mouseLeft();
-  seconds(29);
-  assert.equal(fsm.state, "home");
-  seconds(1);
-  assert.equal(fsm.state, "petit");
+test("update and recap wait for a response even after an old countdown and a day away", () => {
+  for (const card of ["update", "recap"]) {
+    let view = "overview";
+    fsm.keepHomeOpen = () => alertNeedsResponse(view);
+    fsm.alertHomeDelay = () => alertCloseDelay(view);
+    fsm.homeToPetitDelay = 1;
+    fsm.forceHome();
+    fsm.mouseLeft();
+    view = card;
+    fsm.mouseLeft();
+    assert.equal(fsm.homeCollapseDueAt, null);
+    fsm.homeToPetitDelay = 0.5;
+    fsm.mouseEntered();
+    fsm.mouseLeft();
+    seconds(86400);
+    assert.equal(fsm.state, "home", card);
+    fsm.forcePetit();
+    assert.equal(fsm.state, "petit", card);
+    view = "overview";
+    fsm.forceHome();
+    fsm.mouseLeft();
+    seconds(0.5);
+    assert.equal(fsm.state, "petit");
+  }
 });

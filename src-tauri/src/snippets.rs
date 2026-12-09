@@ -33,7 +33,7 @@ fn truncate_chars(s: &str, max: usize) -> String {
 
 /// What may be kept: no empty texts, names and texts within their limits, an
 /// id for each, at most `MAX_ITEMS`. A chip without a name is named by its text.
-fn clean(items: Vec<Snippet>) -> Vec<Snippet> {
+pub(crate) fn clean(items: Vec<Snippet>) -> Vec<Snippet> {
     let mut seen = std::collections::HashSet::new();
     items
         .into_iter()

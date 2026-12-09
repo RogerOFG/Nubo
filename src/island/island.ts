@@ -1,4 +1,5 @@
 import { CompactLyricLabel } from "./compact-lyric-label";
+import { Notices } from "../core/notifications";
 import { Tutorial, type TutorialDestination } from "./tutorial";
 // The island: DOM shell, sizing animation, Nubo placement, mouse handling.
 // Mirrors IslandRootView.swift + IslandWindowController.swift.
@@ -20,8 +21,11 @@ import { dockAnchor, dockRect, lateralEdge, type DockFrame, type IslandEdge } fr
 import { HOST_OS } from "../core/pills";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
+import { sessionTarget } from "../core/session-target";
 import { hasPendingReminders } from "../core/todos";
-import { isBusy } from "../core/update";
+import { pendingAlarms } from "../core/alarms";
+import { buildCompactAlarm } from "../views/alarm";
+import { AlarmTimeout, ALARM_TIMEOUT_MS } from "./alarm-timeout";
 import { SPOTIFY_ID, Spotify, isAd, islandDances } from "../core/spotify";
 import { BOT_STATES, BotEngine, hexToRGB } from "../nubo/engine";
 import { Greeting } from "../nubo/greeting";
@@ -36,7 +40,7 @@ import { buildHeader, buildViews, type ViewActions, type ViewHost } from "../vie
 import { h } from "../views/dom";
 import { buildSessionDropList, type SessionDropList } from "../views/session-drop";
 import { DROP_TEXT_RIGHT_WITH_LIST, dropTargetAt, dropTargets } from "../core/launch";
-import { alertCloseDelay, IslandStateMachine } from "./fsm";
+import { alertCloseDelay, alertNeedsResponse, IslandStateMachine } from "./fsm";
 import { refreshHookPills } from "./integrations";
 import { restoreAlertFocus } from "./hooks";
 import { DesktopLink } from "./desktop";
@@ -120,7 +124,10 @@ export class Island {
   private lyricTimer?: number;
   /** The closed island's one line (core/closed.ts), and what it last showed. */
   private closedEl!: HTMLElement;
-  private reminderDot!: HTMLElement;
+  private compactAlarm!: ReturnType<typeof buildCompactAlarm>;
+  private alarmTimeout = new AlarmTimeout(() => {
+    if (State.mode === "expanded" && State.view === "alarm") this.collapse();
+  });
   private showingPendingTasks = false;
   private closedDot!: HTMLElement;
   private closedText!: HTMLElement;
@@ -229,10 +236,12 @@ export class Island {
 
   /** The request has its answer: the card goes and the session carries on. */
   private closeApproval() {
+    if (State.pendingApproval) Notices.acknowledgeRequest(State.pendingApproval.requestId);
     State.endApproval();
     if (State.pendingApproval) {
       const view = State.pendingApproval.questions ? "question" : "approval";
       this.setView(view);
+      Notices.present(view, State.focusId, State.pendingApproval.requestId);
       Sound.play(view);
       return;
     }
@@ -257,8 +266,13 @@ export class Island {
 
   private build() {
     const actions: ViewActions = {
+      setPinned: (on) => this.setPinned(on),
       setView: (v) => this.setView(v),
       collapse: () => this.collapse(),
+      alarmResponding: busy => {
+        if (busy) this.alarmTimeout.hide();
+        else if (State.view === "alarm" && pendingAlarms()[0]) this.alarmTimeout.show(pendingAlarms()[0].id);
+      },
       foldApproval: () => this.foldApproval(),
       setFocus: (id) => {
         State.setFocus(id);
@@ -270,15 +284,63 @@ export class Island {
       },
       openTerminal: () => {
         const task = State.focusTask;
+        const target = sessionTarget(task, State.view, State.pendingApproval);
+        const view = State.view;
+        const focus = State.focusId;
+        const request = State.pendingApproval?.requestId;
+        const noticeId = Notices.currentId(view, focus, request);
+        const question = task?.inputQuestion;
         // Sessions from the Claude desktop app live there, not in a terminal.
-        if (task?.id === CLAUDE_DESKTOP_ID) void Bridge.openClaudeDesktop();
-        else if (task?.id === "agent_codex") void Bridge.openCodexDesktop(task.sessionId ?? null);
-        else void Bridge.openSession(task?.sessionId ?? null, task?.sessionCwd ?? null, task?.name ?? null);
+        const opened = task?.id === CLAUDE_DESKTOP_ID ? Bridge.openClaudeDesktop()
+          : task?.id === "agent_codex" ? Bridge.openCodexDesktop(target.sessionId)
+          : task?.id === "agent_antigravity" ? Bridge.openAntigravity()
+          : Bridge.openSession(target.sessionId, target.path, target.projectName);
+        const accepted = () => {
+            if (noticeId) Notices.markRead(noticeId);
+            if (view === "question" && question) question.acknowledged = true;
+        };
+        void opened.then(async (ok) => {
+          if (ok) accepted();
+          else if (State.view === view && State.focusId === focus) {
+            const choices = target.sessionId && task?.id !== "agent_codex" && task?.id !== "agent_antigravity"
+              ? await Bridge.sessionWindowChoices() : [];
+            if (State.view !== view || State.focusId !== focus) return;
+            if (choices?.length && target.sessionId) {
+              const picker = { choices, choose: async (id: string | null) => {
+                if (State.sessionWindowPicker !== picker || State.view !== "note") return;
+                if (id === null) {
+                  State.sessionWindowPicker = null;
+                  this.setView(view);
+                  return;
+                }
+                const selected = await Bridge.selectSessionWindow(target.sessionId!, id);
+                if (State.sessionWindowPicker !== picker || State.view !== "note") return;
+                if (selected) {
+                  accepted();
+                  State.sessionWindowPicker = null;
+                  this.setView(view);
+                } else {
+                  State.noteMessage = t("Couldn't locate the source window. Open the agent's app or terminal to respond.");
+                  State.notify();
+                }
+              } };
+              State.sessionWindowPicker = picker;
+              State.noteMessage = t("Choose the window for this session. Nubo will remember it while it remains open.");
+              this.alert("note");
+              return;
+            }
+            this.emote("annoyed"); Sound.play("error");
+            State.noteMessage = t("Couldn't locate the source window. Open the agent's app or terminal to respond.");
+            this.alert("note");
+          }
+        });
       },
       // The ↗ button — same targets as openAgentTarget() on macOS.
       openTarget: () => {
+        Notices.acknowledge(State.view, State.focusId, State.pendingApproval?.requestId);
         const task = State.focusTask;
         if (!task) return;
+        const target = sessionTarget(task, State.view, State.pendingApproval);
         const urls: Record<string, string> = {
           integration_resend: "https://resend.com/emails",
           integration_vercel: "https://vercel.com/dashboard",
@@ -290,7 +352,7 @@ export class Island {
         if (task.id === CLAUDE_DESKTOP_ID) void Bridge.openClaudeDesktop();
         else if (task.id === "agent_codex") void Bridge.openCodexDesktop(task.sessionId ?? null);
         else if (task.id === "integration_claude" || task.sessionId) {
-          void Bridge.openSession(task.sessionId ?? null, task.sessionCwd ?? null, task.name);
+          void Bridge.openSession(target.sessionId, target.path, target.projectName);
         } else if (task.id === "integration_n8n") void Bridge.openN8n();
         // WhatsApp Desktop at the open conversation; WhatsApp Web when it isn't installed.
         else if (task.id === "integration_whatsapp") void Bridge.whatsappOpenApp();
@@ -299,6 +361,7 @@ export class Island {
         else if (urls[task.id]) void Bridge.openUrl(urls[task.id]);
       },
       openUrl: (url) => {
+        Notices.acknowledge(State.view, State.focusId, State.pendingApproval?.requestId);
         if (url) void Bridge.openUrl(url);
       },
       decide: (d) => {
@@ -395,7 +458,7 @@ export class Island {
 
     this.wakeStrip = h("div", { id: "wake-strip" });
     this.closedDot = h("span", { class: "dot" });
-    this.reminderDot = h("span", { id: "task-reminder-dot", "aria-hidden": "true", hidden: true });
+    this.compactAlarm = buildCompactAlarm(() => this.alert("alarm"));
     this.closedText = h("span", { class: "text" });
     this.closedEl = h("div", { id: "island-closed" }, this.closedDot, this.closedText);
     this.botGlow = h("div", { id: "bot-glow" });
@@ -403,7 +466,7 @@ export class Island {
     this.greetingCanvas = h("canvas", { id: "greeting-canvas" });
     this.miniGrid = h("div", { id: "mini-grid" });
     this.clockEl = h("div", { id: "island-clock" });
-    this.lyricSpan = h("span", { class: "t" });
+    this.lyricSpan = h("span", { class: "t lyric-meter" });
     this.lyricEl = h("div", { id: "island-lyric" }, this.lyricSpan);
     this.lyricProbe = h("span", { id: "island-lyric-probe" });
     this.countdown = h("div", { id: "countdown" });
@@ -431,7 +494,8 @@ export class Island {
     this.sidePin = h("button", { id: "side-lyrics-pin", hidden: true, text: tl("Pin lyrics"),
       onclick: () => this.toggleLyricsPin() });
     this.sideLyricTrack = h("div", { class: "side-lyrics-track" });
-    this.sideLyricEmpty = h("p", { class: "side-lyrics-empty" });
+    this.sideLyricFallback = h("span", { class: "lyric-meter" });
+    this.sideLyricEmpty = h("p", { class: "side-lyrics-empty" }, this.sideLyricFallback);
     this.sideLyricsEl = h("div", { id: "side-lyrics-only", hidden: true }, this.sideLyricTrack, this.sideLyricEmpty);
     new ResizeObserver(() => {
       if (!this.sideLyricsEl.hidden) this.paintSideLyrics();
@@ -475,7 +539,7 @@ export class Island {
       this.sideLyricsEl,
       this.lyricProbe,
       this.closedEl,
-      this.reminderDot,
+      this.compactAlarm.el,
       this.countdown,
     );
 
@@ -494,10 +558,14 @@ export class Island {
   private wireFsm() {
     this.fsm.homeToPetitDelay = State.settings.autoCloseInterval;
     this.fsm.openOnHover = State.settings.openOnHover;
-    this.fsm.keepHomeOpen = () => this.dockMoving || State.view === "confused" || State.view === "tutorial" || this.updateNeedsAttention()
-      || (State.view === "tasks" && hasPendingReminders());
+    this.fsm.keepHomeOpen = () => this.dockMoving || State.view === "confused" || State.view === "tutorial" ||
+      (State.view === "note" && !!State.sessionWindowPicker) ||
+      alertNeedsResponse(State.view)
+      || (State.view === "question" && !!State.focusTask?.inputQuestion && !State.focusTask.inputQuestion.acknowledged)
+      || State.view === "alarm";
     this.fsm.alertHomeDelay = () => alertCloseDelay(State.view);
     this.fsm.onTransition = (from, to) => {
+      if (from === "home" && to !== "home") { Notices.finishPresentation(); this.alarmTimeout.hide(); }
       // The greeting is over, however it ended: back to his desktop spot.
       if (from === "nubo" && to !== "nubo") this.desktop.launch();
       switch (to) {
@@ -608,7 +676,7 @@ export class Island {
   }
 
   setView(view: IslandViewName) {
-    if (["approval", "question", "finished", "error", "tasks"].includes(view)) {
+    if (["approval", "question", "finished", "error", "tasks", "alarm"].includes(view)) {
       this.interruptDockMove();
       if (this.pinnedLyrics && (view !== "tasks" || hasPendingReminders())) this.resumeLyrics = true;
     } else if (view === "overview" && this.restorePinnedLyrics()) {
@@ -634,7 +702,11 @@ export class Island {
   }
 
   private assignView(view: IslandViewName) {
+    const alarm = view === "alarm" ? pendingAlarms()[0] : null;
+    if (alarm) this.alarmTimeout.show(alarm.id); else this.alarmTimeout.hide();
+    if (view !== "note") State.sessionWindowPicker = null;
     const previous = State.view;
+    if (view !== previous) Notices.finishPresentation();
     const wasAlert = this.fsm.alertHomeDelay() != null || this.fsm.keepHomeOpen();
     if (view === "wardrobe" && (State.view !== view || State.mode !== "expanded")) {
       State.selectWardrobePill(State.focusTask?.id ?? null);
@@ -642,6 +714,7 @@ export class Island {
       State.selectWardrobePill(null);
     }
     State.view = view;
+    Notices.present(view, State.focusId, State.pendingApproval?.requestId);
     // Replace the old card's timer even when the pointer never crossed the island.
     if (this.fsm.state === "home" && !this.wasInIsland &&
         (this.fsm.alertHomeDelay() != null || (view !== previous && (wasAlert || this.fsm.keepHomeOpen())))) {
@@ -650,6 +723,9 @@ export class Island {
   }
 
   collapse() {
+    State.sessionWindowPicker = null;
+    if (State.view !== "alarm") Notices.acknowledge(State.view, State.focusId, State.pendingApproval?.requestId);
+    if (State.view === "question" && State.focusTask?.inputQuestion) State.focusTask.inputQuestion.acknowledged = true;
     if (this.restorePinnedLyrics()) return;
     // A waiting card is only ever folded, never dropped by a close.
     if (State.pendingApproval) {
@@ -666,6 +742,13 @@ export class Island {
 
   /** Open directly on the final view, using that view's closing policy. */
   alert(view: IslandViewName) {
+    if (view === "note" && State.noteMessage) Notices.add({
+      key: `note/${State.noteMessage}/${Math.floor(Date.now() / 60000)}`,
+      kind: "nubo", source: "Nubo", title: State.noteMessage, detail: State.noteMessage, important: false,
+    });
+    if (view === "whatsNew") Notices.add({ key: `whatsNew/${Updates.status.current}`,
+      kind: "updates", source: "Nubo", title: t("What's new"), detail: Updates.status.current,
+      important: false, target: "whatsNew" });
     this.interruptDockMove();
     if (this.pinnedLyrics && (State.focusTask?.id !== SPOTIFY_ID ||
         ["approval", "question", "tasks", "finished", "error"].includes(view))) {
@@ -674,6 +757,7 @@ export class Island {
     this.fsm.pinned = State.isPinned;
     this.fsm.forceHome();
     this.expand(view);
+    Notices.present(view, State.focusId, State.pendingApproval?.requestId);
     if (!this.wasInIsland && this.fsm.alertHomeDelay() != null) this.fsm.mouseLeft();
   }
 
@@ -682,17 +766,13 @@ export class Island {
     return !State.paused && showsUpdateHint(Updates.waiting(), State.effectiveState, State.pendingApproval != null);
   }
 
-  private updateNeedsAttention(): boolean {
-    return State.view === "update" && (Updates.asking || isBusy(Updates.status.phase));
-  }
-
   /**
    * What a click or a hover opens on: while Nubo is blue, the new version
    * ("Nubo X is out", Update now); otherwise the usual view. A waiting
    * permission or question always comes first.
    */
   private openingView(): IslandViewName {
-    if (!State.pendingApproval && hasPendingReminders()) return "tasks";
+    if (!State.pendingApproval && hasPendingReminders()) return "alarm";
     if (!State.pendingApproval && Tutorial.step) return "tutorial";
     return this.updateHintOn() ? "update" : State.defaultView();
   }
@@ -1075,7 +1155,7 @@ export class Island {
   }
 
   private sideLyricsCompact(): boolean {
-    return this.lateral && this.pinnedLyrics && State.mode === "compact" && !State.pendingApproval
+    return !hasPendingReminders() && this.lateral && this.pinnedLyrics && State.mode === "compact" && !State.pendingApproval
       && State.focusTask?.id === SPOTIFY_ID && this.hasLyricsTrack();
   }
 
@@ -1087,7 +1167,7 @@ export class Island {
   }
 
   private compactLyrics(): boolean {
-    return !this.lateral && State.mode === "compact" && State.spotifyPlaying && lyricsEnabled();
+    return !hasPendingReminders() && !this.lateral && State.mode === "compact" && State.spotifyPlaying && lyricsEnabled();
   }
 
   private restorePinnedLyrics(): boolean {
@@ -1108,6 +1188,7 @@ export class Island {
         return this.closedShows ? { ...this.sideClosedSize, r: 12 } : { w: 0, h: 160, r: 10 };
       }
       if (State.mode === "compact") {
+        if (hasPendingReminders()) return {w:96,h:State.otherTasks.length?168:116,r:15};
         return this.sideLyricsCompact() ? { w: SIDE_PANEL_W, h: 194, r: EXPANDED_CORNER }
           : { w: SIDE_COMPACT_W, h: (State.otherTasks.length ? SIDE_COMPACT_H : 76)
             + (State.settings.showClock ? 18 : 0) + (this.compactUsage() ? 24 : 0), r: 15 };
@@ -1123,7 +1204,9 @@ export class Island {
         const gap = State.view === "overview" && children.every((child) => child.offsetHeight > 0) ? 8 : 0;
         const breathingRoom = State.view === "overview" ? 24 : 10;
         h = Math.max(116, Math.min(460, this.viewsEl.offsetTop + bodyHeight + gap + breathingRoom));
-      } else if (State.view === "tasks") h = 320;
+      } else if (State.view === "notifications") h = 420;
+      else if (State.view === "alarm") h = 320;
+      else if (State.view === "tasks") h = 320;
       else if (State.view === "wardrobe") h = 182;
       else if (State.view === "prompt") h = 510;
       else if (State.view === "greeting") h = 150;
@@ -1133,9 +1216,10 @@ export class Island {
       return { w: this.closedW, h: CLOSED_H, r: 10 };
     }
     let { w, h } = islandSize(State.mode, State.view, State.chatHistory.length);
-    if (State.mode === "expanded" && State.view === "question" && State.pendingApproval?.questions) {
+    if (State.mode === "expanded" && State.view === "question" && (State.pendingApproval?.questions || State.focusTask?.inputQuestion)) {
       h = QUESTION_PICKER_H;
     }
+    if (State.mode === "expanded" && State.view === "note" && State.sessionWindowPicker) h = 250;
     if (State.mode === "expanded" && (claudePillVisible() || codexPillVisible())) h += 12;
     if (State.mode === "compact") {
       // Nothing in the middle (no clock, no lyric): a slimmer island; the
@@ -1143,7 +1227,8 @@ export class Island {
       const others = State.otherTasks.length;
       const minis = others === 0 ? 0 : others === 1 ? 30 : 46;
       const plan = this.compactUsage() ? 57 : 0;
-      if (this.compactLyrics()) w = this.lyricW || (minis ? 168 : 144);
+      if (hasPendingReminders()) w = 208 + minis;
+      else if (this.compactLyrics()) w = this.lyricW || (minis ? 168 : 144);
       else w = (State.settings.showClock ? 188 : 68) + minis + plan;
     }
     const r = State.mode === "expanded" ? EXPANDED_CORNER : ROUNDED_CORNER;
@@ -1151,7 +1236,7 @@ export class Island {
   }
 
   private compactUsage(): boolean {
-    return claudeCompactPillVisible() && !this.compactLyrics() && !this.sideLyricsCompact()
+    return !hasPendingReminders() && claudeCompactPillVisible() && !this.compactLyrics() && !this.sideLyricsCompact()
       && !(this.lateral && State.spotifyPlaying);
   }
 
@@ -1205,7 +1290,7 @@ export class Island {
     const sideGrid = this.lateral && State.mode === "compact";
     this.miniGrid.style.left = `${sideGrid ? (w - gridW) / 2 : w - 16 - gridW}px`;
     const compactBodyHeight = hh;
-    const miniCenter = sideGrid ? hh * (this.compactUsage() ? 0.55 : State.settings.showClock ? 0.78 : 0.73) : hh / 2;
+    const miniCenter = sideGrid ? hasPendingReminders() ? hh-22 : hh * (this.compactUsage() ? 0.55 : State.settings.showClock ? 0.78 : 0.73) : hh / 2;
     this.miniGrid.style.top = `${miniCenter - gridH / 2}px`;
     this.clockEl.style.height = `${compactBodyHeight}px`;
     this.lyricEl.style.height = `${compactBodyHeight}px`;
@@ -1814,10 +1899,10 @@ export class Island {
       const plan = this.compactUsage();
       this.islandEl.style.setProperty("--side-clock-y", hasMinis ? plan ? "34%" : "49%" : plan ? "49%" : "73%");
       const center = hasMinis || plan ? clock && plan ? 0.18 : 0.25 : clock ? 0.3 : 0.5;
-      p = { cx: this.width.value / 2, cy: this.height.value * center + 4, diameter: 22, opacity: 1 };
+      p = { cx: this.width.value / 2, cy: hasPendingReminders()?24:this.height.value * center + 4, diameter: 22, opacity: 1 };
     }
     if (!this.lateral && State.mode === "compact") {
-      const hasCompanions = State.otherTasks.length > 0 || this.compactUsage() || State.settings.showClock || this.compactLyrics();
+      const hasCompanions = hasPendingReminders() || State.otherTasks.length > 0 || this.compactUsage() || State.settings.showClock || this.compactLyrics();
       p.cx = hasCompanions ? 25 : this.width.value / 2;
     }
     const avatar = this.lateralAvatar();
@@ -1977,15 +2062,16 @@ export class Island {
   private countdownColor = "";
 
   private updateCountdown(nowMs: number) {
-    const dueAt = State.mode === "expanded" && !this.fsm.pinned
-      ? this.fsm.homeCollapseDueAt : null;
+    const alarm = State.mode === "expanded" && State.view === "alarm";
+    const dueAt = State.mode !== "expanded" ? null : alarm
+      ? this.alarmTimeout.dueAt : !this.fsm.pinned ? this.fsm.homeCollapseDueAt : null;
     if (dueAt !== this.countdownDueAt) {
       this.countdownDueAt = dueAt;
       this.countdownAnimation?.cancel();
       this.countdownAnimation = null;
       if (dueAt != null && dueAt > nowMs) {
         const remaining = dueAt - nowMs;
-        const duration = this.fsm.homeCollapseDurationMs;
+        const duration = alarm ? ALARM_TIMEOUT_MS : this.fsm.homeCollapseDurationMs;
         const scale = clamp(remaining / duration, 0, 1);
         this.countdownAnimation = this.countdown.animate(
           [{ transform: "scaleX(" + scale + ")" }, { transform: "scaleX(0)" }],
@@ -1996,7 +2082,7 @@ export class Island {
     if (dueAt != null) {
       const state = BOT_STATES[State.effectiveState];
       const rgb = this.engine.bodyColor ?? (state.tint > 0 ? state.color : null);
-      const color = rgb
+      const color = alarm ? "#b18aef" : rgb
         ? "rgb(" + rgb.map((channel) => Math.round(channel * 255)).join(" ") + ")"
         : "#8B7CF7";
       if (color !== this.countdownColor) {
@@ -2008,15 +2094,15 @@ export class Island {
 
   // ── DOM sync ────────────────────────────────────────────────────────────────
 
-  private holdingUpdateAlert = false;
+  private holdingResponseAlert = false;
 
   private syncDom() {
     const expanded = State.mode === "expanded";
     const greetingActive = expanded && State.view === "greeting";
-    const holdingUpdateAlert = expanded && this.updateNeedsAttention();
-    if (this.holdingUpdateAlert !== holdingUpdateAlert) {
-      this.holdingUpdateAlert = holdingUpdateAlert;
-      // Download progress and its result share a card. Re-arm only when its hold changes.
+    const holdingResponseAlert = expanded && alertNeedsResponse(State.view);
+    if (this.holdingResponseAlert !== holdingResponseAlert) {
+      this.holdingResponseAlert = holdingResponseAlert;
+      // Clear an existing countdown when a response card takes the front.
       if (this.fsm.state === "home" && !this.wasInIsland) this.fsm.mouseLeft();
     }
 
@@ -2033,6 +2119,7 @@ export class Island {
     this.greetingShown = greetingActive;
 
     const pendingReminder = hasPendingReminders();
+    if (expanded && State.view === "alarm" && !pendingReminder) { this.collapse(); return; }
     const showingPendingTasks = expanded && State.view === "tasks" && pendingReminder;
     if (this.showingPendingTasks && !showingPendingTasks && expanded && State.view === "tasks") {
       if (!this.restorePinnedLyrics() && !this.wasInIsland) {
@@ -2040,7 +2127,8 @@ export class Island {
       }
     }
     this.showingPendingTasks = showingPendingTasks;
-    this.reminderDot.hidden = State.mode !== "compact" || !pendingReminder;
+    this.compactAlarm.sync();
+    this.root.dataset.alarm = String(pendingReminder);
     this.header.sync();
     const here = tabIndex(State.view);
     for (const [name, view] of this.views) {
@@ -2130,7 +2218,7 @@ export class Island {
   private updateClock() {
     this.updateClosed();
     this.updateLyric();
-    const on = State.mode === "compact" && State.settings.showClock && !this.lyricShown && !this.sideLyricsCompact();
+    const on = !hasPendingReminders() && State.mode === "compact" && State.settings.showClock && !this.lyricShown && !this.sideLyricsCompact();
     this.clockEl.style.opacity = on ? "1" : "0";
     if (!on) return;
     const now = new Date();
@@ -2155,6 +2243,8 @@ export class Island {
   }
 
   private readonly compactLyricLabel = new CompactLyricLabel();
+  private readonly sideLyricLabel = new CompactLyricLabel();
+  private sideLyricFallback!: HTMLElement;
 
   private paintSideLyrics() {
     const lines = currentLyrics();
@@ -2167,10 +2257,14 @@ export class Island {
     }
     this.sideLyricEmpty.hidden = !!lines;
     if (!lines) {
-      this.sideLyricEmpty.textContent = lyricsLoading() ? t("Loading lyrics…") : t("Lyrics not available");
+      const loading = lyricsLoading();
+      this.sideLyricLabel.setLabel(this.sideLyricFallback, loading ? t("Loading lyrics…") : "♪",
+        Spotify.state.playing && !State.paused);
+      this.sideLyricEmpty.setAttribute("aria-label", loading ? t("Loading lyrics…") : t("Lyrics not available"));
       this.sideLyricIndex = -2;
       return;
     }
+    this.sideLyricLabel.setLabel(this.sideLyricFallback, "");
     const index = currentLyricWindow()?.index ?? -1;
     this.sideLyricIndex = index;
     if (changed || index !== previous) {
@@ -2192,15 +2286,16 @@ export class Island {
 
   /**
    * Spotify lyrics (the bubble button of the Spotify card). While a song plays, the compact
-   * island shows the line being sung — a second early — where the clock goes,
-   * grows to fit it, leaving room for the other pills; a ♪
-   * stands in while there is no line. Lines cross-fade rather than jump.
+   * island shows the line being sung where the clock goes,
+   * grows to fit it, leaving room for the other pills. The sound bars
+   * stand in while there is no line. Lines cross-fade rather than jump.
    */
   private updateLyric() {
     const mode = this.compactLyrics();
     const side = this.sideLyricsCompact();
     this.sideLyricsEl.hidden = !side;
     if (side) this.paintSideLyrics();
+    else this.sideLyricLabel.setLabel(this.sideLyricFallback, "");
     const current = mode ? (currentLyricWindow()?.current ?? "") : "";
     const label = mode ? (current !== "" ? current : "♪") : "";
     this.lyricShown = mode;

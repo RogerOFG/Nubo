@@ -147,6 +147,151 @@
       ]
     },
     {
+      "version": "0.5.17",
+      "items": [
+        {
+          "icon": "bell",
+          "title": {
+            "en": "Notification history",
+            "es": "Historial de notificaciones",
+            "zh-Hans": "通知历史",
+            "hi": "सूचना इतिहास",
+            "ar": "سجل الإشعارات",
+            "fr": "Historique des notifications",
+            "bn": "বিজ্ঞপ্তির ইতিহাস",
+            "pt-BR": "Histórico de notificações",
+            "ru": "История уведомлений",
+            "id": "Riwayat notifikasi",
+            "de": "Benachrichtigungsverlauf",
+            "tr": "Bildirim geçmişi",
+            "ko": "알림 기록",
+            "ja": "通知履歴"
+          },
+          "detail": {
+            "en": "Grouped by agent, with filters and the original message.",
+            "es": "Avisos agrupados por agente, con filtros y el mensaje original.",
+            "zh-Hans": "按代理分组，支持筛选并保留原始消息。",
+            "hi": "एजेंट के अनुसार समूह, फ़िल्टर और मूल संदेश।",
+            "ar": "مجمعة حسب الوكيل مع فلاتر والرسالة الأصلية.",
+            "fr": "Regroupées par agent, avec filtres et message original.",
+            "bn": "এজেন্ট অনুযায়ী দলবদ্ধ, ফিল্টার ও মূল বার্তাসহ।",
+            "pt-BR": "Agrupadas por agente, com filtros e mensagem original.",
+            "ru": "Группировка по агентам, фильтры и исходный текст.",
+            "id": "Dikelompokkan per agen, dengan filter dan pesan asli.",
+            "de": "Nach Agent gruppiert, mit Filtern und Originalnachricht.",
+            "tr": "Ajanlara göre gruplar, filtreler ve özgün mesaj.",
+            "ko": "에이전트별 그룹, 필터와 원본 메시지를 제공합니다.",
+            "ja": "エージェント別のグループ、フィルター、元のメッセージ。"
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "en": "Livelier task alarms",
+            "es": "Alarmas con más vida",
+            "zh-Hans": "更生动的任务闹钟",
+            "hi": "जीवंत कार्य अलार्म",
+            "ar": "تنبيهات مهام أكثر حيوية",
+            "fr": "Des alarmes plus vivantes",
+            "bn": "আরও প্রাণবন্ত কাজের অ্যালার্ম",
+            "pt-BR": "Alarmes com mais vida",
+            "ru": "Живые напоминания",
+            "id": "Alarm tugas lebih hidup",
+            "de": "Lebendige Aufgabenalarme",
+            "tr": "Daha canlı görev alarmları",
+            "ko": "생동감 있는 작업 알람",
+            "ja": "動きのあるタスクアラーム"
+          },
+          "detail": {
+            "en": "Animated Nubo, snooze buttons and a compact alert after 15 seconds.",
+            "es": "Nubo animado, posposición y aviso compacto tras 15 segundos.",
+            "zh-Hans": "动态 Nubo、稍后提醒按钮，15 秒后显示紧凑提醒。",
+            "hi": "एनिमेटेड Nubo, स्नूज़ और 15 सेकंड बाद कॉम्पैक्ट सूचना।",
+            "ar": "Nubo متحرك وتأجيل وتنبيه مصغر بعد 15 ثانية.",
+            "fr": "Nubo animé, report et alerte compacte après 15 secondes.",
+            "bn": "অ্যানিমেটেড Nubo, স্নুজ ও ১৫ সেকেন্ড পর ছোট সতর্কতা।",
+            "pt-BR": "Nubo animado, adiamento e aviso compacto após 15 segundos.",
+            "ru": "Анимация Nubo, отсрочка и компактный сигнал через 15 секунд.",
+            "id": "Nubo beranimasi, tunda dan peringatan ringkas setelah 15 detik.",
+            "de": "Animierter Nubo, Schlummern und kompakter Hinweis nach 15 Sekunden.",
+            "tr": "Animasyonlu Nubo, erteleme ve 15 saniye sonra kompakt uyarı.",
+            "ko": "움직이는 Nubo, 다시 알림, 15초 후 작은 알림.",
+            "ja": "Nuboのアニメーション、スヌーズ、15秒後のコンパクト表示。"
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "en": "Back up your settings",
+            "es": "Copia de configuración",
+            "zh-Hans": "备份设置",
+            "hi": "सेटिंग्स का बैकअप",
+            "ar": "نسخة احتياطية للإعدادات",
+            "fr": "Sauvegarde des réglages",
+            "bn": "সেটিংসের ব্যাকআপ",
+            "pt-BR": "Cópia das configurações",
+            "ru": "Резервная копия настроек",
+            "id": "Cadangkan pengaturan",
+            "de": "Einstellungen sichern",
+            "tr": "Ayarlarını yedekle",
+            "ko": "설정 백업",
+            "ja": "設定のバックアップ"
+          },
+          "detail": {
+            "en": "Export and import preferences, tasks and notes without credentials.",
+            "es": "Exporta e importa preferencias, tareas y notas sin credenciales.",
+            "zh-Hans": "导出和导入偏好、任务与笔记，不含凭据。",
+            "hi": "प्राथमिकताएँ, कार्य और नोट्स निर्यात या आयात करें; क्रेडेंशियल शामिल नहीं।",
+            "ar": "تصدير واستيراد التفضيلات والمهام والملاحظات دون بيانات الاعتماد.",
+            "fr": "Exporte et importe réglages, tâches et notes sans identifiants.",
+            "bn": "পরিচয়তথ্য ছাড়া পছন্দ, কাজ ও নোট রপ্তানি ও আমদানি।",
+            "pt-BR": "Exporte e importe preferências, tarefas e notas sem credenciais.",
+            "ru": "Экспорт и импорт настроек, задач и заметок без учётных данных.",
+            "id": "Ekspor dan impor preferensi, tugas dan catatan tanpa kredensial.",
+            "de": "Einstellungen, Aufgaben und Notizen ohne Zugangsdaten übertragen.",
+            "tr": "Tercihleri, görevleri ve notları kimlik bilgileri olmadan taşı.",
+            "ko": "인증 정보 없이 환경설정, 작업, 메모를 내보내고 가져옵니다.",
+            "ja": "認証情報を除き、設定・タスク・メモをエクスポート・インポート。"
+          }
+        },
+        {
+          "icon": "sparkles",
+          "title": {
+            "en": "More synced lyrics",
+            "es": "Más letras sincronizadas",
+            "zh-Hans": "更多同步歌词",
+            "hi": "और सिंक किए गए बोल",
+            "ar": "المزيد من الكلمات المتزامنة",
+            "fr": "Plus de paroles synchronisées",
+            "bn": "আরও সমন্বিত গানের কথা",
+            "pt-BR": "Mais letras sincronizadas",
+            "ru": "Больше синхронных текстов",
+            "id": "Lebih banyak lirik tersinkron",
+            "de": "Mehr synchronisierte Liedtexte",
+            "tr": "Daha fazla eşzamanlı şarkı sözü",
+            "ko": "더 많은 동기화 가사",
+            "ja": "同期歌詞をさらに充実"
+          },
+          "detail": {
+            "en": "Alternative sources, a one-second lead and per-song timing adjustments.",
+            "es": "Fuentes alternativas, adelanto de un segundo y ajustes por canción.",
+            "zh-Hans": "备用来源、提前一秒及每首歌的时间调整。",
+            "hi": "वैकल्पिक स्रोत, एक सेकंड की बढ़त और हर गाने का समय समायोजन।",
+            "ar": "مصادر بديلة وتقديم ثانية وضبط التوقيت لكل أغنية.",
+            "fr": "Sources alternatives, avance d’une seconde et réglage par morceau.",
+            "bn": "বিকল্প উৎস, এক সেকেন্ড অগ্রিম ও প্রতি গানের সময় সমন্বয়।",
+            "pt-BR": "Fontes alternativas, avanço de um segundo e ajuste por música.",
+            "ru": "Другие источники, опережение на секунду и настройка каждой песни.",
+            "id": "Sumber alternatif, maju satu detik dan penyesuaian per lagu.",
+            "de": "Alternative Quellen, eine Sekunde Vorlauf und Anpassung je Lied.",
+            "tr": "Alternatif kaynaklar, bir saniye önden gösterim ve şarkıya özel ayar.",
+            "ko": "대체 소스, 1초 앞선 표시, 곡별 시간 조정을 지원합니다.",
+            "ja": "代替ソース、1秒先行表示、曲ごとのタイミング調整。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.5.16",
       "items": [
         {

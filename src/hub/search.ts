@@ -104,6 +104,7 @@ export const SETTINGS_ENTRIES: SettingsSearchEntry[] = [
   // Notch → General
   { id: "general.demo", page: "general", title: "demo.groupbox.title", terms: [] },
   { id: "general.sound", page: "general", title: "Sound", terms: ["Enable sounds", "Volume", "Open sounds folder", "Reload sounds"] },
+  { id: "general.backup", page: "general", title: "Configuration backup", terms: ["Export configuration", "Import configuration", "Restore and restart"] },
   { id: "general.behavior", page: "general", title: "Behavior", terms: ["Open on hover", "Close after", "Hide after", "alerts.all-pills"] },
   { id: "general.display", page: "general", title: "Display", terms: ["Show Nubo on", "Screen with the notch", "Main screen (menu bar)", "Follow the mouse"] },
   { id: "general.vitals", page: "general", title: "vitals.title", terms: ["vitals.toggle"] },

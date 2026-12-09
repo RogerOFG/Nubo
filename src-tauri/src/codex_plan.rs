@@ -233,7 +233,103 @@ pub fn turn_result(path: &str, session_id: &str, turn_id: &str) -> Option<Value>
     file.seek(SeekFrom::Start(offset)).ok()?;
     let mut tail = Vec::new();
     file.take(limit).read_to_end(&mut tail).ok()?;
-    completed_turn(&tail, turn_id)
+    pending_question(&tail, turn_id).or_else(|| completed_turn(&tail, turn_id))
+}
+
+/// Passive detection only: never answers a question or changes Codex approval policy.
+/// Async requests become visible only after the app confirms `accepted: true`.
+fn pending_question(tail: &[u8], turn_id: &str) -> Option<Value> {
+    struct Question { id: String, text: String, asynchronous: bool, accepted: bool }
+    let mut pending: Vec<Question> = Vec::new();
+    let mut current = true; // The bounded tail can start in the middle of this turn.
+    for line in tail.split(|byte| *byte == b'\n') {
+        let Ok(record) = serde_json::from_slice::<Value>(line) else { continue };
+        let item = &record["payload"];
+        if record["type"] == "event_msg" && item["type"] == "task_started" {
+            current = item["turn_id"].as_str() == Some(turn_id);
+            pending.clear();
+            continue;
+        }
+        if !current || record["type"] != "response_item" { continue; }
+        match item["type"].as_str() {
+            Some("function_call") => {
+                let name = item["name"].as_str().unwrap_or_default();
+                if !matches!(name, "request_user_input" | "request_user_input_async") { continue; }
+                let Some(id) = item["call_id"].as_str().filter(|id| id.len() <= 200) else { continue };
+                let Ok(args) = serde_json::from_str::<Value>(item["arguments"].as_str().unwrap_or("")) else { continue };
+                let Some(questions) = args["questions"].as_array() else { continue };
+                let text = questions.iter().take(3).filter_map(|q| q["question"].as_str().or_else(|| q["title"].as_str()))
+                    .map(str::trim).filter(|q| !q.is_empty()).collect::<Vec<_>>().join("\n\n");
+                let text = text.chars().take(1600).collect::<String>();
+                if text.is_empty() { continue; }
+                let asynchronous = name.ends_with("_async");
+                pending.retain(|q| q.id != id);
+                pending.push(Question { id: id.into(), text, asynchronous, accepted: !asynchronous });
+                if pending.len() > 8 { pending.remove(0); }
+            }
+            Some("function_call_output") => {
+                let id = item["call_id"].as_str().unwrap_or_default();
+                let output = serde_json::from_str::<Value>(item["output"].as_str().unwrap_or("")).unwrap_or(Value::Null);
+                pending.retain_mut(|q| {
+                    if q.id != id { return true; }
+                    q.accepted = q.asynchronous && output["accepted"] == true;
+                    q.accepted
+                });
+            }
+            Some("message") if item["role"] == "user" => {
+                let Some(content) = item["content"].as_array() else { continue };
+                for part in content {
+                    let text = part["text"].as_str().unwrap_or_default();
+                    let Some(reply) = text.split("<send_user_message_question_reply>").nth(1)
+                        .and_then(|text| text.split("</send_user_message_question_reply>").next()) else { continue };
+                    let Ok(Value::Array(replies)) = serde_json::from_str::<Value>(reply) else { continue };
+                    for reply in replies {
+                        let key = serde_json::from_str::<Value>(reply["questionItemId"].as_str().unwrap_or("")).unwrap_or(Value::Null);
+                        if let Some(id) = key[1].as_str() { pending.retain(|q| q.id != id); }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let question = pending.into_iter().rev().find(|q| q.accepted)?;
+    Some(json!({ "event": "UserInput", "call_id": question.id, "message": question.text }))
+}
+
+#[cfg(test)]
+#[test]
+fn async_questions_require_app_acceptance_and_stop_after_the_exact_answer() {
+    let call = json!({"type":"response_item","payload":{"type":"function_call", "name":"request_user_input_async", "call_id":"q1",
+        "arguments":json!({"questions":[{"title":"Keep this notification?","options":["Yes","No"]}]}).to_string()}});
+    let output = |accepted| json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"q1","output":json!({"accepted":accepted}).to_string()}});
+    let lines = |records: &[Value]| records.iter().map(Value::to_string).collect::<Vec<_>>().join("\n");
+    assert!(pending_question(call.to_string().as_bytes(), "t1").is_none());
+    assert!(pending_question(lines(&[call.clone(), output(false)]).as_bytes(), "t1").is_none());
+    let accepted = vec![call, output(true)];
+    let question = pending_question(lines(&accepted).as_bytes(), "t1").unwrap();
+    assert_eq!(question["event"], "UserInput");
+    assert_eq!(question["call_id"], "q1");
+    assert_eq!(question["message"], "Keep this notification?");
+    let reply = |id| json!({"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text",
+        "text":format!("<send_user_message_question_reply>{}</send_user_message_question_reply>",json!([{"questionItemId":json!(["request_user_input_async",id,0]).to_string(),"answer":"Yes"}]))}]}});
+    let mut records = accepted.clone(); records.push(reply("another-call"));
+    assert!(pending_question(lines(&records).as_bytes(), "t1").is_some());
+    records.push(reply("q1"));
+    assert!(pending_question(lines(&records).as_bytes(), "t1").is_none());
+    let mut newer = accepted;
+    newer.push(json!({"type":"event_msg","payload":{"type":"task_started","turn_id":"next"}}));
+    assert!(pending_question(lines(&newer).as_bytes(), "next").is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn synchronous_questions_are_pending_only_until_the_tool_returns() {
+    let call = json!({"type":"response_item","payload":{"type":"function_call","name":"request_user_input","call_id":"sync",
+        "arguments":json!({"questions":[{"question":"Which project?"}]}).to_string()}}).to_string();
+    assert_eq!(pending_question(call.as_bytes(), "t").unwrap()["message"], "Which project?");
+    let done = format!("{call}\n{}",json!({"type":"response_item","payload":{"type":"function_call_output","call_id":"sync","output":"{}"}}));
+    assert!(pending_question(done.as_bytes(), "t").is_none());
+    assert!(pending_question(br#"{"type":"response_item","payload":{"type":"function_call","name":"unrelated","call_id":"x","arguments":"{}"}}"#, "t").is_none());
 }
 
 fn session_rollout(hint: &str, session: &str) -> Option<std::path::PathBuf> {

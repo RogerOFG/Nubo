@@ -12,6 +12,8 @@
 import { Bridge, IS_TAURI } from "../core/bridge";
 import type { IslandViewName } from "../core/layout";
 import { State } from "../core/state";
+import { Notices } from "../core/notifications";
+import { t } from "../i18n/i18n";
 import {
   DEFAULT_PREFS, dayKey, mondayOf, previousWeekStart, sampleHistory, shouldAutoShow, summarize,
   type RecapPrefs, type WeeklySummary,
@@ -44,13 +46,16 @@ export class RecapController {
       : sampleHistory(start);
     this.prefs = { ...DEFAULT_PREFS, ...(history?.prefs ?? {}) };
     this.summary = history ? summarize(history, start) : null;
+    if (this.summary) Notices.add({ key: `recap/${dayKey(start)}`, kind: "nubo", source: "Nubo",
+      title: t("Weekly recap"), detail: `${start.toLocaleDateString()} – ${this.summary.weekEnd.toLocaleDateString()}`,
+      important: true, target: "recap" });
     this.version++;
     return this.summary;
   }
 
   /** Tray → Weekly recap. Shows the card even for an empty week. */
-  async open(host: RecapHost) {
-    await this.load();
+  async open(host: RecapHost, now = new Date()) {
+    await this.load(now);
     host.alert("recap");
   }
 

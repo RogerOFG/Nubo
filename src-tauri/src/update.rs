@@ -48,8 +48,9 @@ pub const SNOOZE: i64 = 24 * 3600;
 pub const ASK_AGAIN: i64 = 24 * 3600;
 /// The first look, after launch: never on top of the greeting.
 const FIRST_TICK: Duration = Duration::from_secs(30);
-/// How often the schedule is looked at; GitHub is only called when `should_check` says so.
-const TICK: Duration = Duration::from_secs(3600);
+/// How often the success/retry schedule is checked; this does not poll GitHub every minute.
+const TICK: Duration = Duration::from_secs(60);
+const RETRY_INTERVAL: i64 = 5 * 60;
 /// An installer bigger than this is not Nubo's (0.5.0's .msi is 14 MB).
 const MAX_INSTALLER: u64 = 512 * 1024 * 1024;
 
@@ -291,6 +292,8 @@ struct Prefs {
     /// None: not asked yet. true: Nubo may look at GitHub. false: never on its own.
     consent: Option<bool>,
     last_check: Option<i64>,
+    /// A failed attempt has its own short backoff, independent of successful checks.
+    last_failure: Option<i64>,
     snoozed_version: Option<String>,
     snoozed_at: Option<i64>,
     asked_at: Option<i64>,
@@ -479,7 +482,8 @@ fn set_phase(app: &AppHandle, phase: Phase) {
 
 // ── Schedule loop ─────────────────────────────────────────────────────────────
 
-/// At launch: a first look 30 s in, then every hour (GitHub only every 6 h).
+/// At launch: a first look 30 s in, then check the schedule every minute.
+/// Successful checks wait six hours; failures retry after five minutes.
 /// The task sleeps in between: nothing runs while nothing is due.
 pub fn start(app: AppHandle) {
     if crate::platform::is_packaged() {
@@ -504,13 +508,13 @@ async fn tick(app: &AppHandle, launch: bool) {
     {
         return;
     }
-    let (consent, asked_at, last_check) = {
+    let (consent, asked_at, last_check, last_failure) = {
         let s = state();
-        (s.prefs.consent, s.prefs.asked_at, s.prefs.last_check)
+        (s.prefs.consent, s.prefs.asked_at, s.prefs.last_check, s.prefs.last_failure)
     };
     match consent {
         None if should_ask(asked_at, now()) => offer(app, "ask"),
-        Some(true) if launch || should_check(last_check, now()) => check(app, false).await,
+        Some(true) if check_due(last_check, last_failure, now(), launch) => check(app, false).await,
         Some(true) => announce_if_due(app),
         _ => {}
     }
@@ -518,6 +522,14 @@ async fn tick(app: &AppHandle, launch: bool) {
 
 fn background_checks_allowed(packaged: bool, paused: bool) -> bool {
     !packaged && !paused
+}
+
+fn check_due(last_success: Option<i64>, last_failure: Option<i64>, now: i64, launch: bool) -> bool {
+    if last_failure.is_some() {
+        due(last_failure, now, RETRY_INTERVAL)
+    } else {
+        launch || should_check(last_success, now)
+    }
 }
 
 #[cfg(test)]
@@ -596,7 +608,12 @@ pub async fn check(app: &AppHandle, manual: bool) {
     let result = fetch_latest().await;
     let newer = {
         let mut s = state();
-        s.prefs.last_check = Some(now());
+        if result.is_ok() {
+            s.prefs.last_check = Some(now());
+            s.prefs.last_failure = None;
+        } else {
+            s.prefs.last_failure = Some(now());
+        }
         match result {
             Err(err) => {
                 crate::log::line(format!("update: GitHub unreachable: {err}"));
@@ -1091,9 +1108,22 @@ mod tests {
         let p: Prefs = serde_json::from_str("{}").unwrap();
         assert_eq!(p, Prefs::default());
         let round: Prefs = serde_json::from_str(&serde_json::to_string(&Prefs {
-            consent: Some(false), last_check: Some(5), snoozed_version: Some("0.6.0".into()), snoozed_at: Some(6), asked_at: Some(7),
+            consent: Some(false), last_check: Some(5), last_failure: Some(8),
+            snoozed_version: Some("0.6.0".into()), snoozed_at: Some(6), asked_at: Some(7),
         }).unwrap()).unwrap();
         assert_eq!(round.snoozed_version.as_deref(), Some("0.6.0"));
         assert_eq!(round.asked_at, Some(7));
+        assert_eq!(round.last_failure, Some(8));
+    }
+
+    #[test]
+    fn failed_checks_retry_without_waiting_six_hours_or_looping_at_launch() {
+        let now = 1_000_000;
+        assert!(!check_due(Some(now - CHECK_INTERVAL), Some(now - 299), now, false));
+        assert!(!check_due(None, Some(now - 10), now, true));
+        assert!(check_due(Some(now - 10), Some(now - 300), now, false));
+        assert!(!check_due(Some(now - 300), None, now, false));
+        assert!(check_due(Some(now - 300), None, now, true));
+        assert!(check_due(None, Some(now + 10), now, false));
     }
 }

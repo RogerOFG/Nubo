@@ -10,6 +10,7 @@ mod claude_code;
 mod cli_relay;
 mod codex_plan;
 mod config_file;
+mod configuration;
 mod desktop;
 mod dock;
 mod files;
@@ -378,9 +379,8 @@ fn open_in_vscode(path: Option<String>) -> bool {
 }
 
 /// "Open terminal": brings forward the terminal or editor window the session
-/// runs in, when it was found (see session_window.rs); otherwise opens the
-/// folder in VS Code, as before. A session in herdr also gets its pane selected,
-/// and never falls back to VS Code.
+/// runs in, when it was found (see session_window.rs). A session in herdr also
+/// gets its pane selected. Failure never starts a different application.
 #[tauri::command]
 fn open_session(session_id: Option<String>, path: Option<String>, project_name: Option<String>) -> bool {
     let in_herdr = session_id.as_deref().is_some_and(herdr::focus);
@@ -391,39 +391,58 @@ fn open_session(session_id: Option<String>, path: Option<String>, project_name: 
         if in_herdr {
             return true;
         }
+        if session_id.as_deref().is_some_and(platform::focus_session_console) {
+            log::line("open session: exact console window");
+            return true;
+        }
         let project = project_name.as_deref().unwrap_or_default();
         if session_id.as_deref().is_some_and(session_window::is_warp) {
             let focused = platform::focus_warp_window(owners.as_deref().unwrap_or_default(), &folder, project, true);
             log::line(format!("open session: Warp host, focused={focused}"));
-            return focused;
+            if focused { return true; }
         }
         if owners.as_deref().is_some_and(|pids| platform::focus_session_window(pids, &folder)) {
             log::line("open session: remembered window");
             return true;
         }
-        if platform::focus_warp_window(&[], &folder, project, false) {
-            log::line("open session: Warp window matched project");
+        if session_id.as_deref().is_some_and(|session| platform::recover_session_window(session, &folder)) {
+            log::line("open session: recovered live session process");
             return true;
         }
-        log::line("open session: falling back to VS Code");
-        open_in_vscode(path)
+        log::line("open session: origin window unavailable");
+        false
     }
     // Linux asks the display server, KWin or the terminal, which can take a
-    // moment: never on the UI thread a sync command runs on. VS Code still
-    // opens when none of them could bring the window forward.
+    // moment: never on the UI thread a sync command runs on.
     #[cfg(target_os = "linux")]
     {
         let _ = project_name;
         let Some(owners) = owners else {
-            return in_herdr || open_in_vscode(path);
+            return in_herdr;
         };
         std::thread::spawn(move || {
-            if !platform::focus_session_window(&owners, &folder) && !in_herdr {
-                open_in_vscode(path);
-            }
+            let _ = platform::focus_session_window(&owners, &folder);
         });
         true
     }
+}
+
+#[tauri::command]
+fn session_window_choices(window: tauri::WebviewWindow) -> Vec<session_window::WindowChoice> {
+    if window.label() != island::WINDOW_LABEL { return Vec::new(); }
+    #[cfg(windows)]
+    return platform::session_window_choices();
+    #[cfg(not(windows))]
+    Vec::new()
+}
+
+#[tauri::command]
+fn select_session_window(window: tauri::WebviewWindow, session_id: String, id: String) -> bool {
+    if window.label() != island::WINDOW_LABEL { return false; }
+    #[cfg(windows)]
+    return platform::select_session_window(&session_id, &id);
+    #[cfg(not(windows))]
+    { let _ = (session_id, id); false }
 }
 
 /// The Claude Desktop pill's target: the Claude app (Windows, and Linux with
@@ -431,6 +450,15 @@ fn open_session(session_id: Option<String>, path: Option<String>, project_name: 
 #[tauri::command]
 fn open_claude_desktop() -> bool {
     platform::open_claude_desktop()
+}
+
+/// A passive Antigravity question belongs to its app, never a new terminal.
+#[tauri::command]
+fn open_antigravity() -> bool {
+    #[cfg(windows)]
+    return platform::focus_antigravity();
+    #[cfg(not(windows))]
+    false
 }
 
 /// Opens the Codex desktop protocol, targeting a local chat when known.
@@ -1104,6 +1132,11 @@ pub fn run() {
             mail::mail_plan_start,
             mail::mail_plan_cancel,
             save_settings,
+            configuration::configuration_export,
+            configuration::configuration_preview,
+            configuration::configuration_import,
+            configuration::configuration_restart,
+            configuration::configuration_status,
             set_pill_outfit,
             set_system_languages,
             set_collapsed,
@@ -1123,10 +1156,13 @@ pub fn run() {
             open_gitea_url,
             open_in_vscode,
             open_session,
+            session_window_choices,
+            select_session_window,
             launch::launch_session,
             launch::pick_folder,
             launch::drop_into_session,
             open_claude_desktop,
+            open_antigravity,
             open_codex_desktop,
             open_file_in_vscode,
             quit_app,
@@ -1292,6 +1328,12 @@ pub fn run() {
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
+            let restored = configuration::apply_pending();
+            // Recovery may also have restored old files without a pending import.
+            // Reload after it even in that case, before starting any controller.
+            let loaded = settings::load_at_launch();
+            *app.state::<Shared>().settings.lock().unwrap() = loaded.clone();
+            i18n::set_picked(&loaded.language);
             secrets::warm_up();
             power::watch(handle.clone());
             app.manage(phone_link::PhoneLink::new(handle.clone()));
@@ -1357,7 +1399,7 @@ pub fn run() {
                 let _ = handle.autolaunch().enable();
             }
             let open_window = flow::get(&handle).map(|f| f.store.lock().unwrap().prefs.open_at_launch).unwrap_or(true);
-            if open_window && !launched_at_login() {
+            if (open_window || restored) && !launched_at_login() {
                 show_hub(&handle, None);
             }
             Ok(())

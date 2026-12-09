@@ -805,6 +805,112 @@ pub fn session_window_context(ancestors: &[u32], warp_hint: bool) -> (Vec<u32>, 
     (first_with_window(ancestors).into_iter().collect(), false)
 }
 
+/// Validate the window captured by the authenticated relay. Nubo itself never
+/// attaches to a console. HWND/PID pairs from payloads are checked against Win32
+/// and the current user before they can become a session target.
+pub fn session_console_window(payload: &serde_json::Value) -> Option<(isize, u32)> {
+    let raw = isize::try_from(payload["nubo_console"]["hwnd"].as_i64()?).ok()?;
+    let expected = u32::try_from(payload["nubo_console"]["pid"].as_u64()?).ok()?;
+    let hwnd = HWND(raw as *mut _);
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() || !IsWindowVisible(hwnd).as_bool() { return None; }
+        let mut actual = 0;
+        GetWindowThreadProcessId(hwnd, Some(&mut actual));
+        if actual == 0 || actual != expected { return None; }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, actual).ok()?;
+        let user = process_user_sid(process);
+        let _ = CloseHandle(process);
+        (user.is_some() && user == current_user_sid()).then_some((raw, actual))
+    }
+}
+
+pub fn focus_session_console(session: &str) -> bool {
+    let Some((raw, expected)) = session_window::window(session) else { return false };
+    let hwnd = HWND(raw as *mut _);
+    let mut actual = 0;
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+            return false;
+        }
+        GetWindowThreadProcessId(hwnd, Some(&mut actual));
+    }
+    actual == expected && bring_forward(raw)
+}
+
+/// A resumed CLI may predate Nubo's hooks or have changed host since the cached
+/// association. Recover its exact live process, not another session in the cwd.
+pub fn recover_session_window(session: &str, folder: &str) -> bool {
+    if !session_window::valid_session(session) { return false; }
+    let dir = super::home_dir().join(".claude").join("sessions");
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    let procs = process_table();
+    for entry in entries.take(256).flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") { continue; }
+        if !entry.metadata().is_ok_and(|meta| meta.is_file() && meta.len() <= 65536) { continue; }
+        let Ok(raw) = std::fs::read_to_string(path) else { continue };
+        let Some((pid, started)) = session_window::session_process(&raw, session) else { continue };
+        if !procs.get(&pid).is_some_and(|proc| ["claude.exe", "node.exe"].contains(&proc.exe.to_ascii_lowercase().as_str()))
+            || process_creation_time(pid) != Some(started) || !same_user_process(pid) { continue; }
+        let ancestors = session_window::ancestors(&procs, pid);
+        let (owners, warp) = session_window_context(&ancestors, false);
+        if owners.is_empty() { continue; }
+        let opened = if warp { focus_warp_window(&owners, folder, "", true) }
+            else { focus_session_window(&owners, folder) };
+        if opened { session_window::remember(session, owners, warp); return true; }
+    }
+    false
+}
+
+fn same_user_process(pid: u32) -> bool {
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+        let sid = process_user_sid(process);
+        let _ = CloseHandle(process);
+        sid.is_some() && sid == current_user_sid()
+    }
+}
+
+fn process_creation_time(pid: u32) -> Option<u64> {
+    use ::windows::Win32::Foundation::FILETIME;
+    use ::windows::Win32::System::Threading::GetProcessTimes;
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut created, mut exited, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        let result = GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user);
+        let _ = CloseHandle(process);
+        result.ok()?;
+        Some((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+    }
+}
+
+/// Explicit recovery when a daemon has detached the original process tree.
+/// The user selects a visible host; merely having Claude Desktop open is not
+/// evidence that it owns a particular CLI session.
+pub fn session_window_choices() -> Vec<session_window::WindowChoice> {
+    let procs = process_table();
+    top_windows().into_iter().filter_map(|(hwnd, pid, title)| {
+        let host = session_window::host_name(&procs.get(&pid)?.exe)?;
+        if !same_user_process(pid) { return None; }
+        Some(session_window::WindowChoice { id: format!("{hwnd}:{pid}"),
+            label: format!("{host} · {}", title.chars().take(96).collect::<String>()) })
+    }).take(24).collect()
+}
+
+pub fn select_session_window(session: &str, id: &str) -> bool {
+    if !session_window::valid_session(session) || !session_window_choices().iter().any(|choice| choice.id == id) { return false; }
+    let Some((raw, owner)) = id.split_once(':') else { return false };
+    let (Ok(hwnd), Ok(pid)) = (raw.parse::<isize>(), owner.parse::<u32>()) else { return false };
+    // Recheck the pair after enumeration: the window may have closed meanwhile.
+    let mut actual = 0;
+    unsafe { GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut actual)); }
+    if actual != pid || !bring_forward(hwnd) { return false; }
+    let warp = process_table().get(&pid).is_some_and(|proc| proc.exe.eq_ignore_ascii_case("warp.exe"));
+    session_window::remember(session, vec![pid], warp);
+    session_window::remember_window(session, (hwnd, pid));
+    true
+}
+
 /// When the short-lived relay exited before its ancestry could be read, use
 /// the project title or the sole existing Warp window.
 pub fn focus_warp_window(owners: &[u32], folder: &str, project: &str, allow_sole: bool) -> bool {
@@ -813,7 +919,9 @@ pub fn focus_warp_window(owners: &[u32], folder: &str, project: &str, allow_sole
         procs.get(pid).is_some_and(|p| p.exe.eq_ignore_ascii_case("warp.exe"))
     }).collect();
     let owned: Vec<_> = candidates.iter().filter(|(_, pid, _)| owners.contains(pid)).collect();
-    let candidates = if owned.is_empty() { candidates.iter().collect::<Vec<_>>() } else { owned };
+    // A shared project title is not evidence that another Warp process owns
+    // this session. Do not jump to an unrelated terminal after its host exits.
+    let candidates = owned;
     let names = [folder, project].map(|name| name.trim().to_lowercase());
     let mut named = candidates.iter().copied().filter(|(_, _, title)| {
         let title = title.to_lowercase();
@@ -893,7 +1001,7 @@ pub fn focus_process_window(pid: u32, folder: &str) -> bool {
 
 /// Brings forward the window a session remembered (`window_owners`).
 pub fn focus_session_window(owners: &[u32], folder: &str) -> bool {
-    owners.first().is_some_and(|pid| focus_process_window(*pid, folder))
+    owners.iter().any(|pid| focus_process_window(*pid, folder))
 }
 
 /// Brings forward the window of a running app, by executable name.
@@ -907,6 +1015,10 @@ fn focus_app(exe: &str) -> bool {
         .into_iter()
         .find(|(_, owner, _)| pids.contains(owner))
         .is_some_and(|(hwnd, _, _)| bring_forward(hwnd))
+}
+
+pub fn focus_antigravity() -> bool {
+    focus_app("antigravity.exe")
 }
 
 /// The Claude desktop app: brought forward when it runs (Claude Code's own

@@ -1,0 +1,28 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Nubo — alarma</title><style>
+html,body{overflow:auto!important;height:auto!important;margin:0}body{padding:24px;background:#20202a!important}
+#preview{width:640px;padding:8px 10px 10px;background:#040405;border-radius:22px;box-sizing:border-box;position:relative}
+#preview #header{margin:0}#preview .view{position:relative;opacity:1;transform:none;pointer-events:auto;height:206px}
+#preview.dock-lateral{width:320px}#preview.dock-lateral .view{height:278px}
+.demo-compact{position:relative;width:254px;height:32px;background:#040405;border-radius:14px;margin-top:26px}
+.demo-compact canvas{position:absolute;width:40px;height:40px;top:-4px;left:5px}
+.demo-minis{position:absolute;right:14px;top:3px;display:grid;grid-template-columns:13px 13px;gap:3px}
+.demo-minis i{display:block;width:13px;height:11px;background:#9474bc;border-radius:8px}
+.demo-minis i:nth-child(2){background:#53baca}.demo-minis i:nth-child(3){background:#87b26a}
+.dock-lateral.demo-compact{width:96px;height:168px}.dock-lateral.demo-compact canvas{left:28px;top:4px}.dock-lateral.demo-compact .demo-minis{right:33px;top:auto;bottom:8px}
+</style></head><body><div id="preview"></div><div class="demo-compact"></div><script type="module">
+import '../src/style.css';import {buildHeader} from '../src/views/views';import {buildAlarm,buildCompactAlarm} from '../src/views/alarm';
+import {State} from '../src/core/state';import {Todos,dayOf} from '../src/core/todos';import {Bridge} from '../src/core/bridge';import {Notices} from '../src/core/notifications';
+import {loadLanguage,setLanguage} from '../src/i18n/i18n';import {BotEngine,hexToRGB} from '../src/nubo/engine';
+await loadLanguage('es');setLanguage('es');const side=new URLSearchParams(location.search).has('side');State.settings.islandDock.edge=side?'left':'top';
+State.tasks=[];State.upsertExternalAgent('agent_codex','Codex','#2dd4bf');State.upsertExternalAgent('agent_antigravity','Antigravity','#ba77dd');
+Todos.loaded=true;Todos.tasks=[{id:'alarm-demo',title:'Revisar la entrega del proyecto',time:'20:23',daily:false,doneDay:'',notifiedDay:dayOf(new Date())}];
+Bridge.todoSave=async data=>data;
+const parent=document.querySelector('#preview'),compact=document.querySelector('.demo-compact');if(side){parent.classList.add('dock-lateral');compact.classList.add('dock-lateral')}
+const actions={collapse(){parent.hidden=true;State.mode='compact';chip.sync()},setView(){},blip(){},setPinned(){}};
+const header=buildHeader(actions),view=buildAlarm(actions),chip=buildCompactAlarm(()=>{parent.hidden=false;State.mode='expanded';view.sync()});
+State.view='alarm';State.mode='expanded';parent.append(header.el,view.el);view.el.classList.add('on');header.sync();view.sync();
+State.mode='compact';chip.sync();compact.append(chip.el);State.mode='expanded';
+compact.insertAdjacentHTML('beforeend','<div class="demo-minis"><i></i><i></i><i></i><i></i></div>');
+const avatar=document.createElement('canvas');avatar.width=80;avatar.height=80;const ctx=avatar.getContext('2d'),engine=new BotEngine();engine.bodyColor=hexToRGB('#ffffff');engine.setOutfit('crown',false);engine.update(0);ctx.scale(2,2);engine.draw(ctx,40,40);compact.append(avatar);
+State.subscribe(()=>view.sync());function frame(now){if(!parent.hidden)view.tick(now);requestAnimationFrame(frame)}requestAnimationFrame(frame);
+</script></body></html>

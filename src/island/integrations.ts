@@ -7,6 +7,8 @@ import { gitHubAlert, type GitHubEvent } from "../core/github";
 import { availablePills } from "../core/pills";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
+import { Notices } from "../core/notifications";
+import { t } from "../i18n/i18n";
 import type { Island } from "./island";
 
 const GITHUB = "integration_github";
@@ -33,6 +35,10 @@ export function handleGitHubAlerts(events: GitHubEvent[]) {
   if (!alert) return;
   const task = State.tasks.find((t) => t.id === GITHUB);
   if (!task) return;
+  for (const event of events) Notices.add({ key: `github/${JSON.stringify(event)}/${Math.floor(Date.now() / 60000)}`,
+    kind: "integrations", source: "GitHub", title: t("GitHub activity"),
+    detail: "prId" in event ? event.prId : event.repo,
+    important: event.kind === "ciFailed" || event.kind === "mainFailed", pill: GITHUB });
   if (State.focusId !== GITHUB) task.pillBadge = alert.badge;
   Sound.play(alert.sound);
   State.notify();
@@ -103,6 +109,14 @@ export function handleIntegrationUpdate(island: Pick<Island, "reveal">, update: 
   };
 
   const event = update.event;
+  if (event) Notices.add({ key: `integration/${update.id}/${event.label}/${event.detail}/${Math.floor(Date.now() / 60000)}`,
+    kind: "integrations", source: State.tasks.find((task) => task.id === update.id)?.name ?? update.id.replace(/^integration_/, ""),
+    title: event.label, detail: event.detail ?? event.label, important: !event.success, pill: update.id, view: "overview" });
+  if (update.error && update.error !== previous?.error) Notices.add({
+    key: `integration-error/${update.id}/${update.error}/${Math.floor(Date.now() / 60000)}`,
+    kind: "integrations", source: update.id.replace(/^integration_/, ""), title: t("Error"),
+    detail: update.error, important: true, pill: update.id, view: "overview",
+  });
   if (event) {
     const task = State.tasks.find((t) => t.id === update.id);
     if (task) {

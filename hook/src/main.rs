@@ -158,6 +158,14 @@ fn main() {
     let mut line = event.line;
     let transcript = event.antigravity_transcript;
     std::thread::spawn(move || {
+        #[cfg(windows)]
+        if let Some((hwnd, pid)) = win::console_window() {
+            if let Ok(Value::Object(mut payload)) = serde_json::from_str::<Value>(&line) {
+                payload.insert("nubo_console".into(), serde_json::json!({ "hwnd": hwnd, "pid": pid }));
+                line = Value::Object(payload).to_string();
+                line.push('\n');
+            }
+        }
         if let Some(text) = transcript.and_then(|log| log.final_reply()) {
             if let Ok(Value::Object(mut payload)) = serde_json::from_str::<Value>(&line) {
                 payload.insert("last_assistant_message".into(), Value::String(text));
@@ -227,6 +235,8 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
     let raw = raw.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(raw);
     let mut payload = serde_json::from_slice::<Value>(raw).ok()?;
     let map = payload.as_object_mut()?;
+    // A caller cannot supply its own HWND. Only the relay's Win32 probe adds it.
+    map.remove("nubo_console");
 
     // Which agent this hook was installed for, so the app routes it to the right
     // pill. Absent means Claude Code, so existing hook commands keep working
@@ -249,7 +259,15 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
         .map(str::to_string)
         .unwrap_or_else(|| args.event.clone());
     normalize::fields(map, env);
-    let name = normalize::refine(normalize::event(&raw_event), map);
+    let mut name = normalize::refine(normalize::event(&raw_event), map);
+    if args.agent == "antigravity" && name == "Stop" {
+        if map.get("fullyIdle").and_then(Value::as_bool) == Some(false) { return None; }
+        name = match map.get("terminationReason").and_then(Value::as_str) {
+            Some("ERROR") => "StopFailure".into(),
+            Some("USER_CANCELED") => "Interrupt".into(),
+            _ => name,
+        };
+    }
     // An already-open Codex session may still invoke our removed permission
     // hook. Return silently so Codex can choose its own reviewer.
     if args.agent == "codex" && name == "PermissionRequest" {
@@ -441,6 +459,10 @@ fn cut(s: &mut String, max: usize) -> bool {
 /// (Antigravity's card is up), which is never the answer itself.
 fn talk(payload: &str, waits_for_answer: bool, pending: &dyn Fn()) -> Option<String> {
     let mut pipe = connect()?;
+    send_event(&mut pipe, payload, waits_for_answer, pending)
+}
+
+fn send_event(pipe: &mut (impl Read + Write), payload: &str, waits_for_answer: bool, pending: &dyn Fn()) -> Option<String> {
 
     if pipe.write_all(payload.as_bytes()).is_err() {
         return None;
@@ -448,9 +470,13 @@ fn talk(payload: &str, waits_for_answer: bool, pending: &dyn Fn()) -> Option<Str
     let _ = pipe.flush();
 
     if !waits_for_answer {
+        // Keep the authenticated client alive until Nubo consumes the event and
+        // records its ancestry. The existing two-second outer deadline still
+        // bounds an unresponsive server. No received byte is ever a decision.
+        let _ = pipe.read(&mut [0u8; 1]);
         return None;
     }
-    read_answer(&mut pipe, pending)
+    read_answer(pipe, pending)
 }
 
 /// The first line from Nubo that is not `pending`, trimmed; None when the
@@ -481,6 +507,28 @@ fn read_answer(pipe: &mut impl Read, pending: &dyn Fn()) -> Option<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn non_decision_events_stay_connected_until_the_server_consumes_them() {
+        struct Server { sent: Vec<u8>, read: bool }
+        impl Write for Server {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.sent.extend_from_slice(bytes); Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+        impl Read for Server {
+            fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+                assert_eq!(self.sent, b"event\n", "write the full event before waiting");
+                self.read = true;
+                // Even an unsolicited decision is ignored for this event.
+                bytes[0] = b'a'; Ok(1)
+            }
+        }
+        let mut server = Server { sent: Vec::new(), read: false };
+        assert!(send_event(&mut server, "event\n", false, &|| panic!("not a permission")).is_none());
+        assert!(server.read, "the relay must not exit before Nubo reads its ancestry");
+    }
+
     fn run(raw: &str, agent: &str, event: &str) -> (Value, Event) {
         let args = Args { agent: agent.into(), event: event.into() };
         let ev = prepare(raw.as_bytes(), &args, &|_| None, "/home/me/here").expect("forwarded");
@@ -506,6 +554,17 @@ mod tests {
         let args = Args { agent: "codex".into(), event: String::new() };
         let raw = br#"{"hook_event_name":"PermissionRequest","tool_name":"Bash"}"#;
         assert!(prepare(raw, &args, &|_| None, "").is_none());
+    }
+
+    #[test]
+    fn antigravity_only_finishes_when_idle_and_preserves_errors_and_cancellations() {
+        let args = Args { agent: "antigravity".into(), event: "Stop".into() };
+        assert!(prepare(br#"{"hook_event_name":"Stop","fullyIdle":false}"#, &args, &|_| None, "/p").is_none());
+        for (reason, expected) in [("ERROR", "StopFailure"), ("USER_CANCELED", "Interrupt")] {
+            let raw = serde_json::json!({"hook_event_name":"Stop","fullyIdle":true,"terminationReason":reason}).to_string();
+            let event = prepare(raw.as_bytes(), &args, &|_| None, "/p").unwrap();
+            assert_eq!(event.name, expected);
+        }
     }
 
     #[test]
@@ -572,6 +631,8 @@ mod tests {
         assert!(v.get("nubo_agent").is_none());
         assert_eq!(v["cwd"], "/p");
         assert_eq!(v["tool_name"], "Bash");
+        let (v, _) = run(r#"{"hook_event_name":"PreToolUse","nubo_console":{"hwnd":123,"pid":456}}"#, "", "PreToolUse");
+        assert!(v.get("nubo_console").is_none(), "stdin cannot choose an arbitrary window");
     }
 
     #[test]

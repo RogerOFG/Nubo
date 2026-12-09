@@ -1,5 +1,4 @@
-// Synced lyrics for the Spotify pill (src-tauri/src/lyrics.rs fetches them from
-// LRCLIB as LRC text). Off unless Settings → Spotify lyrics is on.
+// Synced lyrics for the Spotify pill, fetched by src-tauri/src/lyrics.rs.
 //
 // This file holds the pure rules (parsing, which line is current) and the
 // page's copy of the current track's lyrics.
@@ -8,7 +7,7 @@ import { Bridge } from "./bridge";
 import { Spotify, isAd, spotifyPosition, type SpotifyTrack } from "./spotify";
 import { State } from "./state";
 
-/** How far ahead of the song the lines run, so they can be read before they are sung. */
+export const LYRIC_TIMING_LIMIT = 15;
 export const LYRICS_LEAD_SECONDS = 1;
 
 export interface LyricLine {
@@ -16,6 +15,11 @@ export interface LyricLine {
   time: number;
   text: string;
 }
+
+const providers = ["lrclib", "lrcRed", "unison"] as const;
+export type LyricProvider = (typeof providers)[number];
+export interface LyricCredit { name: string; url: string }
+export interface TimedLyrics { format: "lrc" | "ttml"; text: string; credits: LyricCredit[] }
 
 /**
  * LRC text → lines in time order. `[mm:ss.xx] words`; a line may carry several
@@ -32,6 +36,40 @@ export function parseLrc(raw: string): LyricLine[] {
       const frac = m[3] ? Number(`0.${m[3]}`) : 0;
       lines.push({ time: Number(m[1]) * 60 + Number(m[2]) + frac, text });
     }
+  }
+  return lines.sort((a, b) => a.time - b.time);
+}
+
+function ttmlTime(value: string | null): number {
+  if (value == null) return NaN;
+  const offset = /^(\d+(?:\.\d+)?)(ms|s)$/.exec(value);
+  if (offset) return Number(offset[1]) / (offset[2] === "ms" ? 1000 : 1);
+  if (!/^(?:(?:\d+:)?\d{1,2}:)?\d+(?:\.\d+)?$/.test(value)) return NaN;
+  return value.split(":").reduce((total, part) => total * 60 + Number(part), 0);
+}
+
+export function parseTtml(raw: string): LyricLine[] {
+  const doc = new DOMParser().parseFromString(raw, "application/xml");
+  if (doc.documentElement.localName !== "tt") return [];
+  const body = doc.getElementsByTagNameNS("*", "body")[0];
+  if (!body) return [];
+  const lines: LyricLine[] = [];
+  for (const paragraph of body.getElementsByTagNameNS("*", "p")) {
+    for (const span of paragraph.getElementsByTagNameNS("*", "span")) {
+      // Some providers include translations, romanizations and backing vocals
+      // inside the lead line. Render the lead text only.
+      const role = span.getAttributeNS("http://www.w3.org/ns/ttml#metadata", "role")
+        ?? span.getAttribute("ttm:role");
+      if (role?.startsWith("x-")) span.textContent = "";
+    }
+    const text = paragraph.textContent?.trim() ?? "";
+    let time = ttmlTime(paragraph.getAttribute("begin"));
+    if (!Number.isFinite(time)) {
+      const firstWord = Array.from(paragraph.getElementsByTagNameNS("*", "span"))
+        .find((span) => span.hasAttribute("begin") && span.textContent?.trim());
+      time = ttmlTime(firstWord?.getAttribute("begin") ?? null);
+    }
+    if (text && Number.isFinite(time)) lines.push({ time, text });
   }
   return lines.sort((a, b) => a.time - b.time);
 }
@@ -53,9 +91,9 @@ export function lineIndexAt(lines: readonly LyricLine[], position: number): numb
   return found;
 }
 
-/** The lines around `position` read `LYRICS_LEAD_SECONDS` early. */
-export function lyricWindow(lines: readonly LyricLine[], position: number) {
-  const i = lineIndexAt(lines, position + LYRICS_LEAD_SECONDS);
+/** Positive adjustments show lines earlier, negative adjustments later. */
+export function lyricWindow(lines: readonly LyricLine[], position: number, adjustment = 0) {
+  const i = lineIndexAt(lines, position + LYRICS_LEAD_SECONDS + adjustment);
   return {
     index: i,
     previous: i > 0 ? lines[i - 1].text : "",
@@ -119,15 +157,48 @@ export function lyricsLoading(): boolean {
 interface Loaded {
   key: string;
   status: "loading" | "ready" | "none";
-  lines: LyricLine[];
+  lyrics: ResolvedLyrics | null;
 }
 
+interface ResolvedLyrics { lines: LyricLine[]; credits: LyricCredit[] }
 let loaded: Loaded | null = null;
-const cache = new Map<string, LyricLine[] | null>();
+const cache = new Map<string, ResolvedLyrics>();
 const CACHE_MAX = 40;
 
 function trackKey(track: SpotifyTrack): string {
-  return `${track.id}|${track.title}|${track.artist}`;
+  return JSON.stringify([track.id, track.title, track.artist, track.album, Math.round(track.duration)]);
+}
+
+const timingByTrack = new Map<string, number>();
+
+export function lyricTiming(track: SpotifyTrack): number {
+  const key = `nubo.lyricsTiming:${trackKey(track)}`;
+  let value = timingByTrack.get(key);
+  if (value === undefined) {
+    try {
+      const stored = Number(localStorage.getItem(key));
+      value = Number.isFinite(stored) && Math.abs(stored) <= LYRIC_TIMING_LIMIT ? stored : 0;
+    } catch {
+      value = 0;
+    }
+    timingByTrack.set(key, value);
+  }
+  return value;
+}
+
+export function setLyricTiming(track: SpotifyTrack, seconds: number) {
+  if (!Number.isFinite(seconds)) return;
+  const value = Math.max(-LYRIC_TIMING_LIMIT, Math.min(LYRIC_TIMING_LIMIT, seconds));
+  if (lyricTiming(track) === value) return;
+  const key = `nubo.lyricsTiming:${trackKey(track)}`;
+  timingByTrack.set(key, value);
+  try {
+    if (value === 0) localStorage.removeItem(key);
+    else localStorage.setItem(key, String(value));
+  } catch {
+    /* The adjustment still applies for this run. */
+  }
+  State.notify();
 }
 
 /** The lyrics are on: the speech-bubble button of the Spotify card is its switch. */
@@ -136,48 +207,68 @@ export function lyricsEnabled(): boolean {
 }
 
 /** The current track's lines, once they have arrived (and the feature is on). */
-export function currentLyrics(): readonly LyricLine[] | null {
+function currentResult(): ResolvedLyrics | null {
   const track = Spotify.state.track;
   if (!lyricsEnabled() || !track || isAd(track) || !loaded) return null;
-  return loaded.key === trackKey(track) && loaded.status === "ready" ? loaded.lines : null;
+  return loaded.key === trackKey(track) && loaded.status === "ready" ? loaded.lyrics : null;
+}
+
+export function currentLyrics(): readonly LyricLine[] | null {
+  return currentResult()?.lines ?? null;
+}
+
+export function currentLyricCredits(): readonly LyricCredit[] | null {
+  return currentResult()?.credits ?? null;
 }
 
 /** The window of lines to show right now, or null when there is nothing to show. */
 export function currentLyricWindow(nowMs: number = Date.now()) {
+  const track = Spotify.state.track;
   const lines = currentLyrics();
-  if (!lines) return null;
-  return lyricWindow(lines, spotifyPosition(Spotify.state, nowMs));
+  if (!track || !lines) return null;
+  return lyricWindow(lines, spotifyPosition(Spotify.state, nowMs), lyricTiming(track));
 }
 
 /** Called whenever the player or the settings change: fetches the lyrics a new track needs. */
 export function syncLyrics() {
   const track = Spotify.state.track;
   if (!lyricsEnabled() || !track || isAd(track) || !track.title) {
-    if (loaded && !track) loaded = null;
+    loaded = null;
     return;
   }
   const key = trackKey(track);
   if (loaded?.key === key) return;
-  if (cache.has(key)) {
-    const lines = cache.get(key) ?? null;
-    loaded = { key, status: lines ? "ready" : "none", lines: lines ?? [] };
+  const lyrics = cache.get(key);
+  if (lyrics) {
+    loaded = { key, status: "ready", lyrics };
     State.notify();
     return;
   }
-  loaded = { key, status: "loading", lines: [] };
-  void Bridge.spotifyLyrics(track.title, track.artist, track.album, track.duration)
-    .then((raw) => {
-      const lines = raw ? parseLrc(raw) : [];
-      const usable = lines.some((l) => l.text) ? lines : null;
-      if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
-      cache.set(key, usable);
-      if (loaded?.key === key) {
-        loaded = { key, status: usable ? "ready" : "none", lines: usable ?? [] };
-        State.notify();
-      }
-    })
-    .catch(() => {
-      // A failed request is not remembered: the next track change tries again.
-      if (loaded?.key === key) loaded = { key, status: "none", lines: [] };
-    });
+  const request: Loaded = { key, status: "loading", lyrics: null };
+  loaded = request;
+  void loadLyrics(track, request);
+}
+
+async function loadLyrics(track: SpotifyTrack, request: Loaded) {
+  for (const provider of providers) {
+    if (loaded !== request || !lyricsEnabled()) return;
+    try {
+      const result = await Bridge.spotifyLyrics(provider, track.title, track.artist, track.album, track.duration);
+      if (loaded !== request || !lyricsEnabled()) return;
+      if (!result) continue;
+      const lines = result.format === "lrc" ? parseLrc(result.text) : result.format === "ttml" ? parseTtml(result.text) : [];
+      if (!lines.some((line) => line.text)) continue;
+      const lyrics = { lines, credits: result.credits };
+      if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!);
+      cache.set(request.key, lyrics);
+      loaded = { key: request.key, status: "ready", lyrics };
+      State.notify();
+      return;
+    } catch {
+      // A provider failure still allows the next provider to answer.
+    }
+  }
+  if (loaded !== request) return;
+  loaded = { key: request.key, status: "none", lyrics: null };
+  State.notify();
 }

@@ -12,6 +12,7 @@ import type { BotEmoteName, IslandViewName } from "../core/layout";
 import { cyclePill, islandKeyAction, navigate, pillByNumber, type IslandKeyAction } from "../core/shortcuts";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
+import { sessionTarget } from "../core/session-target";
 
 const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
 
@@ -89,13 +90,13 @@ export function runGlobalShortcut(host: ShortcutHost, action: string, resume: ()
     }
 
     // The Mac brings the terminal app forward; here it is the existing "Open
-    // terminal": the session's own window when it was found, else its folder
-    // in VS Code; the Claude app for a Claude Desktop session.
+    // terminal": the session's own window; the Claude app for a Claude Desktop session.
     case "jumpToTerminal": {
       const task = State.focusTask;
+      const target = sessionTarget(task, State.view, State.pendingApproval);
       if (task?.id === CLAUDE_DESKTOP_ID) void Bridge.openClaudeDesktop();
-      else if (task?.id === "agent_codex") void Bridge.openCodexDesktop(task.sessionId ?? null);
-      else void Bridge.openSession(task?.sessionId ?? null, task?.sessionCwd ?? null, task?.name ?? null);
+      else if (task?.id === "agent_codex") void Bridge.openCodexDesktop(target.sessionId);
+      else void Bridge.openSession(target.sessionId, target.path, target.projectName);
       if (State.mode === "expanded") host.collapse();
       break;
     }

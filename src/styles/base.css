@@ -273,14 +273,14 @@ body {
 }
 
 /* Five bars dancing, in place of a line when the song has no lyrics. */
-#island-lyric .t.eq {
+.lyric-meter.eq {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   height: 18px;
 }
 
-#island-lyric .t.eq i {
+.lyric-meter.eq i {
   width: 3px;
   height: 17px;
   border-radius: 2px;
@@ -290,7 +290,7 @@ body {
 }
 
 /* Where Spotify's loudness cannot be read, the bars dance on their own. */
-#island-lyric .t.eq.fallback i {
+.lyric-meter.eq.fallback i {
   animation-name: eq-bounce;
   animation-duration: 0.85s;
   animation-timing-function: ease-in-out;
@@ -358,6 +358,88 @@ body {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
   transform: scale(1.1);
+}
+
+.np-lyrics-timing {
+  position: absolute;
+  inset-inline-end: 12px;
+  bottom: 9px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.np-lyrics-credits {
+  position: absolute;
+  inset-inline-start: 343px;
+  inset-inline-end: 124px;
+  bottom: 10px;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  font: 500 10px var(--font);
+}
+
+.dock-lateral .np-lyrics-credits {
+  inset-inline-start: 15px;
+}
+
+.np-lyrics-credits[hidden] { display: none; }
+
+.np-lyrics-credits a {
+  color: #b6bbc5;
+  text-decoration: underline;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-lyrics-timing[hidden],
+.np-lyrics-timing-controls[hidden] {
+  display: none;
+}
+
+.np-lyrics-timing-controls {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 16px;
+  background: #292c32;
+}
+
+.np-lyrics-timing button {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #cfd2d8;
+  font: 600 11px var(--font);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.np-lyrics-timing button.np-lyrics-timing-toggle {
+  background: #292c32;
+}
+
+.np-lyrics-timing button:hover:not(:disabled) {
+  background: #3a3e47;
+  color: #fff;
+}
+
+.np-lyrics-timing button.adjusted,
+.np-lyrics-timing button[aria-expanded="true"] {
+  color: #a7b6fa;
+}
+
+.np-lyrics-timing button:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .np-root.wide > .np-card {
@@ -565,6 +647,11 @@ body {
 
 .header-actions button.on {
   color: var(--ink);
+}
+
+.settings-button svg {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
 }
 
 #views {
@@ -1126,6 +1213,24 @@ body {
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+.question-text.codex-input-question {
+  display: block;
+  -webkit-line-clamp: unset;
+  max-height: 76px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  scrollbar-width: thin;
+  scrollbar-color: #55505f transparent;
+}
+
+.session-window-title { font-size: 14px; line-height: 1.35; }
+.session-window-choices { display: flex; flex-direction: column; gap: 6px; max-height: 112px; overflow-y: auto;
+  scrollbar-width: thin; scrollbar-color: #55505f transparent; }
+.session-window-choices:empty { display: none; }
+.session-window-choices .btn { min-height: 28px; flex-shrink: 0; justify-content: flex-start; max-width: 100%; }
+.session-window-choices .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .btn.off {
   opacity: 0.4;

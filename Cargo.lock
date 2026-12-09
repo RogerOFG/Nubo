@@ -2895,7 +2895,7 @@ dependencies = [
 
 [[package]]
 name = "nubo"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "arboard",
  "chrono",
@@ -2934,7 +2934,7 @@ dependencies = [
 
 [[package]]
 name = "nubo-hook"
-version = "0.5.16"
+version = "0.5.17"
 dependencies = [
  "libc",
  "serde_json",

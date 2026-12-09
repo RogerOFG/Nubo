@@ -18,10 +18,11 @@ import {
 import { createMiniBot } from "../nubo/minibots";
 import { pillDefinition } from "../core/pills";
 import {
-  LYRICS_LEAD_SECONDS, currentLyrics, lineIndexAt, lyricsBacked, lyricsLoading, lyricsView, setLyricsBack, setLyricsView,
+  LYRIC_TIMING_LIMIT, currentLyricCredits, currentLyrics, lyricTiming, lyricWindow, lyricsBacked, lyricsLoading, lyricsView,
+  setLyricTiming, setLyricsBack, setLyricsView,
   type LyricLine,
 } from "../core/lyrics";
-import { N_, t } from "../i18n/i18n";
+import { language, N_, t } from "../i18n/i18n";
 
 
 function lighter(hex: string, amount: number): string {
@@ -46,9 +47,15 @@ function seek(seconds: number) {
   const track = s.track;
   if (!s.running || !track || isAd(track)) return;
   const target = Math.min(Math.max(0, seconds), Math.max(0, track.duration - 1));
-  Spotify.state = { ...s, position: target, positionAt: Date.now() };
+  const pending = { ...s, position: target, positionAt: Date.now() };
+  Spotify.state = pending;
   State.notify();
-  void Bridge.spotifyControl("seek", target);
+  void Bridge.spotifyControl("seek", target).then((accepted) => {
+    if (accepted || Spotify.state !== pending) return;
+    Spotify.state = s;
+    State.notify();
+    void Bridge.spotifyRefresh();
+  });
 }
 
 function setFlag(which: "shuffle" | "repeat", on: boolean) {
@@ -289,10 +296,40 @@ export function buildSpotifyCard(): SpotifyCardHost {
   const lyTrack = h("div", { class: "track" });
   const lyNone = h("div", { class: "none" });
   const lyCol = h("div", { class: "np-lyrics-col" }, lyTrack, lyNone);
+  const lyCredits = h("div", { class: "np-lyrics-credits" });
+  lyCredits.hidden = true;
+  let shownCredits: ReturnType<typeof currentLyricCredits> = null;
+  const timingToggle = h("button", {
+    type: "button", class: "np-lyrics-timing-toggle",
+    onclick: () => {
+      timingControls.hidden = !timingControls.hidden;
+      timingToggle.setAttribute("aria-expanded", String(!timingControls.hidden));
+    },
+  }, svg(ICONS.timer, 13));
+  function changeTiming(delta: number | null) {
+    const track = Spotify.state.track;
+    if (track && currentLyrics()) setLyricTiming(track, delta === null ? 0 : lyricTiming(track) + delta);
+  }
+  const later = h("button", { type: "button", text: "−", onclick: () => changeTiming(-0.5) });
+  const resetTiming = h("button", { type: "button", onclick: () => changeTiming(null) });
+  const earlier = h("button", { type: "button", text: "+", onclick: () => changeTiming(0.5) });
+  const timingControls = h("div", { class: "np-lyrics-timing-controls" }, later, resetTiming, earlier);
+  timingControls.hidden = true;
+  const timing = h("div", { class: "np-lyrics-timing", hidden: true }, timingControls, timingToggle);
+  timingToggle.setAttribute("aria-expanded", "false");
+  timing.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || timingControls.hidden) return;
+    event.stopPropagation();
+    timingControls.hidden = true;
+    timingToggle.setAttribute("aria-expanded", "false");
+    timingToggle.focus();
+  });
   let lyShown: readonly LyricLine[] | null = null;
   let lyEls: HTMLElement[] = [];
   let lyIndex = -2;
   let lyCenteredH = -1;
+  let lastAdjustment = 0;
+  let timingLanguage = "";
   const controls = h("div", { class: "np-controls" },
     lyricsBtn,
     h("div", { class: "grow" }),
@@ -378,22 +415,64 @@ export function buildSpotifyCard(): SpotifyCardHost {
     lyBack.title = t("Back");
     if (el.classList.contains("wide") !== wide) {
       el.classList.toggle("wide", wide);
-      if (wide) el.append(lyCol, lyBack);
+      if (wide) el.append(lyCol, lyBack, lyCredits, timing);
       else {
         lyCol.remove();
         lyBack.remove();
+        lyCredits.remove();
+        timing.remove();
+        timingControls.hidden = true;
+        timingToggle.setAttribute("aria-expanded", "false");
       }
     }
     if (!wide) return;
+    const credits = currentLyricCredits();
+    if (credits !== shownCredits) {
+      shownCredits = credits;
+      const links = (credits ?? []).map(({ name, url }) => h("a", {
+        href: url, text: name, title: name, onclick: (event: Event) => {
+          event.preventDefault();
+          void Bridge.openUrl(url);
+        },
+      }));
+      lyCredits.replaceChildren(...links);
+      lyCredits.hidden = links.length === 0;
+    }
     const lines = currentLyrics();
     if (!lines) {
+      timing.hidden = true;
+      timingControls.hidden = true;
+      timingToggle.setAttribute("aria-expanded", "false");
       lyShown = null;
       lyEls = [];
       lyIndex = -2;
       clear(lyTrack);
       lyNone.style.display = "";
-      lyNone.textContent = lyricsLoading() ? t("Loading lyrics…") : t("Lyrics not available");
+      const loading = lyricsLoading();
+      lyNone.textContent = loading ? t("Loading lyrics…") : t("Lyrics not available");
+      lyNone.setAttribute("aria-label", loading ? t("Loading lyrics…") : t("Lyrics not available"));
       return;
+    }
+    timing.hidden = false;
+    const adjustment = lyricTiming(track);
+    const adjustmentChanged = adjustment !== lastAdjustment;
+    lastAdjustment = adjustment;
+    const lang = language();
+    if (adjustmentChanged || lang !== timingLanguage) {
+      timingToggle.classList.toggle("adjusted", adjustment !== 0);
+      resetTiming.textContent = `${adjustment > 0 ? "+" : ""}${adjustment.toLocaleString(lang)} s`;
+      later.disabled = adjustment <= -LYRIC_TIMING_LIMIT;
+      earlier.disabled = adjustment >= LYRIC_TIMING_LIMIT;
+    }
+    if (lang !== timingLanguage) {
+      timingLanguage = lang;
+      for (const [button, label] of [
+        [timingToggle, t("Adjust lyric timing")], [later, t("Show lyrics later")], [earlier, t("Show lyrics earlier")],
+        [resetTiming, t("Reset lyric timing")],
+      ] as const) {
+        button.title = label;
+        button.setAttribute("aria-label", label);
+      }
     }
     lyNone.style.display = "none";
     if (lines !== lyShown) {
@@ -404,17 +483,18 @@ export function buildSpotifyCard(): SpotifyCardHost {
       lyTrack.append(...lyEls);
     }
     const pos = dragPosition ?? spotifyPosition(Spotify.state, Date.now());
-    const index = lineIndexAt(lines, pos + LYRICS_LEAD_SECONDS);
+    const { index } = lyricWindow(lines, pos, adjustment);
     if (index === lyIndex && lyCenteredH === lyCol.clientHeight && lyTrack.style.transform) return;
     for (let i = Math.max(0, lyIndex - 2); i <= Math.min(lyEls.length - 1, lyIndex + 2); i++) {
       lyEls[i]?.classList.remove("cur", "near");
     }
-    const first = lyIndex === -2;
+    const snap = adjustmentChanged || dragPosition !== undefined || lyIndex === -2 ||
+      index < lyIndex || index > lyIndex + 1;
     lyIndex = index;
     for (let i = Math.max(0, index - 2); i <= Math.min(lyEls.length - 1, index + 2); i++) {
       lyEls[i].classList.add(i === index ? "cur" : "near");
     }
-    centerLyrics(first);
+    centerLyrics(snap);
   }
 
   /**

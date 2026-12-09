@@ -1,0 +1,39 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Nubo — notificaciones</title><style>
+html,body{overflow:auto!important;height:auto!important;margin:0}body{padding:24px;background:#20202a!important}
+#preview{width:640px;padding:8px 10px 10px;background:#040405;border-radius:22px;box-sizing:border-box}
+#preview #header{margin:0}#preview .notifications-view{position:relative;opacity:1;transform:none;pointer-events:auto;height:252px}
+#preview.dock-lateral{width:352px}#preview.dock-lateral .notifications-view{height:365px}
+</style></head><body><div id="preview"></div><script type="module">
+import '../src/style.css';
+import {buildHeader} from '../src/views/views';
+import {buildNotifications} from '../src/views/notifications';
+import {Notices} from '../src/core/notifications';
+import {State} from '../src/core/state';
+import {Updates} from '../src/island/update';
+import {loadLanguage,setLanguage} from '../src/i18n/i18n';
+await loadLanguage('es');setLanguage('es');
+State.mode='expanded';State.view='notifications';
+State.settings.pillOutfits={agent_codex:'headphones',integration_claude:'crown',agent_antigravity:'beanie'};
+State.settings.pillColors={agent_codex:'#6ccb9b'};
+const side=new URLSearchParams(location.search).has('side');
+State.settings.islandDock.edge=side?'left':'top';
+Updates.status.latest={version:'0.5.17',headline:'Mejoras en notificaciones y rendimiento',pageUrl:'https://github.com/RogerOFG/Nubo'};
+const samples=new URLSearchParams(location.search).has('long') ? [
+ ...Array.from({length:8},(_,i)=>['agents','Claude Code',`Revisión ${i+1} completada`,'La revisión está lista. Puedes volver al proyecto para consultar los cambios y continuar con tu trabajo.','integration_claude']),
+ ...Array.from({length:4},(_,i)=>['agents','Codex',`Tarea ${i+1} finalizada`,'Se aplicaron los cambios del proyecto y las comprobaciones terminaron correctamente.','agent_codex']),
+ ['agents','Antigravity','Sesión finalizada','La página ya está lista para revisar.','agent_antigravity'],
+ ['reminders','Nubo','Reinicio de Claude','Recordatorio · 19:00 · Una vez'],
+] : [
+ ['agents','Codex','Sesión finalizada','Listo, ya está instalado y Nubo abierto.','agent_codex'],
+ ['agents','Codex','Revisión completada','Se aplicaron 3 cambios en el proyecto.','agent_codex'],
+ ['agents','Claude Code','Esperando tu respuesta','Claude está esperando tu próxima instrucción.','integration_claude'],
+ ['nubo','Nubo','Resumen semanal disponible','Tu resumen de la semana anterior ya está listo.'],
+ ['agents','Antigravity','Sesión finalizada','La página ya está lista para revisar.','agent_antigravity'],
+ ['reminders','Nubo','Reinicio de Claude','Recordatorio · 19:00 · Una vez'],
+];
+for(let i=samples.length-1;i>=0;i--){const [kind,source,title,detail,pill]=samples[i];Notices.add({key:'design-v2-'+i,kind,source,title,detail,pill,important:false},Date.now()-i*600000);}
+const actions={blip(){},setView(v){State.view=v;},collapse(){},setPinned(on){State.isPinned=on;State.notify();}};
+const header=buildHeader(actions),view=buildNotifications(actions);
+const root=document.querySelector('#preview');if(side)root.classList.add('dock-lateral');root.append(header.el,view.el);
+State.subscribe(()=>{header.sync();view.sync();});header.sync();view.sync();
+</script></body></html>

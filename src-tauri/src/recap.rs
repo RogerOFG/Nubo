@@ -10,6 +10,8 @@
 // 12-week rolling window and a hard cap on its length, and is written whole to
 // a temporary file then renamed over the old one, so a crash never leaves half
 // a file. Nothing in it ever leaves the machine.
+// Active turns are checkpointed after each work event. Session and file keys
+// are SHA-256 fingerprints so a restarted app can continue the same counters.
 //
 // Aggregation (weeks, top agent, busiest day…) happens in the island
 // (src/recap/summary.ts): it needs the user's time zone, which JavaScript has
@@ -117,11 +119,12 @@ struct History {
     turns: Vec<Turn>,
     decisions: Vec<Decision>,
     prefs: Prefs,
+    active: HashMap<String, Draft>,
 }
 
 impl Default for History {
     fn default() -> Self {
-        Self { schema_version: 1, turns: Vec::new(), decisions: Vec::new(), prefs: Prefs::default() }
+        Self { schema_version: 1, turns: Vec::new(), decisions: Vec::new(), prefs: Prefs::default(), active: HashMap::new() }
     }
 }
 
@@ -134,9 +137,9 @@ pub struct HistoryView {
     pub prefs: Prefs,
 }
 
-/// A turn in progress, in memory only. The paths are only there to count
-/// distinct files and are never written anywhere.
-#[derive(Debug)]
+/// An active turn. Only opaque file fingerprints are kept to count distinct files.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Draft {
     agent: String,
     project: String,
@@ -180,15 +183,23 @@ pub struct Recap {
 impl Recap {
     /// Reads `path`. A file that cannot be used is renamed aside, never lost.
     pub fn load(path: PathBuf, now: i64) -> Self {
-        let history = read_history(&path);
+        let mut history = read_history(&path);
+        let mut drafts = std::mem::take(&mut history.active);
+        if !history.prefs.enabled {
+            drafts.clear();
+        }
         let mut recap = Self {
             path,
             history,
-            drafts: HashMap::new(),
+            drafts,
             requests: HashMap::new(),
             last_saved: None,
         };
         recap.prune(now);
+        recap.close_stale(now);
+        while recap.drafts.len() > MAX_DRAFTS {
+            recap.close_oldest_draft();
+        }
         recap
     }
 
@@ -222,7 +233,7 @@ impl Recap {
                 let change = file_change(tool, input);
                 let draft = self.draft(&key, &agent, payload, now);
                 if let Some((path, added, removed)) = change {
-                    draft.paths.insert(path);
+                    draft.paths.insert(fingerprint(&path));
                     draft.lines_added = draft.lines_added.saturating_add(added);
                     draft.lines_removed = draft.lines_removed.saturating_add(removed);
                 }
@@ -237,6 +248,9 @@ impl Recap {
                 }
             }
             _ => {}
+        }
+        if matches!(event, "UserPromptSubmit" | "PreToolUse" | "PostToolUse") {
+            self.save();
         }
     }
 
@@ -362,7 +376,7 @@ impl Recap {
         }
         let previous = self.history.prefs.notification_day;
         self.history.prefs.notification_day = day;
-        if let Err(err) = write_history(&self.path, &self.history) {
+        if let Err(err) = self.write_snapshot() {
             self.history.prefs.notification_day = previous;
             return Err(err.to_string());
         }
@@ -404,9 +418,15 @@ impl Recap {
     }
 
     fn save(&self) {
-        if let Err(err) = write_history(&self.path, &self.history) {
+        if let Err(err) = self.write_snapshot() {
             note(format!("could not save the weekly recap history: {err}"));
         }
+    }
+
+    fn write_snapshot(&self) -> std::io::Result<()> {
+        let mut snapshot = self.history.clone();
+        snapshot.active = self.drafts.clone();
+        write_history(&self.path, &snapshot)
     }
 }
 
@@ -507,10 +527,15 @@ fn agent_id(payload: &Value) -> String {
 fn session_key(payload: &Value, agent: &str) -> String {
     let id = text(payload, "session_id");
     if id.is_empty() || id == "unknown" {
-        format!("{agent}+{}", text(payload, "cwd"))
+        fingerprint(&format!("{agent}+{}", text(payload, "cwd")))
     } else {
-        id.to_string()
+        fingerprint(&format!("{agent}+{id}"))
     }
+}
+
+fn fingerprint(value: &str) -> String {
+    ring::digest::digest(&ring::digest::SHA256, value.as_bytes())
+        .as_ref().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// The working folder's last component — the only part of a path ever kept.
@@ -734,7 +759,9 @@ pub fn record_decision(app: &AppHandle, request_id: &str, decision: &str) {
 
 #[tauri::command]
 pub fn recap_history(store: State<Store>, since: i64) -> HistoryView {
-    store.lock().view(since)
+    let mut recap = store.lock();
+    recap.close_stale(now());
+    recap.view(since)
 }
 
 #[tauri::command]
@@ -851,6 +878,54 @@ mod tests {
             assert!(!written.contains(secret), "{secret} must not be stored");
         }
         assert_eq!(on_disk(&file)["turns"][0]["project"], "nubo");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unfinished_turns_survive_restart_and_finish_once_without_private_text() {
+        let dir = scratch("resume-turn");
+        let file = dir.join("recap.json");
+        let mut r = Recap::load(file.clone(), T0);
+        let edit = event("PostToolUse", "private-session", json!({
+            "tool_name": "Write", "tool_input": { "file_path": "/private/file.rs", "content": "sensitive text" }
+        }));
+        r.observe(&event("UserPromptSubmit", "private-session", json!({"prompt": "private prompt"})), T0);
+        r.observe(&edit, T0 + 10);
+        let stored = std::fs::read_to_string(&file).unwrap();
+        for secret in ["private-session", "/private/file.rs", "sensitive text", "private prompt", "/home/me"] {
+            assert!(!stored.contains(secret), "{secret} appeared in the saved history");
+        }
+        drop(r);
+        let mut resumed = Recap::load(file.clone(), T0 + 20);
+        resumed.set_notification_day(2).unwrap();
+        drop(resumed);
+        let mut resumed = Recap::load(file.clone(), T0 + 30);
+        resumed.observe(&edit, T0 + 40);
+        resumed.observe(&event("Stop", "private-session", json!({})), T0 + 50);
+        resumed.observe(&event("Stop", "private-session", json!({})), T0 + 51);
+        let after = Recap::load(file.clone(), T0 + 60);
+        assert_eq!(after.view(0).turns.len(), 1);
+        assert_eq!(after.view(0).turns[0].files_changed, 1);
+        assert_eq!(after.view(0).turns[0].start, T0);
+        assert_eq!(after.view(0).turns[0].end, T0 + 50);
+        assert!(after.drafts.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recovered_turn_without_stop_counts_only_until_its_last_event() {
+        let dir = scratch("resume-stale");
+        let file = dir.join("recap.json");
+        let mut r = Recap::load(file.clone(), T0);
+        r.observe(&event("UserPromptSubmit", "s", json!({})), T0);
+        r.observe(&event("PreToolUse", "s", json!({"tool_name": "Bash"})), T0 + 30);
+        drop(r);
+        let restored = Recap::load(file.clone(), T0 + STALE_SECS + 60);
+        assert!(restored.drafts.is_empty());
+        assert_eq!(restored.view(0).turns[0].end, T0 + 30);
+        assert_eq!(restored.view(0).turns[0].commands_run, 1);
+        let again = Recap::load(file, T0 + STALE_SECS + 120);
+        assert_eq!(again.view(0).turns.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -10,6 +10,7 @@ import { h, clear } from "./dom";
 import { Bridge } from "../core/bridge";
 import { washRGBA } from "../core/layout";
 import { Recap } from "../recap/recap";
+import { Notices } from "../core/notifications";
 import { renderShareImage, toPngBlob, toPngDataUrl } from "../recap/share";
 import {
   dayKey, formatCount, formatDuration, weekRangeLabel, type WeeklySummary,
@@ -135,6 +136,7 @@ export function buildRecap(actions: ViewActions): ViewHost {
   }
 
   function showShare(s: WeeklySummary) {
+    Notices.acknowledge("recap");
     const thumb = h("canvas", { class: "recap-thumb" });
     const status = h("div", { class: "recap-status" });
     const sw = h("button", { class: Recap.prefs.hideProjects ? "switch on" : "switch" });

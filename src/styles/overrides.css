@@ -554,8 +554,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   position: relative;
 }
 
-.tab.task-reminder::after,
-#task-reminder-dot {
+.tab.task-reminder::after {
   content: "";
   position: absolute;
   z-index: 8;
@@ -683,7 +682,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   transform: translateX(-50%);
   padding-inline: 4px;
 }
-.dock-lateral #task-reminder-dot { top: 8px; right: 5px; }
 
 .dock-lateral #header {
   display: grid;
