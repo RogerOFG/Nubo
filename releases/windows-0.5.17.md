@@ -104,6 +104,7 @@ El MSIX para Microsoft Store se genera por separado y se envía manualmente desd
 
 ## Validación
 
+- Correcciones de dependencias: `serde_json` 1.0.156, `zstd` 0.13.4, `zstd-safe` 7.4.2 y `zstd-sys` 2.2.0. Se mantienen visibles los avisos restantes de la cadena ZIP de compilación de Sherpa; no se añaden excepciones a la auditoría. Los paquetes de Windows utilizan la biblioteca nativa precompilada y verificada.
 - Pruebas nativas de la aplicación: 669 aprobadas y 7 omitidas. Hook: 46 aprobadas. Clippy terminó correctamente, con advertencias existentes. Auditoría de JavaScript: cero vulnerabilidades.
 - Comprobación de TypeScript y compilación de la interfaz correctas.
 - Suite completa: 653 pruebas aprobadas y 7 omitidas, sin fallos, incluidos el adelanto de letras, las copias de configuración, el destino de cada tarjeta, el contenido del historial, las preguntas síncronas y asíncronas de Codex, la selección explícita del origen de una sesión, el reloj y el guardado de la hora elegida.
