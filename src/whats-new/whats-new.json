@@ -147,6 +147,81 @@
       ]
     },
     {
+      "version": "0.5.18",
+      "items": [
+        {
+          "icon": "checklist",
+          "title": {
+            "en": "Expanded Markdown notes",
+            "es": "Notas ampliadas con Markdown en vivo",
+            "zh-Hans": "扩展的实时 Markdown 笔记",
+            "hi": "विस्तारित लाइव मार्कडाउन नोट्स",
+            "ar": "ملاحظات Markdown موسّعة ومباشرة",
+            "fr": "Notes Markdown étendues en direct",
+            "bn": "বিস্তৃত লাইভ মার্কডাউন নোট",
+            "pt-BR": "Notas expandidas com Markdown ao vivo",
+            "ru": "Расширенные заметки с Markdown",
+            "id": "Catatan Markdown luas secara langsung",
+            "de": "Erweiterte Live-Markdown-Notizen",
+            "tr": "Genişletilmiş canlı Markdown notları",
+            "ko": "확장된 실시간 마크다운 메모",
+            "ja": "拡張ライブ Markdown メモ"
+          },
+          "detail": {
+            "en": "Expand notes full width with live formatting, checklists, zoom and an auto-hiding top bar.",
+            "es": "Amplía las notas a ancho completo con formato en vivo, checklists, zoom y menú superior auto-ocultable.",
+            "zh-Hans": "全宽展开笔记，支持实时格式、清单、缩放与自动隐藏顶栏。",
+            "hi": "लाइव फ़ॉर्मेटिंग, चेकलिस्ट, ज़ूम और ऑटो-हाइड टॉप बार के साथ नोट्स को पूरी चौड़ाई में फैलाएँ।",
+            "ar": "وسّع الملاحظات بعرض كامل مع تنسيق فوري وقوائم تحقق وتكبير وشريط علوي يختفي تلقائيًا.",
+            "fr": "Agrandis les notes en pleine largeur avec mise en forme en direct, checklists, zoom et barre supérieure auto-masquée.",
+            "bn": "লাইভ ফরম্যাটিং, চেকলিস্ট, জুম এবং অটো-হাইড টপ বারসহ সম্পূর্ণ প্রস্থে নোট বিস্তৃত করুন।",
+            "pt-BR": "Expanda notas em largura total com formatação ao vivo, checklists, zoom e barra superior auto-ocultável.",
+            "ru": "Разворачивайте заметки на всю ширину с живым форматированием, чек-листами, масштабом и скрываемой панелью.",
+            "id": "Perluas catatan penuh dengan format langsung, checklist, zoom, dan bilah atas tersembunyi otomatis.",
+            "de": "Notizen in voller Breite mit Live-Formatierung, Checklisten, Zoom und ausblendbarer Kopfleiste.",
+            "tr": "Canlı biçimlendirme, kontrol listeleri, yakınlaştırma ve otomatik gizlenen üst çubukla notları genişlet.",
+            "ko": "실시간 서식, 체크리스트, 확대/축소, 자동 숨김 상단 바와 함께 메모를 전체 너비로 확장하세요.",
+            "ja": "ライブ書式、チェックリスト、ズーム、自動非表示の上部バー付きでメモを全幅展開。"
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "en": "Uninterrupted editing & multi-monitor DPI",
+            "es": "Edición sin interrupciones y DPI multi-monitor",
+            "zh-Hans": "免打扰编辑与多屏 DPI 修复",
+            "hi": "निर्बाध संपादन और मल्टी-मॉनिटर DPI",
+            "ar": "تحرير دون مقاطعة ودعم DPI متعدد الشاشات",
+            "fr": "Édition sans interruption et DPI multi-écrans",
+            "bn": "নিরবচ্ছিন্ন সম্পাদনা ও মাল্টি-মনিটর DPI",
+            "pt-BR": "Edição sem interrupções e DPI multi-monitor",
+            "ru": "Редактирование без прерываний и DPI для нескольких экранов",
+            "id": "Pengeditan tanpa gangguan & DPI multi-monitor",
+            "de": "Ungestörtes Bearbeiten & Multi-Monitor-DPI",
+            "tr": "Kesintisiz düzenleme ve çoklu monitör DPI",
+            "ko": "방해 없는 편집 및 멀티 모니터 DPI",
+            "ja": "中断されない編集とマルチモニター DPI"
+          },
+          "detail": {
+            "en": "Agent alerts no longer close active notes, and Nubo starts at the right scale on secondary displays.",
+            "es": "Las alertas de agentes ya no cierran tus notas al escribir, y Nubo inicia a escala correcta en monitores secundarios.",
+            "zh-Hans": "代理提醒不再打断正在编辑的笔记，Nubo 在副屏启动时保持正确缩放。",
+            "hi": "एजेंट अलर्ट अब सक्रिय नोट्स बंद नहीं करते, और Nubo सेकेंडरी स्क्रीन पर सही स्केल से खुलता है।",
+            "ar": "لم تعد تنبيهات الوكلاء تغلق الملاحظات النشطة، ويبدأ Nubo بالحجم الصحيح على الشاشات الثانوية.",
+            "fr": "Les alertes d'agents ne ferment plus tes notes en cours, et Nubo démarre à la bonne échelle sur écrans secondaires.",
+            "bn": "এজেন্ট অ্যালার্ট আর সক্রিয় নোট বন্ধ করে না, এবং সেকেন্ডারি মনিটরে Nubo সঠিক স্কেলে চালু হয়।",
+            "pt-BR": "Alertas de agentes não fecham mais notas em edição, e o Nubo abre na escala certa em monitores secundários.",
+            "ru": "Уведомления агентов больше не закрывают заметку, а Nubo запускается в правильном масштабе на втором экране.",
+            "id": "Peringatan agen tidak lagi menutup catatan aktif, dan Nubo terbuka dengan skala tepat di layar kedua.",
+            "de": "Agenten-Hinweise schließen aktive Notizen nicht mehr, und Nubo startet auf Zweitmonitoren richtig skaliert.",
+            "tr": "Ajan uyarıları artık aktif notları kapatmaz ve Nubo ikincil ekranlarda doğru ölçekle açılır.",
+            "ko": "에이전트 알림이 작성 중인 메모를 닫지 않으며, 보조 모니터에서도 올바른 배율로 시작합니다.",
+            "ja": "エージェント通知で編集中のメモが閉じず、サブモニターでも正しい拡大率で起動します。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.5.17",
       "items": [
         {

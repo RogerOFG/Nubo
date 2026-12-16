@@ -731,9 +731,46 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .dock-lateral .overview[data-avatar="true"] .ticker { margin-inline-start: 72px; }
 .dock-lateral .overview .int-card { padding-bottom: 12px; }
 .dock-lateral .overview:not([data-avatar="true"]) .int-card { padding-inline-start: 12px; }
-.dock-lateral .tk-row { flex-direction: column; }
-.dock-lateral .tk-card { min-height: 0; }
-.dock-lateral .tk-card:first-child.editing { flex-basis: 154px; }
+.dock-lateral .tk-row {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr 1fr;
+}
+.dock-lateral .tk-card:first-child { transform-origin: top center; }
+.dock-lateral .tk-row:has(> .tk-card:first-child.editing) {
+  grid-template-rows: 170px 1fr;
+}
+.dock-lateral .tk-row:has(> .tk-notes-card.editing):not(.notes-expanded) {
+  grid-template-rows: 132px 1fr;
+}
+#root.dock-lateral[data-view="tasks"] #content.notes-focus #header {
+  height: 34px;
+  min-height: 34px;
+  padding-top: 0;
+  margin: 0 0 -34px;
+}
+.dock-lateral .tk-row.notes-expanded {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr 1fr;
+  gap: 0;
+}
+.dock-lateral .tk-row.notes-expanded > .tk-card:first-child {
+  padding-block: 0;
+  padding-inline: 12px;
+  border-color: transparent;
+  opacity: 0;
+  transform: translateY(-8px) scale(0.98);
+  pointer-events: none;
+}
+.dock-lateral .tk-row.notes-expanded .tk-note-bar {
+  flex-wrap: wrap;
+}
+.dock-lateral .tk-row.notes-expanded .tk-note-title {
+  flex: 1 1 100%;
+}
+.dock-lateral .tk-row.notes-expanded .tk-note-tools {
+  width: 100%;
+  flex-wrap: wrap;
+}
 .dock-lateral :is(.card .stack, .chat-body, .np-card, .shelf, .drop-body) {
   padding-inline: 12px;
 }

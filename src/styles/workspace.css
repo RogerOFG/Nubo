@@ -782,22 +782,69 @@
 /* ── Tasks and notes ────────────────────────────────────────────────────── */
 
 .tk-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  grid-template-rows: minmax(0, 1fr);
   gap: 10px;
   height: 100%;
+  overflow: hidden;
+  transition:
+    grid-template-columns 0.42s cubic-bezier(0.16, 1, 0.3, 1),
+    grid-template-rows 0.42s cubic-bezier(0.16, 1, 0.3, 1),
+    gap 0.42s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .tk-card {
-  flex: 1 1 0;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   padding: 10px 12px 10px;
   box-sizing: border-box;
+  overflow: hidden;
+  transition:
+    padding 0.42s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.28s ease,
+    transform 0.42s cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 0.28s ease;
 }
 
 .tk-card:first-child {
-  flex: 1.25 1 0;
+  transform-origin: left center;
+}
+
+.tk-row.notes-expanded {
+  grid-template-columns: 0fr 1fr;
+  gap: 0;
+}
+
+.tk-row.notes-expanded > .tk-card:first-child {
+  padding-inline: 0;
+  border-color: transparent;
+  opacity: 0;
+  transform: translateX(-10px) scale(0.98);
+  pointer-events: none;
+}
+
+.tk-notes-head {
+  overflow: hidden;
+  transition:
+    height 0.34s cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 0.22s ease;
+}
+
+.tk-row.notes-expanded .tk-notes-card.editing .tk-notes-head {
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tk-row.notes-expanded .tk-notes-card.editing .tk-note-editor {
+  margin-top: 0;
+}
+
+.tk-row.notes-expanded .tk-notes-card.editing .tk-note-footer {
+  display: none;
 }
 
 .tk-head {
@@ -835,7 +882,8 @@
   color: var(--green-2);
 }
 
-.tk-add {
+.tk-add,
+.tk-expand {
   width: 24px;
   height: 24px;
   padding: 0;
@@ -846,13 +894,24 @@
   background: rgba(255, 255, 255, 0.09);
   color: #d5d7db;
   cursor: default;
-  transition: background 0.12s, transform 0.2s cubic-bezier(0.3, 1.2, 0.4, 1);
+  transition: background 0.14s, color 0.14s, transform 0.2s cubic-bezier(0.3, 1.2, 0.4, 1);
 }
 
-.tk-add:hover {
+.tk-add:hover,
+.tk-expand:hover {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
   transform: scale(1.1);
+}
+
+.tk-expand.on {
+  background: rgba(185, 161, 237, 0.22);
+  color: #ece4ff;
+}
+
+.tk-expand.on:hover {
+  background: rgba(185, 161, 237, 0.34);
+  color: #fff;
 }
 
 .tk-list {
@@ -891,8 +950,10 @@
 .tk-note {
   flex-direction: column;
   align-items: flex-start;
-  gap: 0;
-  padding: 4px 9px;
+  gap: 1px;
+  padding: 5px 9px;
+  overflow: hidden;
+  flex-shrink: 0;
 }
 
 .tk-title {
@@ -1074,6 +1135,366 @@
   height: auto;
   resize: none;
   line-height: 15px;
+}
+
+.tk-note-editor {
+  gap: 6px;
+  transition: margin-top 0.34s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.tk-note-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.tk-note-title {
+  flex: 1 1 auto;
+  min-width: 80px;
+  font-weight: 600;
+}
+
+.tk-note-tools {
+  display: none;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+
+.tk-row.notes-expanded .tk-note-tools {
+  display: flex;
+}
+
+.tk-tool {
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 7px;
+  display: inline-grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.07);
+  color: #cfd2d8;
+  font: 600 11px var(--font);
+  cursor: default;
+  transition: background 0.14s, color 0.14s, opacity 0.14s, transform 0.16s cubic-bezier(0.3, 1.2, 0.4, 1);
+}
+
+.tk-tool:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  transform: translateY(-0.5px);
+}
+
+.tk-tool.on {
+  background: rgba(185, 161, 237, 0.28);
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(185, 161, 237, 0.52);
+}
+
+.tk-tool.on:hover:not(:disabled) {
+  background: rgba(185, 161, 237, 0.38);
+}
+
+.tk-tool:disabled {
+  opacity: 0.32;
+}
+
+.tk-tool-b {
+  font-weight: 800;
+}
+
+.tk-tool-i {
+  font-style: italic;
+  font-family: Georgia, serif;
+}
+
+.tk-tool-code {
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.tk-tool-zoom {
+  font-size: 10px;
+  letter-spacing: -0.02em;
+}
+
+.tk-tool-sep {
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: rgba(255, 255, 255, 0.12);
+  flex: 0 0 auto;
+}
+
+.tk-tool-save {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #0b0c0e;
+  font: 600 11px var(--font);
+  cursor: default;
+  transition: opacity 0.14s, transform 0.16s cubic-bezier(0.3, 1.2, 0.4, 1);
+}
+
+.tk-tool-save:hover {
+  opacity: 0.9;
+  transform: scale(1.03);
+}
+
+.tk-tool-danger {
+  color: #f4505e;
+  background: rgba(244, 80, 94, 0.12);
+}
+
+.tk-tool-danger:hover:not(:disabled) {
+  background: rgba(244, 80, 94, 0.24);
+  color: #ff7b86;
+}
+
+.tk-tool-collapse {
+  background: rgba(185, 161, 237, 0.2);
+  color: #ece4ff;
+}
+
+.tk-tool-collapse:hover:not(:disabled) {
+  background: rgba(185, 161, 237, 0.34);
+  color: #fff;
+}
+
+.tk-md-editor {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: auto;
+  padding: 7px 10px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  font-family: var(--font);
+  font-weight: 400;
+  font-size: var(--note-size, 12.5px);
+  line-height: 1.55;
+  color: #dcdfe6;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  transition: font-size 0.16s ease;
+}
+
+.tk-row.notes-expanded .tk-md-editor {
+  padding: 9px 12px;
+}
+
+.tk-md-editor::-webkit-scrollbar {
+  width: 4px;
+  height: 0;
+}
+
+.tk-md-editor::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.tk-md-editor::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+}
+
+.tk-md-editor::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.32);
+}
+
+.tk-md-editor[data-empty="true"]::before {
+  content: attr(data-placeholder);
+  position: absolute;
+  top: 7px;
+  left: 10px;
+  color: var(--dim-3);
+  pointer-events: none;
+}
+
+.tk-row.notes-expanded .tk-md-editor[data-empty="true"]::before {
+  top: 8px;
+  left: 12px;
+}
+
+.tk-md-editor .md-line {
+  min-height: 1.45em;
+  margin: 0;
+}
+
+.tk-md-editor .md-h1 {
+  font-size: 1.28em;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.35;
+  margin: 1px 0 3px;
+  letter-spacing: -0.01em;
+}
+
+.tk-md-editor .md-h2 {
+  font-size: 1.14em;
+  font-weight: 700;
+  color: #f1f2f4;
+  line-height: 1.35;
+  margin: 1px 0 2px;
+}
+
+.tk-md-editor .md-h3 {
+  font-size: 1.04em;
+  font-weight: 600;
+  color: #cfc3f7;
+  line-height: 1.35;
+  margin: 1px 0;
+}
+
+.tk-md-editor strong,
+.tk-md-editor b {
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.tk-md-editor em,
+.tk-md-editor i {
+  font-style: italic;
+  color: #e4def7;
+}
+
+.tk-md-editor del,
+.tk-md-editor s {
+  text-decoration: line-through;
+  color: var(--dim-3);
+}
+
+.tk-md-editor code {
+  font-family: var(--mono);
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.11);
+  color: #d8c8ff;
+}
+
+.tk-md-editor .md-bullet {
+  display: block;
+  position: relative;
+  padding-left: 14px;
+  font: inherit;
+  color: inherit;
+  flex: initial;
+  min-width: 0;
+}
+
+.tk-md-editor .md-bullet::before {
+  content: "•";
+  position: absolute;
+  left: 2px;
+  color: #b9a1ed;
+  font-weight: 700;
+}
+
+.tk-md-editor .md-ordered {
+  position: relative;
+  padding-left: 20px;
+}
+
+.tk-md-editor .md-ordered::before {
+  content: attr(data-md-num);
+  position: absolute;
+  left: 0;
+  color: var(--dim-2);
+  font-size: 0.9em;
+  font-variant-numeric: tabular-nums;
+}
+
+.tk-md-editor .md-check {
+  position: relative;
+  padding-left: 1.55em;
+}
+
+.tk-md-editor .md-check::before {
+  content: "";
+  position: absolute;
+  left: 0.08em;
+  top: 0.3em;
+  width: 0.92em;
+  height: 0.92em;
+  border-radius: 0.26em;
+  border: 1.4px solid rgba(255, 255, 255, 0.42);
+  background: transparent;
+  box-sizing: border-box;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.tk-md-editor .md-check[data-md-checked="true"] {
+  color: var(--dim-3);
+  text-decoration: line-through;
+}
+
+.tk-md-editor .md-check[data-md-checked="true"]::before {
+  background: #22c55e;
+  border-color: #22c55e;
+}
+
+.tk-md-editor .md-check[data-md-checked="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0.39em;
+  top: 0.46em;
+  width: 0.24em;
+  height: 0.48em;
+  border: solid #0b0c0e;
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(45deg);
+}
+
+.tk-md-editor .md-quote {
+  display: block;
+  padding-left: 9px;
+  border-left: 2px solid rgba(185, 161, 237, 0.55);
+  color: #b7bcc6;
+  font: inherit;
+  font-style: italic;
+}
+
+.tk-md-editor .md-quote i {
+  flex: initial;
+  background: transparent;
+}
+
+.tk-md-editor .md-hr {
+  position: relative;
+  height: 12px;
+  min-height: 12px;
+}
+
+.tk-md-editor .md-hr::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tk-row,
+  .tk-card,
+  .tk-notes-head,
+  .tk-note-editor,
+  .tk-md-editor,
+  .tk-expand,
+  .tk-tool {
+    transition: none;
+  }
 }
 
 .tk-btn {

@@ -558,7 +558,7 @@ export class Island {
   private wireFsm() {
     this.fsm.homeToPetitDelay = State.settings.autoCloseInterval;
     this.fsm.openOnHover = State.settings.openOnHover;
-    this.fsm.keepHomeOpen = () => this.dockMoving || State.view === "confused" || State.view === "tutorial" ||
+    this.fsm.keepHomeOpen = () => this.dockMoving || this.holdingOpen || State.view === "confused" || State.view === "tutorial" ||
       (State.view === "note" && !!State.sessionWindowPicker) ||
       alertNeedsResponse(State.view)
       || (State.view === "question" && !!State.focusTask?.inputQuestion && !State.focusTask.inputQuestion.acknowledged)
@@ -749,12 +749,22 @@ export class Island {
     if (view === "whatsNew") Notices.add({ key: `whatsNew/${Updates.status.current}`,
       kind: "updates", source: "Nubo", title: t("What's new"), detail: Updates.status.current,
       important: false, target: "whatsNew" });
+    // Never interrupt active task/note editing with background agent alerts.
+    if (
+      this.holdingOpen &&
+      State.mode === "expanded" &&
+      State.view === "tasks" &&
+      view !== "tasks" &&
+      view !== "alarm"
+    ) {
+      return;
+    }
     this.interruptDockMove();
     if (this.pinnedLyrics && (State.focusTask?.id !== SPOTIFY_ID ||
         ["approval", "question", "tasks", "finished", "error"].includes(view))) {
       this.resumeLyrics = true;
     }
-    this.fsm.pinned = State.isPinned;
+    this.fsm.pinned = State.isPinned || this.holdingOpen;
     this.fsm.forceHome();
     this.expand(view);
     Notices.present(view, State.focusId, State.pendingApproval?.requestId);
@@ -839,7 +849,7 @@ export class Island {
 
   /** An alert stopped waiting for an answer: let the island auto-close again. */
   dropPin() {
-    this.fsm.pinned = false;
+    this.fsm.pinned = this.holdingOpen;
     // The countdown the pin held back starts now, if the mouse is elsewhere.
     if (!this.wasInIsland) this.fsm.mouseLeft();
   }
@@ -854,7 +864,7 @@ export class Island {
   /** Ctrl+P: keep the open island from folding away, or let it fold again. */
   setPinned(on: boolean) {
     State.isPinned = on;
-    this.fsm.pinned = on;
+    this.fsm.pinned = on || this.holdingOpen;
     if (on) {
       // The countdown bar reads the state machine's deadline, cleared with it.
       this.fsm.cancelTimers();
@@ -1206,7 +1216,7 @@ export class Island {
         h = Math.max(116, Math.min(460, this.viewsEl.offsetTop + bodyHeight + gap + breathingRoom));
       } else if (State.view === "notifications") h = 420;
       else if (State.view === "alarm") h = 320;
-      else if (State.view === "tasks") h = 320;
+      else if (State.view === "tasks") h = 430;
       else if (State.view === "wardrobe") h = 182;
       else if (State.view === "prompt") h = 510;
       else if (State.view === "greeting") h = 150;

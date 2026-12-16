@@ -5,6 +5,46 @@
       "es":"Alarma","fr":"Alarme","de":"Alarm","pt-BR":"Alarme","ru":"Будильник","tr":"Alarm","id":"Alarm",
       "ja":"アラーム","ko":"알람","zh-Hans":"闹钟","hi":"अलार्म","bn":"অ্যালার্ম","ar":"منبّه"
     },
+    "Expand notes": {
+      "es":"Ampliar notas","fr":"Agrandir les notes","de":"Notizen vergrößern","pt-BR":"Ampliar notas","ru":"Развернуть заметки","tr":"Notları genişlet","id":"Perluas catatan",
+      "ja":"メモを拡大","ko":"메모 넓히기","zh-Hans":"展开笔记","hi":"नोट्स बड़ा करें","bn":"নোট বড় করুন","ar":"توسيع الملاحظات"
+    },
+    "Restore split view": {
+      "es":"Volver a vista dividida","fr":"Revenir à la vue partagée","de":"Geteilte Ansicht wiederherstellen","pt-BR":"Voltar à vista dividida","ru":"Вернуть разделённый вид","tr":"Bölünmüş görünüme dön","id":"Kembali ke tampilan terpisah",
+      "ja":"分割表示に戻す","ko":"분할 보기로 돌아가기","zh-Hans":"恢复分栏视图","hi":"विभाजित दृश्य पर लौटें","bn":"বিভক্ত দৃশ্যে ফিরুন","ar":"العودة إلى العرض المقسم"
+    },
+    "Bold": {
+      "es":"Negrita","fr":"Gras","de":"Fett","pt-BR":"Negrito","ru":"Жирный","tr":"Kalın","id":"Tebal",
+      "ja":"太字","ko":"굵게","zh-Hans":"粗体","hi":"बोल्ड","bn":"বোল্ড","ar":"عريض"
+    },
+    "Italic": {
+      "es":"Cursiva","fr":"Italique","de":"Kursiv","pt-BR":"Itálico","ru":"Курсив","tr":"İtalik","id":"Miring",
+      "ja":"斜体","ko":"기울임꼴","zh-Hans":"斜体","hi":"इटैलिक","bn":"ইটালিক","ar":"مائل"
+    },
+    "Heading": {
+      "es":"Encabezado","fr":"Titre","de":"Überschrift","pt-BR":"Título","ru":"Заголовок","tr":"Başlık","id":"Judul",
+      "ja":"見出し","ko":"제목","zh-Hans":"标题","hi":"शीर्षक","bn":"শিরোনাম","ar":"عنوان"
+    },
+    "Bullet list": {
+      "es":"Lista","fr":"Liste à puces","de":"Aufzählung","pt-BR":"Lista","ru":"Список","tr":"Liste","id":"Daftar",
+      "ja":"箇条書き","ko":"글머리 목록","zh-Hans":"项目符号","hi":"सूची","bn":"তালিকা","ar":"قائمة"
+    },
+    "Checklist": {
+      "es":"Lista de verificación","fr":"Liste de tâches","de":"Checkliste","pt-BR":"Checklist","ru":"Чек-лист","tr":"Kontrol listesi","id":"Daftar periksa",
+      "ja":"チェックリスト","ko":"체크리스트","zh-Hans":"待办清单","hi":"चेकलिस्ट","bn":"চেকলিস্ট","ar":"قائمة تحقق"
+    },
+    "Inline code": {
+      "es":"Código","fr":"Code","de":"Code","pt-BR":"Código","ru":"Код","tr":"Kod","id":"Kode",
+      "ja":"コード","ko":"코드","zh-Hans":"行内代码","hi":"कोड","bn":"কোড","ar":"كود"
+    },
+    "Zoom out": {
+      "es":"Reducir texto","fr":"Réduire le texte","de":"Text verkleinern","pt-BR":"Diminuir texto","ru":"Уменьшить текст","tr":"Metni küçült","id":"Perkecil teks",
+      "ja":"文字を小さく","ko":"글자 작게","zh-Hans":"缩小文字","hi":"टेक्स्ट छोटा करें","bn":"লেখা ছোট করুন","ar":"تصغير النص"
+    },
+    "Zoom in": {
+      "es":"Aumentar texto","fr":"Agrandir le texte","de":"Text vergrößern","pt-BR":"Aumentar texto","ru":"Увеличить текст","tr":"Metni büyüt","id":"Perbesar teks",
+      "ja":"文字を大きく","ko":"글자 크게","zh-Hans":"放大文字","hi":"टेक्स्ट बड़ा करें","bn":"লেখা বড় করুন","ar":"تكبير النص"
+    },
     "Mark as done": {
       "es":"Marcar como hecha","fr":"Marquer comme terminé","de":"Als erledigt markieren","pt-BR":"Marcar como concluída","ru":"Отметить выполненным",
       "tr":"Tamamlandı olarak işaretle","id":"Tandai selesai","ja":"完了にする","ko":"완료로 표시","zh-Hans":"标记为完成","hi":"पूरा चिह्नित करें","bn":"সম্পন্ন চিহ্নিত করুন","ar":"وضع علامة كمكتمل"

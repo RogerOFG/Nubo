@@ -11,10 +11,11 @@ import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { Notices } from "../core/notifications";
 import { buildTimePicker } from "./time-picker";
+import { createNoteEditor, stripMarkdownPreview } from "./note-editor";
 import {
   Todos, counts, dayOf, firstIntervalReminder, intervalMinutes, isDone, isOverdue, loadTodos, newId, pendingReminder, postponeReminder, saveTodos, tasksFor, type Note, type Task,
 } from "../core/todos";
-import { t, tl } from "../i18n/i18n";
+import { t, tl, type Msg } from "../i18n/i18n";
 import type { ViewActions, ViewHost } from "./views";
 
 const MAX_TITLE = 120;
@@ -67,37 +68,169 @@ export function buildTasks(actions: ViewActions): ViewHost {
   );
 
   // ── Notes card ──────────────────────────────────────────────────────────────
+  const expandNotes = h("button", { class: "tk-expand", "aria-pressed": "false", title: tl("Expand notes") }, svg(ICONS.expand, 12, { stroke: 2 }));
   const addNote = h("button", { class: "tk-add", title: tl("New note") }, svg(ICONS.plus, 11, { stroke: 2.4 }));
   const noteList = h("div", { class: "tk-list" });
-  const noteTitle = h("input", { class: "tk-input", type: "text", placeholder: tl("Title"), spellcheck: false }) as HTMLInputElement;
+  const noteTitle = h("input", { class: "tk-input tk-note-title", type: "text", placeholder: tl("Title"), spellcheck: false }) as HTMLInputElement;
   noteTitle.maxLength = MAX_TITLE;
-  const noteText = h("textarea", { class: "tk-input tk-text", placeholder: tl("Write your note…"), spellcheck: false }) as HTMLTextAreaElement;
-  noteText.maxLength = MAX_NOTE;
+  let syncToolStates: ((f: { strong: boolean; em: boolean; code: boolean; heading: boolean; bullet: boolean; check: boolean }) => void) | null = null;
+  const noteBody = createNoteEditor({
+    placeholder: t("Write your note…"),
+    maxLength: MAX_NOTE,
+    onSave: () => void saveNote(),
+    onEscape: () => closeNote(),
+    onFormatsChange: (f) => syncToolStates?.(f),
+  });
+
+  // Compact toolbar placed to the right of the title when notes are expanded.
+  const toolBtn = (label: string | Node, title: string | Msg, onClick: () => void, cls = "tk-tool") => {
+    const btn = typeof label === "string"
+      ? h("button", { class: cls, type: "button", title, text: label })
+      : h("button", { class: cls, type: "button", title }, label);
+    btn.addEventListener("mousedown", (e) => e.preventDefault());
+    btn.addEventListener("click", onClick);
+    return btn;
+  };
+  const ZOOM_STEPS = [10, 12.5, 15, 18, 22];
+  let zoomIndex = 1;
+  const applyZoom = () => {
+    const size = `${ZOOM_STEPS[zoomIndex]}px`;
+    noteBody.el.style.setProperty("--note-size", size);
+    noteBody.el.style.fontSize = size;
+    zoomOutBtn.disabled = zoomIndex <= 0;
+    zoomInBtn.disabled = zoomIndex >= ZOOM_STEPS.length - 1;
+  };
+  const boldBtn = toolBtn("B", tl("Bold"), () => noteBody.applyInline("strong"), "tk-tool tk-tool-b");
+  const italicBtn = toolBtn("I", tl("Italic"), () => noteBody.applyInline("em"), "tk-tool tk-tool-i");
+  const headingBtn = toolBtn("H", tl("Heading"), () => noteBody.toggleBlock("heading"));
+  const bulletBtn = toolBtn("•", tl("Bullet list"), () => noteBody.toggleBlock("bullet"));
+  const checkBtn = toolBtn("☐", tl("Checklist"), () => noteBody.toggleBlock("check"));
+  const codeBtn = toolBtn("<>", tl("Inline code"), () => noteBody.applyInline("code"), "tk-tool tk-tool-code");
+  const zoomOutBtn = toolBtn("A−", tl("Zoom out"), () => {
+    if (zoomIndex > 0) { zoomIndex--; applyZoom(); }
+  }, "tk-tool tk-tool-zoom");
+  const zoomInBtn = toolBtn("A+", tl("Zoom in"), () => {
+    if (zoomIndex < ZOOM_STEPS.length - 1) { zoomIndex++; applyZoom(); }
+  }, "tk-tool tk-tool-zoom");
+  const barSave = h("button", { class: "tk-tool-save", type: "button", text: tl("Save") });
+  const barCollapse = h("button", { class: "tk-tool tk-tool-collapse", type: "button", title: tl("Restore split view") }, svg(ICONS.collapse, 12, { stroke: 2 }));
+  syncToolStates = (f) => {
+    boldBtn.classList.toggle("on", f.strong);
+    italicBtn.classList.toggle("on", f.em);
+    headingBtn.classList.toggle("on", f.heading);
+    bulletBtn.classList.toggle("on", f.bullet);
+    checkBtn.classList.toggle("on", f.check);
+    codeBtn.classList.toggle("on", f.code);
+  };
+  applyZoom();
+
+  const noteTools = h(
+    "div",
+    { class: "tk-note-tools" },
+    boldBtn, italicBtn, headingBtn, bulletBtn, checkBtn, codeBtn,
+    h("span", { class: "tk-tool-sep" }),
+    zoomOutBtn, zoomInBtn,
+    h("span", { class: "tk-tool-sep" }),
+    barSave, barCollapse,
+  );
+  const noteBar = h("div", { class: "tk-note-bar" }, noteTitle, noteTools);
+
   const noteSave = h("button", { class: "tk-btn primary", text: tl("Save") });
   const noteCancel = h("button", { class: "tk-btn", text: tl("Cancel") });
   const noteDelete = h("button", { class: "tk-btn danger", text: tl("Delete") });
   const noteEditor = h(
     "div",
-    { class: "tk-editor" },
-    noteTitle,
-    noteText,
-    h("div", { class: "tk-editor-row" }, noteSave, noteCancel, noteDelete),
+    { class: "tk-editor tk-note-editor" },
+    noteBar,
+    noteBody.el,
+    h("div", { class: "tk-editor-row tk-note-footer" }, noteSave, noteCancel, noteDelete),
   );
   const noteCard = h(
     "div",
-    { class: "card tk-card" },
-    h("div", { class: "tk-head" }, h("b", { text: tl("Notes") }), h("div", { class: "grow" }), addNote),
+    { class: "card tk-card tk-notes-card" },
+    h("div", { class: "tk-head tk-notes-head" }, h("b", { text: tl("Notes") }), h("div", { class: "grow" }), expandNotes, addNote),
     noteList,
     noteEditor,
   );
 
-  const el = h("div", { class: "view" }, h("div", { class: "tk-row" }, taskCard, noteCard));
+  const rowEl = h("div", { class: "tk-row" }, taskCard, noteCard);
+  const el = h("div", { class: "view" }, rowEl);
 
   // ── State ───────────────────────────────────────────────────────────────────
   let editingTask: { id: string | null; shownTime: string } | null = null;
   let editingNote: { id: string | null } | null = null;
+  let notesExpanded = false;
+  let headerPeek = false;
+  let headerHideTimer: number | null = null;
+  let contentHost: HTMLElement | null = null;
   let loading = false;
   let timer: number | null = null;
+
+  function setHeaderPeek(on: boolean) {
+    if (headerHideTimer != null) {
+      window.clearTimeout(headerHideTimer);
+      headerHideTimer = null;
+    }
+    if (headerPeek === on) return;
+    headerPeek = on;
+    contentHost?.classList.toggle("notes-header-peek", on);
+  }
+
+  function onContentPointerMove(e: PointerEvent) {
+    if (!notesExpanded || State.view !== "tasks" || !contentHost) return;
+    const rect = contentHost.getBoundingClientRect();
+    const y = e.clientY - rect.top;
+    if (y <= 14) {
+      setHeaderPeek(true);
+    } else if (headerPeek && y > 46) {
+      if (headerHideTimer == null) {
+        headerHideTimer = window.setTimeout(() => {
+          headerHideTimer = null;
+          setHeaderPeek(false);
+        }, 180);
+      }
+    } else if (headerPeek && y <= 46 && headerHideTimer != null) {
+      window.clearTimeout(headerHideTimer);
+      headerHideTimer = null;
+    }
+  }
+
+  function onContentPointerLeave() {
+    if (!headerPeek) return;
+    if (headerHideTimer == null) {
+      headerHideTimer = window.setTimeout(() => {
+        headerHideTimer = null;
+        setHeaderPeek(false);
+      }, 180);
+    }
+  }
+
+  function syncFocusChrome() {
+    const host = el.closest?.("#content") as HTMLElement | null;
+    if (host && host !== contentHost) {
+      contentHost?.removeEventListener("pointermove", onContentPointerMove);
+      contentHost?.removeEventListener("pointerleave", onContentPointerLeave);
+      contentHost = host;
+      contentHost.addEventListener("pointermove", onContentPointerMove);
+      contentHost.addEventListener("pointerleave", onContentPointerLeave);
+    }
+    const active = notesExpanded && State.view === "tasks" && State.mode === "expanded";
+    contentHost?.classList.toggle("notes-focus", active);
+    if (!active) setHeaderPeek(false);
+  }
+
+  function setNotesExpanded(expanded: boolean) {
+    if (notesExpanded === expanded) return;
+    notesExpanded = expanded;
+    if (expanded && editingTask) closeTask();
+    rowEl.classList.toggle("notes-expanded", notesExpanded);
+    expandNotes.classList.toggle("on", notesExpanded);
+    expandNotes.setAttribute("aria-pressed", String(notesExpanded));
+    expandNotes.title = notesExpanded ? t("Restore split view") : t("Expand notes");
+    clear(expandNotes);
+    expandNotes.append(svg(notesExpanded ? ICONS.collapse : ICONS.expand, 12, { stroke: 2 }));
+    syncFocusChrome();
+  }
 
   const editing = () => editingTask != null || editingNote != null;
 
@@ -122,6 +255,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
   }
 
   function openTask(task: Task | null) {
+    if (notesExpanded) setNotesExpanded(false);
     closeNote(false);
     const interval = task ? intervalMinutes(task) : 0;
     const shownTime = task ? (interval ? task.time : reminderTime(task)) : "";
@@ -200,11 +334,12 @@ export function buildTasks(actions: ViewActions): ViewHost {
     closeTask(false);
     editingNote = { id: note?.id ?? null };
     noteTitle.value = note?.title ?? "";
-    noteText.value = note?.text ?? "";
+    noteBody.el.dataset.placeholder = t("Write your note…");
+    noteBody.setValue(note?.text ?? "");
     noteDelete.style.display = note ? "" : "none";
     render();
     keyboard();
-    window.setTimeout(() => (note ? noteText : noteTitle).focus(), 80);
+    window.setTimeout(() => (note ? noteBody.focus(true) : noteTitle.focus()), 80);
   }
 
   function closeNote(release = true) {
@@ -216,12 +351,13 @@ export function buildTasks(actions: ViewActions): ViewHost {
 
   async function saveNote() {
     if (!editingNote) return;
-    if (noteTitle.value.trim() === "" && noteText.value.trim() === "") {
-      noteText.focus();
+    const text = noteBody.getValue();
+    if (noteTitle.value.trim() === "" && text.trim() === "") {
+      noteBody.focus(true);
       return;
     }
     const id = editingNote.id;
-    const entry: Note = { id: id ?? newId(), title: noteTitle.value.trim(), text: noteText.value };
+    const entry: Note = { id: id ?? newId(), title: noteTitle.value.trim(), text };
     const notes = id ? Todos.notes.map((x) => (x.id === id ? entry : x)) : [...Todos.notes, entry];
     if (await persist({ notes })) closeNote();
   }
@@ -287,7 +423,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
 
     clear(noteList);
     for (const note of Todos.notes) {
-      const first = note.text.replace(/\s+/g, " ").trim().slice(0, 80);
+      const first = stripMarkdownPreview(note.text);
       const row = h(
         "div",
         { class: "tk-note" },
@@ -317,6 +453,10 @@ export function buildTasks(actions: ViewActions): ViewHost {
     actions.blip();
     openNote(null);
   });
+  expandNotes.addEventListener("click", () => {
+    actions.blip();
+    setNotesExpanded(!notesExpanded);
+  });
   frequency.addEventListener("change", updateScheduleFields);
   intervalUnit.addEventListener("change", updateScheduleFields);
   taskSave.addEventListener("click", () => void saveTask());
@@ -328,10 +468,16 @@ export function buildTasks(actions: ViewActions): ViewHost {
   });
   noteSave.addEventListener("click", () => void saveNote());
   noteCancel.addEventListener("click", () => closeNote());
-  noteDelete.addEventListener("click", () => {
+  const deleteCurrentNote = () => {
     const id = editingNote?.id;
     if (!id) return;
     void persist({ notes: Todos.notes.filter((x) => x.id !== id) }).then((ok) => ok && closeNote());
+  };
+  noteDelete.addEventListener("click", deleteCurrentNote);
+  barSave.addEventListener("click", () => void saveNote());
+  barCollapse.addEventListener("click", () => {
+    actions.blip();
+    setNotesExpanded(false);
   });
   const keys = (e: Event) => {
     const key = (e as KeyboardEvent).key;
@@ -344,14 +490,20 @@ export function buildTasks(actions: ViewActions): ViewHost {
       void saveTask();
     } else if (key === "Enter" && e.target === noteTitle) {
       e.preventDefault();
-      noteText.focus();
-    } else if (key === "Enter" && (e as KeyboardEvent).ctrlKey && e.target === noteText) {
-      e.preventDefault();
-      void saveNote();
+      noteBody.focus(true);
     }
     e.stopPropagation(); // Escape closes the editor, not the island
   };
-  for (const input of [taskTitle, frequency, intervalAmount, intervalUnit, noteTitle, noteText]) input.addEventListener("keydown", keys);
+  for (const input of [taskTitle, frequency, intervalAmount, intervalUnit, noteTitle]) input.addEventListener("keydown", keys);
+
+  State.subscribe(() => {
+    syncFocusChrome();
+    if (State.view !== "tasks" && editing()) {
+      closeTask(false);
+      closeNote(false);
+      keyboard();
+    }
+  });
 
   render();
   return {
@@ -359,6 +511,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
     openNewTask: () => openTask(null),
     sync() {
       const shown = State.view === "tasks";
+      syncFocusChrome();
       // Leaving the tab with an editor open gives the keyboard back.
       if (!shown && editing()) {
         closeTask(false);

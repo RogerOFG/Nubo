@@ -101,4 +101,8 @@ export const ICONS = {
   folder: "M3 6.6a2 2 0 0 1 2-2h4.3l2 2.2H19a2 2 0 0 1 2 2v8.6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6.6z",
   // chevron.down (stroked)
   chevronDown: "M5.5 9 12 15.5 18.5 9",
+  // arrows.out.simple (stroked): expand notes to 100%
+  expand: "M14 4.5h5.5V10M19.5 4.5 13 11M10 19.5H4.5V14M4.5 19.5 11 13",
+  // arrows.in.simple (stroked): restore split view
+  collapse: "M19 5 13.5 10.5M18 10.5h-4.5V6M5 19l5.5-5.5M6 13.5h4.5V18",
 } as const;

@@ -32,10 +32,9 @@ async function main() {
 
   void Sound.preload();
 
-  // Before the island exists: its canvases size their bitmaps from the pixel
-  // ratio once, so the zoom correction has to land first. If zoom was adjusted,
-  // wait until the ratio updates (or up to 500ms) so nothing is sized against
-  // the stale value.
+  // Place on the assigned monitor first, then correct zoom before canvases size
+  // their bitmaps from devicePixelRatio.
+  await Bridge.reposition();
   const dprBefore = window.devicePixelRatio || 1;
   const zoomChanged = await Bridge.fitZoom(dprBefore);
   if (zoomChanged) {
@@ -111,13 +110,21 @@ async function main() {
 
   const checkZoom = async () => {
     const dpr = window.devicePixelRatio || 1;
-    await Bridge.fitZoom(dpr);
+    if (await Bridge.fitZoom(dpr)) {
+      island.ensureRunning();
+    }
   };
 
   await onEvent<DockFrame>("island-frame", (frame) => island.setDockFrame(frame));
   await onEvent<[IslandEdge, number] | null>("island-move-preview", (preview) => island.previewDock(preview));
   await onEvent<boolean>("island-move-end", (clicked) => island.finishDockMove(clicked, true));
-  void Bridge.reposition();
+  await Bridge.reposition();
+  await checkZoom();
+  // On multi-monitor Windows setups with different DPI scales, WebView2 updates
+  // RasterizationScale asynchronously after moving from the primary monitor to
+  // the assigned monitor. Re-check once it settles so zoom returns to 100%.
+  window.setTimeout(() => void checkZoom(), 350);
+  window.setTimeout(() => void checkZoom(), 1000);
 
   await onEvent<null>("screen-changed", async () => {
     await Bridge.reposition();
