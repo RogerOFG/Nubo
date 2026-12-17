@@ -1,6 +1,13 @@
 import type { AgentTask, ApprovalInfo } from "./state";
 import type { IslandViewName } from "./layout";
 
+/** A sole valid CLI host needs no chooser. Failure must remain a failure,
+ * rather than marking the originating notification read. */
+export async function openSingleSessionChoice(choices: readonly {id:string}[], open: (id:string)=>Promise<boolean|null>): Promise<boolean|null> {
+  if(choices.length!==1)return null;
+  try {return await open(choices[0].id)===true;}catch{return false;}
+}
+
 /** Resolve the source of the visible card, rather than a newer session on its pill. */
 export function sessionTarget(task: AgentTask | null | undefined, view: IslandViewName, pending: ApprovalInfo | null) {
   if (view === "finished" && task?.finishedOrigin) return { ...task.finishedOrigin };
@@ -16,3 +23,44 @@ export function sessionTarget(task: AgentTask | null | undefined, view: IslandVi
   }
   return { sessionId: task?.sessionId ?? null, path: task?.sessionCwd ?? null, projectName: task?.name ?? null };
 }
+
+// Only explicit choices become project defaults. Revalidate against the live
+// HWND:PID list on each fallback. A direct session match always wins first.
+export class ProjectWindows {
+  private readonly selected = new Map<string, string>();
+  private readonly folders = new Map<string, string>();
+
+  private put(map: Map<string, string>, key: string, value: string) {
+    map.delete(key);
+    map.set(key, value);
+    if (map.size > 256) map.delete(map.keys().next().value!);
+  }
+
+  observe(agent: string, session: string, cwd: string) {
+    if (!agent || !session || !cwd) return;
+    const path = cwd.replaceAll("\\", "/");
+    if (!/^(?:[a-z]:\/|\/)/i.test(path)) return;
+    this.put(this.folders, JSON.stringify([agent, session]), path.replace(/\/+$/, "").toLowerCase());
+  }
+
+  key(agent: string | undefined, session: string | null) {
+    const folder = this.folders.get(JSON.stringify([agent, session]));
+    return folder ? JSON.stringify([agent, folder]) : null;
+  }
+
+  remember(key: string | null, id: string) {
+    if (key) this.put(this.selected, key, id);
+  }
+
+  candidates<T extends { id: string }>(key: string | null, choices: T[]): T[] {
+    if (!key) return choices;
+    const id = this.selected.get(key);
+    if (!id) return choices;
+    const live = choices.find(choice => choice.id === id);
+    if (live) return [live];
+    this.selected.delete(key);
+    return choices;
+  }
+}
+
+export const projectWindows = new ProjectWindows();

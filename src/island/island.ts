@@ -1,4 +1,5 @@
 import { CompactLyricLabel } from "./compact-lyric-label";
+import { FrameRecovery, uiFailureLocation } from "../core/ui-diagnostics";
 import { Notices } from "../core/notifications";
 import { Tutorial, type TutorialDestination } from "./tutorial";
 // The island: DOM shell, sizing animation, Nubo placement, mouse handling.
@@ -21,7 +22,7 @@ import { dockAnchor, dockRect, lateralEdge, type DockFrame, type IslandEdge } fr
 import { HOST_OS } from "../core/pills";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
-import { sessionTarget } from "../core/session-target";
+import { sessionTarget, openSingleSessionChoice, projectWindows } from "../core/session-target";
 import { hasPendingReminders } from "../core/todos";
 import { pendingAlarms } from "../core/alarms";
 import { buildCompactAlarm } from "../views/alarm";
@@ -86,6 +87,51 @@ const SIDE_PANEL_H = 650;
 const modeOrder = (m: IslandMode) => (m === "hidden" ? 0 : m === "compact" ? 1 : 2);
 
 export class Island {
+  private completionChip: HTMLElement | null = null;
+  private completionTimer: number | undefined;
+  showCompactCompletion(agentId: string, text: string, noticeId: string, snapshot?: NonNullable<typeof State.focusTask>) {
+    if (State.pendingApproval || hasPendingReminders() || State.mode === "expanded") return;
+    this.completionChip?.remove();
+    window.clearTimeout(this.completionTimer);
+    const task = snapshot ?? State.tasks.find((t) => t.id === agentId);
+    State.setFocus(agentId);
+    const clear = () => {
+      window.clearTimeout(this.completionTimer);
+      chip.remove();
+      if (this.completionChip !== chip) return;
+      this.completionChip = null;
+      State.compactNotice = false;
+      State.notify();
+    };
+    const chip = h(
+      "button",
+      {
+        class: "compact-completion",
+        type: "button",
+        title: text,
+        onmousedown: (event: Event) => event.stopPropagation(),
+        onclick: (event: Event) => {
+          event.stopPropagation();
+          clear();
+          State.setFocus(agentId);
+          if (task) State.completionCard = { id: noticeId, task };
+          this.alert(task ? "finished" : "notifications");
+          if (task) Notices.present("finished", agentId, undefined, noticeId);
+          Notices.markRead(noticeId);
+        },
+      },
+      h("span", { class: "completion-check", text: "✓" }),
+      h("strong", { text: task?.name ?? "Nubo" }),
+      h("span", { class: "completion-preview", text }),
+    );
+    this.completionChip = chip;
+    State.compactNotice = true;
+    if (task && /^#[0-9a-f]{6}$/i.test(task.color)) chip.style.setProperty("--completion-color", task.color);
+    this.islandEl.append(chip);
+    this.completionTimer = window.setTimeout(clear, 6000);
+    this.reveal();
+    State.notify();
+  }
   readonly fsm = new IslandStateMachine();
   /** Nubo on the desktop: his life cycle and the drag out of the island. */
   readonly desktop: DesktopLink;
@@ -226,7 +272,7 @@ export class Island {
       this.onGreetingDone?.();
     };
     // Lyrics showing: the compact island stays (see IslandStateMachine.keepCompact).
-    this.fsm.keepCompact = () => this.dockMoving || this.sideLyricsCompact() || hasPendingReminders()
+    this.fsm.keepCompact = () => State.compactNotice || this.dockMoving || this.sideLyricsCompact() || hasPendingReminders()
       || (State.spotifyPlaying && lyricsEnabled());
     State.subscribe(() => {
       this.dirty = true;
@@ -237,12 +283,17 @@ export class Island {
   /** The request has its answer: the card goes and the session carries on. */
   private closeApproval() {
     if (State.pendingApproval) Notices.acknowledgeRequest(State.pendingApproval.requestId);
-    State.endApproval();
+    const resumeRecap = State.endApproval();
     if (State.pendingApproval) {
       const view = State.pendingApproval.questions ? "question" : "approval";
       this.setView(view);
       Notices.present(view, State.focusId, State.pendingApproval.requestId);
       Sound.play(view);
+      return;
+    }
+    if (resumeRecap) {
+      this.fsm.pinned = false;
+      this.setView("recap");
       return;
     }
     if (this.restorePinnedLyrics()) return;
@@ -285,6 +336,7 @@ export class Island {
       openTerminal: () => {
         const task = State.focusTask;
         const target = sessionTarget(task, State.view, State.pendingApproval);
+        const projectKey = projectWindows.key(task?.id, target.sessionId);
         const view = State.view;
         const focus = State.focusId;
         const request = State.pendingApproval?.requestId;
@@ -302,10 +354,22 @@ export class Island {
         void opened.then(async (ok) => {
           if (ok) accepted();
           else if (State.view === view && State.focusId === focus) {
-            const choices = target.sessionId && task?.id !== "agent_codex" && task?.id !== "agent_antigravity"
+            const hosts = target.sessionId && task?.id !== CLAUDE_DESKTOP_ID && task?.id !== "agent_codex" && task?.id !== "agent_antigravity"
               ? await Bridge.sessionWindowChoices() : [];
             if (State.view !== view || State.focusId !== focus) return;
-            if (choices?.length && target.sessionId) {
+            const choices = projectWindows.candidates(projectKey, hosts ?? []);
+            if (choices.length && target.sessionId) {
+              const single = await openSingleSessionChoice(choices, (id) => Bridge.selectSessionWindow(target.sessionId!, id));
+              if (single !== null) {
+                if (single) accepted();
+                else if (State.view === view && State.focusId === focus) {
+                  State.noteMessage = t("Couldn't locate the source window. Open the agent's app or terminal to respond.");
+                  Sound.play("error");
+                  this.alert("note");
+                }
+                return;
+              }
+              if (State.view !== view || State.focusId !== focus) return;
               const picker = { choices, choose: async (id: string | null) => {
                 if (State.sessionWindowPicker !== picker || State.view !== "note") return;
                 if (id === null) {
@@ -314,6 +378,7 @@ export class Island {
                   return;
                 }
                 const selected = await Bridge.selectSessionWindow(target.sessionId!, id);
+                if (selected) projectWindows.remember(projectKey, id);
                 if (State.sessionWindowPicker !== picker || State.view !== "note") return;
                 if (selected) {
                   accepted();
@@ -615,6 +680,7 @@ export class Island {
     State.mode = mode;
     if (mode === "expanded") Sound.play("open");
     if (prev === "expanded") {
+      State.completionCard = null;
       Sound.play("close");
       // A folded card is still waiting: it keeps the island pinned.
       if (!State.pendingApproval) State.isPinned = false;
@@ -706,6 +772,7 @@ export class Island {
     if (alarm) this.alarmTimeout.show(alarm.id); else this.alarmTimeout.hide();
     if (view !== "note") State.sessionWindowPicker = null;
     const previous = State.view;
+    if (previous === "finished" && view !== previous) State.completionCard = null;
     if (view !== previous) Notices.finishPresentation();
     const wasAlert = this.fsm.alertHomeDelay() != null || this.fsm.keepHomeOpen();
     if (view === "wardrobe" && (State.view !== view || State.mode !== "expanded")) {
@@ -714,6 +781,7 @@ export class Island {
       State.selectWardrobePill(null);
     }
     State.view = view;
+    if (view === "recap") this.fsm.cancelTimers();
     Notices.present(view, State.focusId, State.pendingApproval?.requestId);
     // Replace the old card's timer even when the pointer never crossed the island.
     if (this.fsm.state === "home" && !this.wasInIsland &&
@@ -1238,6 +1306,7 @@ export class Island {
       const minis = others === 0 ? 0 : others === 1 ? 30 : 46;
       const plan = this.compactUsage() ? 57 : 0;
       if (hasPendingReminders()) w = 208 + minis;
+      else if (this.completionChip) w = 390 + minis;
       else if (this.compactLyrics()) w = this.lyricW || (minis ? 168 : 144);
       else w = (State.settings.showClock ? 188 : 68) + minis + plan;
     }
@@ -1803,13 +1872,27 @@ export class Island {
   // ── Frame loop ──────────────────────────────────────────────────────────────
 
   ensureRunning() {
-    if (this.running) return;
+    if (this.running || this.frameRecovery.waiting) return;
     this.running = true;
     this.lastFrame = performance.now();
     requestAnimationFrame(this.frame);
   }
 
+  private frameRecovery = new FrameRecovery();
   private frame = (nowMs: number) => {
+    try {
+      this.drawFrame(nowMs);
+      this.frameRecovery.succeeded();
+    } catch (error) {
+      this.running = false;
+      this.dirty = true;
+      if (this.frameRecovery.failed(() => this.ensureRunning())) {
+        void Bridge.log(`island frame failed: ${uiFailureLocation(error)}`);
+      }
+    }
+  };
+
+  private drawFrame = (nowMs: number) => {
     const dt = Math.min(0.05, (nowMs - this.lastFrame) / 1000);
     this.lastFrame = nowMs;
 
@@ -1912,7 +1995,7 @@ export class Island {
       p = { cx: this.width.value / 2, cy: hasPendingReminders()?24:this.height.value * center + 4, diameter: 22, opacity: 1 };
     }
     if (!this.lateral && State.mode === "compact") {
-      const hasCompanions = hasPendingReminders() || State.otherTasks.length > 0 || this.compactUsage() || State.settings.showClock || this.compactLyrics();
+      const hasCompanions = !!this.completionChip || hasPendingReminders() || State.otherTasks.length > 0 || this.compactUsage() || State.settings.showClock || this.compactLyrics();
       p.cx = hasCompanions ? 25 : this.width.value / 2;
     }
     const avatar = this.lateralAvatar();
@@ -2138,6 +2221,8 @@ export class Island {
     }
     this.showingPendingTasks = showingPendingTasks;
     this.compactAlarm.sync();
+    this.root.dataset.completion = String(!!this.completionChip && !pendingReminder && State.mode === "compact");
+    if (this.completionChip) this.completionChip.hidden = pendingReminder || State.mode !== "compact";
     this.root.dataset.alarm = String(pendingReminder);
     this.header.sync();
     const here = tabIndex(State.view);

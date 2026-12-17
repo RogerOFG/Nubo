@@ -9,9 +9,40 @@ const { Notices } = await import("../src/core/notifications.ts");
 const { buildNotifications } = await import("../src/views/notifications.ts");
 const { groupNotices } = await import("../src/views/notifications.ts");
 const { State } = await import("../src/core/state.ts");
+const { Bridge } = await import("../src/core/bridge.ts");
 const notice = (key, extra = {}) => ({ key, kind: "agents", source: "Codex", title: key, detail: "<script>untrusted</script>", important: false, ...extra });
-const reset = () => { for (const item of [...Notices.items]) Notices.remove(item.id); };
+const reset = () => { for (const item of [...Notices.items]) Notices.remove(item.id); State.settings={...State.settings,notificationFilter:"all",notificationUnread:false}; };
 const click = el => { for (const fn of el.listeners.get("click") ?? []) fn({}); };
+
+test("category and unread filters save together and restore after a settings reload",context=>{
+  reset();let saved;
+  context.mock.method(Bridge,'saveSettings',async settings=>{saved=JSON.stringify(settings)});
+  Notices.add(notice('agent-filter'));Notices.add(notice('reminder-filter',{kind:'reminders'}));
+  const view=buildNotifications({});view.sync();
+  const button=(host,name)=>host.el.find('.notice-filter').find(x=>x.textContent===name);
+  click(button(view,'Reminders'));click(button(view,'Unread'));
+  const restored=JSON.parse(saved);assert.equal(restored.notificationFilter,'reminders');assert.equal(restored.notificationUnread,true);
+  State.settings={...State.settings,notificationFilter:'all',notificationUnread:false};
+  const reopened=buildNotifications({});reopened.sync();
+  // Settings arrive after views are constructed during the real boot.
+  State.settings=restored;reopened.sync();
+  assert.equal(button(reopened,'Reminders').getAttribute('aria-pressed'),'true');
+  assert.equal(button(reopened,'Unread').getAttribute('aria-pressed'),'true');
+  assert.equal(reopened.el.find('.notice-row').length,1);
+  click(button(reopened,'All'));click(button(reopened,'Unread'));
+  assert.equal(JSON.parse(saved).notificationFilter,'all');assert.equal(JSON.parse(saved).notificationUnread,false);
+});
+
+test("notification category cards never inherit the canvas avatar class",()=>{
+  reset();
+  const kinds=['agents','reminders','updates','integrations','nubo'];
+  for(const kind of kinds)Notices.add(notice(`category-${kind}`,{kind,source:'Nubo',title:`Title ${kind}`,detail:`Detail ${kind}`}));
+  const view=buildNotifications({});view.sync();
+  assert.equal(view.el.find('.notice-group').length,5);
+  for(const canvas of view.el.find('canvas'))for(const kind of kinds)assert.equal(canvas.classList.contains(`notice-${kind}`),false,`${kind} collides with the avatar sizing rules`);
+  assert.equal(view.el.find('.notice-row').length,5);
+  assert.match(view.el.textContent,/Title nubo/);assert.match(view.el.textContent,/Detail nubo/);
+});
 
 test("history persists, deduplicates and retains the newest 200 entries in time order", () => {
   reset();

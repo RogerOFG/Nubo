@@ -15,6 +15,7 @@ const BEFORE: &str = "configuration.before-import.json";
 static RESTORED: AtomicBool = AtomicBool::new(false);
 static FAILED: AtomicBool = AtomicBool::new(false);
 const SETTINGS: &[&str] = &[
+    "notificationFilter", "notificationUnread",
     "soundEnabled", "soundVolume", "autoCloseInterval", "compactIdleSeconds",
     "closedOpacity", "openOnHover", "alertsFromAllPills", "absenceInterval",
     "activeIntegrations", "mainPill", "islandDock", "model", "showPlanInNotch",
@@ -76,6 +77,9 @@ fn merge(current: Value, picked: &Value, keys: &[&str]) -> Result<Value, String>
 }
 fn validate_settings(value: Value) -> Result<Settings, String> {
     let settings: Settings = serde_json::from_value(value).map_err(|_| "Invalid configuration.".to_string())?;
+    if !["all","agents","reminders","updates","integrations","nubo"].contains(&settings.notification_filter.as_str()) {
+        return Err("Invalid notification filter.".into());
+    }
     if !(0.0..=1.0).contains(&settings.sound_volume)
         || !(1.0..=120.0).contains(&settings.auto_close_interval)
         || !(1..=600).contains(&settings.compact_idle_seconds)

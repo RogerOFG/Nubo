@@ -417,6 +417,7 @@ pub async fn fit_webview_zoom(win: &WebviewWindow) -> bool {
                 controller.ZoomFactor(&mut zoom).ok()?;
             }
             let target = calculate_zoom_correction(zoom, scale, raster_scale * zoom)?;
+            crate::log::line(format!("island zoom correction: window={scale} raster={raster_scale} previous={zoom} target={target}"));
             unsafe { controller.SetZoomFactor(target).ok()?; }
             Some(true)
         };
@@ -689,6 +690,18 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
         // Remembered across wakes so a display change while hidden is noticed the
         // moment the island comes back.
         let mut last_screen = None;
+        #[cfg(windows)]
+        let mut last_order_check = std::time::Instant::now();
+        #[cfg(windows)]
+        let mut check_order = || {
+            if last_order_check.elapsed() < Duration::from_secs(3) || gate.is_moving() {
+                return;
+            }
+            last_order_check = std::time::Instant::now();
+            if let Some(win) = window(&app) {
+                platform::repair_island_order(&win);
+            }
+        };
         // Without a cursor to read (Linux) the loop only watches the display
         // layout, and twice a second is plenty for that: waking at 60 Hz just to
         // find no cursor costs CPU for nothing.
@@ -711,6 +724,8 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                     parked_ticks = parked_ticks.wrapping_add(1);
                     if parked_ticks % 4 == 0 {
                         watch_screen(&app, &mut last_screen);
+                        #[cfg(windows)]
+                        check_order();
                     }
                 }
             }
@@ -737,6 +752,8 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                 }
                 if ticks % screen_every == 0 {
                     watch_screen(&app, &mut last_screen);
+                    #[cfg(windows)]
+                    check_order();
                 }
 
                 let Some(win) = window(&app) else { continue };

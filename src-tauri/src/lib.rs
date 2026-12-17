@@ -120,6 +120,11 @@ fn save_settings(window: WebviewWindow, app: AppHandle, shared: State<Shared>, s
             island::WINDOW_LABEL => {
                 let mut allowed = current.clone();
                 allowed.sound_enabled = settings.sound_enabled;
+                if !["all","agents","reminders","updates","integrations","nubo"].contains(&settings.notification_filter.as_str()) {
+                    return Err("Invalid notification filter.".into());
+                }
+                allowed.notification_filter = settings.notification_filter;
+                allowed.notification_unread = settings.notification_unread;
                 allowed.sound_volume = settings.sound_volume;
                 allowed.auto_close_interval = settings.auto_close_interval;
                 allowed.active_integrations = settings.active_integrations;
@@ -434,6 +439,15 @@ fn session_window_choices(window: tauri::WebviewWindow) -> Vec<session_window::W
     return platform::session_window_choices();
     #[cfg(not(windows))]
     Vec::new()
+}
+
+#[tauri::command]
+async fn completion_in_foreground(window: tauri::WebviewWindow, session_id: String, agent: String) -> bool {
+    if window.label() != island::WINDOW_LABEL { return false; }
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(move || platform::completion_in_foreground(&session_id, &agent)).await.unwrap_or(false);
+    #[cfg(not(windows))]
+    { let _ = (session_id, agent); false }
 }
 
 #[tauri::command]
@@ -1157,6 +1171,7 @@ pub fn run() {
             open_in_vscode,
             open_session,
             session_window_choices,
+            completion_in_foreground,
             select_session_window,
             launch::launch_session,
             launch::pick_folder,

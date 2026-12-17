@@ -1,3 +1,6 @@
+import { enqueueAlert, occupied, reserveAlert } from "./alert-queue";
+import { hasPendingReminders } from "../core/todos";
+import { projectWindows } from "../core/session-target";
 // Hook events from Claude Code and every other agent → island state.
 // Port of HookServer.processEvent / processPermissionRequest from the macOS app.
 // Difference from macOS: no terminal filter. On Windows the hook fires from any
@@ -5,7 +8,7 @@
 // The relay has already mapped every agent's events and fields onto Claude
 // Code's (hook/src/normalize.rs), so one handler serves them all.
 
-import { Bridge, onEvent } from "../core/bridge";
+import { Bridge, IS_TAURI, onEvent } from "../core/bridge";
 import { buildFileDiff, fileName, makeDiffStep, toOneLine } from "../core/diff";
 import { Sound } from "../core/sound";
 import { State, type ApprovalInfo, type AskedQuestion } from "../core/state";
@@ -81,7 +84,7 @@ function dropQueued(match: (x: ApprovalInfo) => boolean): ApprovalInfo[] {
 /** Takes the approval or question card down and gives the island back. */
 export function dropPendingCard(island: Island): void {
   if (!State.pendingApproval) return;
-  State.endApproval();
+  const resumeRecap = State.endApproval();
   if (State.pendingApproval) {
     // The next request in line takes the card, the way a new one comes up.
     const view = State.pendingApproval.questions ? "question" : "approval";
@@ -92,7 +95,7 @@ export function dropPendingCard(island: Island): void {
   }
   island.dropPin();
   if (State.view === "approval" || State.view === "question") {
-    island.setView(State.defaultView());
+    island.setView(resumeRecap ? "recap" : State.defaultView());
   }
   State.notify();
 }
@@ -475,6 +478,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
   const agentId = validAgent ? `agent_${validAgent}` : workspaceId;
   const isExternalAgent = validAgent !== null;
   const sessionId = payload.session_id ?? "";
+  projectWindows.observe(agentId, sessionId, cwd);
   const isCodex = validAgent === "codex";
   if (name === "UserPromptSubmit" || name === "PreToolUse") completionKeys.delete(`${agentId}/${sessionId}`);
   // Release unsupported permission hooks before they can affect session state.
@@ -576,8 +580,11 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       title: t("Question"), detail: message, important: true, pill: agentId,
       request: `${isCodex ? "codex-question" : `agent-question/${agentId}`}/${id}`, view: "question" });
     Sound.play("question");
-    if (showsAlert(agentId, focused, true)) surface("question", true, notice.id);
-    else State.setPillBadge(agentId, "approval");
+    if (occupied()) State.setPillBadge(agentId, "approval");
+    enqueueAlert(() => {
+      if (task.inputQuestion?.id !== id || task.inputQuestion.acknowledged || !State.tasks.includes(task)) return;
+      if (showsAlert(agentId, State.focusId === agentId, true)) surface("question", true, notice.id);
+    });
   };
 
   const resolveQuestion = (id: string) => {
@@ -596,7 +603,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
    */
   const supersedeStop = () => {
     if (cancelStopTimer(agentId)) State.setPillBadge(agentId, null);
-    if (isCodex && State.mode === "expanded" && State.view === "finished" && State.focusId === agentId) {
+    if (isCodex && !State.completionCard && State.mode === "expanded" && State.view === "finished" && State.focusId === agentId) {
       island.setView("overview");
     }
   };
@@ -659,11 +666,11 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       // The field is `prompt`; reading `message` meant this step was always blank.
       const asked = promptStep(payload.prompt ?? payload.message ?? "");
       if (asked) State.appendStep(agentId, asked);
-      if (State.focusTask?.id === SPOTIFY_ID && !island.isLyricsPinned && !State.pendingApproval) {
+      if (State.focusTask?.id === SPOTIFY_ID && !island.isLyricsPinned && !occupied()) {
         State.setFocus(agentId);
       }
       // A new turn: the finished card would show the prompt as if it were the answer.
-      if (State.mode === "expanded" && State.view === "finished" && State.focusId === agentId) island.setView("overview");
+      if (!State.completionCard && State.mode === "expanded" && State.view === "finished" && State.focusId === agentId) island.setView("overview");
       surface("overview", false);
       break;
     }
@@ -747,7 +754,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         supersedeStop();
         State.updateTask(agentId, "question");
         State.appendStep(agentId, message);
-        if (State.focusTask?.id === SPOTIFY_ID && showsAlert(agentId, focused, true)) {
+        if (!occupied() && State.focusTask?.id === SPOTIFY_ID && showsAlert(agentId, focused, true)) {
           island.alert("overview");
         }
       }
@@ -767,6 +774,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         // record without reopening an accepted alert or making it unread again.
         if (message) {
           Notices.add({ ...prior, detail: message });
+            if (State.completionCard?.id === prior.id) State.completionCard.task.finalLine = toOneLine(message);
           const current = State.tasks.find((task) => task.id === agentId);
           if (current?.finishedOrigin?.sessionId === sessionId && current.state === "finished") {
             current.finalLine = toOneLine(message);
@@ -805,13 +813,48 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         if (t) t.finalLine = finalText;
       }
       Sound.play("finish");
-      // A card waiting for an answer is never covered by another alert.
-      if (!(finishedTask?.inputQuestion && !finishedTask.inputQuestion.acknowledged) && showsAlert(agentId, focused, isCodex && !pending)) {
-        if (isCodex) {
-          island.alert("finished");
-          Notices.present("finished", agentId, undefined, notice.id);
-        } else surface("finished", true, notice.id);
-      } else State.setPillBadge(agentId, finishedTask?.inputQuestion && !finishedTask.inputQuestion.acknowledged ? "approval" : "finished");
+      const asking = finishedTask?.inputQuestion && !finishedTask.inputQuestion.acknowledged;
+      const eligible = focused || agentId === focusBeforeAlert || agentId === State.focusBeforeApproval ||
+        State.settings.alertsFromAllPills || isCodex;
+      if (!asking && eligible && finishedTask) {
+        const snapshot = { ...finishedTask, steps: [...finishedTask.steps] };
+        const deliver = reserveAlert();
+        if (occupied()) State.setPillBadge(agentId, "finished");
+        const ready = (visible: boolean) => {
+          const current = State.tasks.find(task => task.id === agentId);
+          const stale = !current || (current.finishedOrigin === snapshot.finishedOrigin && current.state !== "finished");
+          deliver(() => {
+            const item = Notices.items.find(entry => entry.id === notice.id);
+            if (stale || !item || item.read) return;
+            snapshot.finalLine = toOneLine(item.detail) || finalText;
+            if (visible && State.mode !== "expanded" && !hasPendingReminders()) {
+              island.showCompactCompletion(agentId, snapshot.finalLine || t("Session finished"), notice.id, snapshot);
+              return;
+            }
+            showsAlert(agentId, State.focusId === agentId, true);
+            State.completionCard = { id: notice.id, task: snapshot };
+            if (isCodex) {
+              island.alert("finished");
+              Notices.present("finished", agentId, undefined, notice.id);
+            } else surface("finished", true, notice.id);
+          });
+        };
+        if (!IS_TAURI) ready(false);
+        else {
+          let timeout: number;
+          let timedOut = false, failed = false;
+          const fallback = new Promise<boolean>(resolve => {
+            timeout = window.setTimeout(() => { timedOut = true; resolve(false); }, 1200);
+          });
+          const lookup = Bridge.completionInForeground(sessionId, validAgent ?? "claude")
+            .catch(() => { failed = true; return false; });
+          void Promise.race([lookup, fallback]).then(visible => {
+            window.clearTimeout(timeout);
+            void Bridge.log(`completion foreground: agent=${validAgent??"claude"} visible=${visible===true} timeout=${timedOut} failed=${failed}`);
+            ready(visible === true);
+          });
+        }
+      } else State.setPillBadge(agentId, asking ? "approval" : "finished");
       cancelStopTimer(agentId);
       stopTimers.set(
         agentId,
@@ -821,7 +864,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
           // While the island is open the alert's card stays on its own pill, and the
           // pill you had comes back when it closes (island.ts), as on the Mac. An agent
           // pill about to go hands the front back now.
-          if ((isExternalAgent && !isCodex) || State.mode !== "expanded") restoreAlertFocus();
+          if (alertPill === agentId && ((isExternalAgent && !isCodex) || State.mode !== "expanded")) restoreAlertFocus();
           if (isExternalAgent && !isCodex) {
             State.removeTask(agentId);
           } else {
@@ -854,8 +897,13 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       supersedeStop();
       State.updateTask(agentId, "error");
       Sound.play("error");
-      if (showsAlert(agentId, focused)) surface("error", true, failure.id);
-      else State.setPillBadge(agentId, "error");
+      if (occupied()) State.setPillBadge(agentId, "error");
+      if (focused || State.settings.alertsFromAllPills || agentId === focusBeforeAlert) {
+        enqueueAlert(() => {
+          if (!Notices.items.some(item => item.id === failure.id && !item.read)) return;
+          if (showsAlert(agentId, State.focusId === agentId, true)) surface("error", true, failure.id);
+        });
+      } else State.setPillBadge(agentId, "error");
       break;
 
     case "SessionEnd":
@@ -933,10 +981,17 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       // taken over and the card would be lying.
       armRequestTimeout(island, requestId);
       Sound.play(view);
-      if (State.pendingApproval) {
+      if (occupied() && !(State.mode === "expanded" && State.view === "recap" && !State.pendingApproval)) {
         // Another card is up: this one waits in line, its pill badged, and the
         // card on screen stays as it is.
         State.approvalQueue.push(info);
+        if (!State.pendingApproval) enqueueAlert(() => {
+          if (State.approvalQueue[0] !== info) return;
+          State.approvalQueue.shift();
+          State.beginApproval(info);
+          State.updateTask(agentId, view);
+          island.alert(view);
+        });
         State.setPillBadge(agentId, "approval");
         if (requestId) void Bridge.approvalAck(requestId);
         break;

@@ -4,6 +4,7 @@
 // when nothing else waits there, then says so (`update_shown`), which starts
 // the day before the same question or version comes back.
 
+import { occupied, enqueueAlert } from "./alert-queue";
 import { Bridge, onEvent } from "../core/bridge";
 import type { BotEmoteName, IslandViewName } from "../core/layout";
 import { Sound } from "../core/sound";
@@ -53,7 +54,10 @@ class UpdateController {
   asking = false;
   private host: UpdateHost | null = null;
 
+  private deferred?: { offer: UpdateOffer; version?: string };
+
   async register(host: UpdateHost) {
+    this.deferred = undefined;
     this.host = host;
     const status = await Bridge.updateStatus();
     if (status) this.status = status;
@@ -97,16 +101,31 @@ class UpdateController {
     void Bridge.trayUpdateHint(on);
   }
 
-  offer(offer: UpdateOffer) {
+  offer(offer: UpdateOffer, deferred = false) {
     const host = this.host;
     if (!host) return;
+    if (offer !== "show" && !State.paused && occupied() &&
+        !(State.mode === "expanded" && State.view === "update")) {
+      const version = this.status.latest?.version;
+      if (offer === "announce" && !version) return;
+      if (this.deferred?.offer === offer && this.deferred.version === version) return;
+      const ticket = this.deferred = { offer, version };
+      enqueueAlert(() => {
+        if (this.deferred !== ticket) return;
+        this.deferred = undefined;
+        if (offer === "announce" ? this.status.latest?.version !== version : this.status.consent != null) return;
+        this.offer(offer, true);
+      });
+      return;
+    }
     const now = {
       paused: State.paused,
       pending: State.pendingApproval != null,
       mode: State.mode,
       view: State.view,
     };
-    if (!mayOffer(offer, now)) return;
+    if (!deferred && !mayOffer(offer, now)) return;
+    this.deferred = undefined;
     if (offer === "ask") {
       this.asking = true;
       void Bridge.updateShown("ask");

@@ -40,3 +40,21 @@ test("the adjustment is capped, resettable and isolated by recording", () => {
   setLyricTiming(track, 0);
   assert.equal(lyricTiming(track), 0);
 });
+
+
+test("enhanced LRC hides word timestamps while preserving line timing and words", () => {
+  const lines = parseLrc("[00:32.96]<00:32.96> I <00:33.16>need <00:33.39>a <00:33.69>break <00:34.65>\n[00:40.00][01:10.00]<00:40.000>Again\n[00:45.00]<00:45.00>");
+  assert.deepEqual(lines, [
+    { time: 32.96, text: "I need a break" },
+    { time: 40, text: "Again" },
+    { time: 45, text: "" },
+    { time: 70, text: "Again" },
+  ]);
+  assert.equal(lyricWindow(lines, 32).current, "I need a break");
+});
+
+test("LRC retains literal angle brackets and ignores unsynchronized plain text", () => {
+  assert.deepEqual(parseLrc("[00:01.00]You <3 me > anyone\nPlain lyrics"), [
+    { time: 1, text: "You <3 me > anyone" },
+  ]);
+});

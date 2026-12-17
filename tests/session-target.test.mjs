@@ -1,6 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sessionTarget } from "../src/core/session-target.ts";
+import { ProjectWindows, sessionTarget,openSingleSessionChoice } from "../src/core/session-target.ts";
+
+test("one valid host opens directly; multiple hosts never choose a window automatically",async()=>{
+ const opened=[];const open=async id=>{opened.push(id);return true};
+ assert.equal(await openSingleSessionChoice([{id:'warp'}],open),true);assert.deepEqual(opened,['warp']);
+ opened.length=0;
+ assert.equal(await openSingleSessionChoice([{id:'warp'},{id:'terminal'}],open),null);
+ assert.equal(await openSingleSessionChoice([],open),null);assert.deepEqual(opened,[]);
+});
+test("a sole window that closes or fails to open is not treated as success",async()=>{
+ const choices=[{id:'closed'}];
+ assert.equal(await openSingleSessionChoice(choices,async()=>false),false);
+ assert.equal(await openSingleSessionChoice(choices,async()=>null),false);
+ assert.equal(await openSingleSessionChoice(choices,async()=>{throw Error('closed')}),false);
+});
 
 test("a completion opens its original session after another session updates the pill", () => {
   const task = { id: "integration_claude", sessionId: "new", sessionCwd: "C:/new", name: "New project",
@@ -26,4 +40,21 @@ test("a Codex question opens its source chat after another chat updates the pill
   const task = { id: "agent_codex", name: "Codex", sessionId: "new-chat", sessionCwd: "C:/new",
     inputQuestion: { id: "q", message: "Which one?", sessionId: "question-chat", acknowledged: false } };
   assert.deepEqual(sessionTarget(task, "question", null), { sessionId: "question-chat", path: null, projectName: null });
+});
+
+test("an explicit choice follows the same agent and project across sessions only while live", () => {
+  const memory = new ProjectWindows();
+  const hosts = [{id:"20:42"}, {id:"10:31"}];
+  memory.observe("claude","first","C:/work/DIEPO");
+  memory.remember(memory.key("claude","first"), "10:31");
+  memory.observe("claude","second","c:\\work\\diepo\\");
+  const key = memory.key("claude","second");
+  assert.deepEqual(memory.candidates(key, hosts), [hosts[1]]);
+  for (const [agent, path] of [["claude","D:/other/DIEPO"],["amp","C:/work/DIEPO"],["claude",""]]) {
+    memory.observe(agent,"third"+path,path);
+    assert.deepEqual(memory.candidates(memory.key(agent,"third"+path),hosts),hosts);
+  }
+  const changed = [hosts[0],{id:"10:32"}];
+  assert.deepEqual(memory.candidates(key,changed),changed);
+  assert.deepEqual(memory.candidates(key,hosts),hosts);
 });

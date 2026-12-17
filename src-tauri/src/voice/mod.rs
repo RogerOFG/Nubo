@@ -77,8 +77,7 @@ pub fn sync(app: &AppHandle) {
             if let Some(r) = running.take() {
                 r.stop.store(true, Ordering::Relaxed);
             }
-            let dictation = crate::flow::get(app).is_some_and(|f| f.store.lock().unwrap().prefs.enabled);
-            if !dictation && !crate::notes::is_recording(app) {
+            if !pill::dictating(app) && !crate::notes::is_recording(app) {
                 speech::unload();
             }
             crate::log::line("voice: « OK Nubo » off");

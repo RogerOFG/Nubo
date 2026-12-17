@@ -115,6 +115,8 @@ export interface Settings {
   alertsFromAllPills: boolean;
   /** Date and time in the middle of the compact island. */
   showClock: boolean;
+  notificationFilter: string;
+  notificationUnread: boolean;
   /** What the closed island shows at the top of the screen (see core/closed.ts). */
   closedIsland: string;
   absenceInterval: number;
@@ -192,6 +194,8 @@ export const DEFAULT_SETTINGS: Settings = {
   openOnHover: false,
   alertsFromAllPills: false,
   showClock: false,
+  notificationFilter: "all",
+  notificationUnread: false,
   closedIsland: "nubo",
   absenceInterval: 180,
   activeIntegrations: [
@@ -266,6 +270,7 @@ class AppState {
   approvalQueue: ApprovalInfo[] = [];
   /** The pill that was in front when the card came up; it comes back after. */
   focusBeforeApproval: string | null = null;
+  private resumeRecap = false;
 
   integrations: Record<string, IntegrationInfo> = {};
 
@@ -341,7 +346,13 @@ class AppState {
     }
   }
 
+  compactNotice = false;
+  completionCard: { id: string; task: AgentTask } | null = null;
+
   get focusTask(): AgentTask | null {
+    if (this.mode === "expanded" && this.view === "finished" && this.completionCard) {
+      return this.completionCard.task;
+    }
     return this.tasks.find((t) => t.id === this.focusId) ?? this.tasks[0] ?? null;
   }
 
@@ -393,6 +404,7 @@ class AppState {
    * the pill that was there is remembered (HookServer.focusBeforeApproval).
    */
   beginApproval(info: ApprovalInfo) {
+    if (!this.pendingApproval && this.mode === "expanded" && this.view === "recap") this.resumeRecap = true;
     this.pendingApproval = info;
     this.isPinned = true;
     if (this.focusBeforeApproval == null) this.focusBeforeApproval = this.focusId;
@@ -405,7 +417,10 @@ class AppState {
    */
   endApproval() {
     const req = this.pendingApproval;
-    if (!req) return;
+    if (!req) return false;
+    const restore = this.resumeRecap && this.mode === "expanded" &&
+      (this.view === "approval" || this.view === "question" || this.view === "recap");
+    this.resumeRecap = restore && this.approvalQueue.length > 0;
     this.batch(() => {
       this.pendingApproval = null;
       this.isPinned = false;
@@ -427,6 +442,7 @@ class AppState {
       }
       this.notify();
     });
+    return restore && !this.pendingApproval;
   }
 
   updateTask(id: string, state: BotStateName) {

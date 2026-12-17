@@ -33,6 +33,7 @@ use ::windows::Win32::System::Registry::{RegGetValueW, HKEY_CLASSES_ROOT, RRF_RT
 use ::windows::Win32::System::SystemInformation::GetLocalTime;
 use ::windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken,
+    QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use ::windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -837,12 +838,52 @@ pub fn focus_session_console(session: &str) -> bool {
     actual == expected && bring_forward(raw)
 }
 
+/// Observe only; never raise a window to decide whether a completion is visible.
+pub fn completion_in_foreground(session: &str, agent: &str) -> bool {
+    // Fire-and-forget hooks can exit before their ancestry is sampled. Recover
+    // the authenticated live session without focusing or selecting any window.
+    if session_window::lookup(session).is_none() && session_window::window(session).is_none() {
+        if let Some((owners, warp)) = recover_session_owners(session) {
+            session_window::remember(session, owners, warp);
+        }
+    }
+    unsafe {
+        let foreground = GetForegroundWindow();
+        if foreground.0.is_null() { return false; }
+        let mut pid = 0;
+        GetWindowThreadProcessId(foreground, Some(&mut pid));
+        if let Some((hwnd, owner)) = session_window::window(session) {
+            if foreground.0 as isize == hwnd && pid == owner { return true; }
+        }
+        // A captured terminal owner is usable only when it has exactly one
+        // visible window. Multiple windows require the exact HWND above.
+        if session_window::window(session).is_none() {
+            if let Some(owners) = session_window::lookup(session) {
+                if owners.contains(&pid) {
+                    let windows: Vec<_> = top_windows().into_iter().map(|(hwnd,owner,_)|(hwnd,owner)).collect();
+                    if session_window::foreground_owner_matches(None,&owners,&windows,(foreground.0 as isize,pid)) { return true; }
+                }
+            }
+        }
+        crate::log::line(format!("completion window: session={session} foreground_pid={pid} owners={:?} exact={}", session_window::lookup(session), session_window::window(session).is_some()));
+        // Query just the foreground PID, rather than scanning all processes.
+        let Ok(process)=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,false,pid) else {return false};
+        let mut path=[0u16;32768];let mut size=path.len() as u32;
+        let ok=QueryFullProcessImageNameW(process,PROCESS_NAME_WIN32,PWSTR(path.as_mut_ptr()),&mut size).is_ok();
+        let _=CloseHandle(process);
+        if !ok {return false;}
+        let path=String::from_utf16_lossy(&path[..size as usize]);
+        let exe=path.rsplit(['\\','/']).next().unwrap_or("");
+        session_window::agent_host_matches(agent,exe)
+    }
+}
+
 /// A resumed CLI may predate Nubo's hooks or have changed host since the cached
 /// association. Recover its exact live process, not another session in the cwd.
-pub fn recover_session_window(session: &str, folder: &str) -> bool {
-    if !session_window::valid_session(session) { return false; }
+fn recover_session_owners(session: &str) -> Option<(Vec<u32>, bool)> {
+    if !session_window::valid_session(session) { return None; }
     let dir = super::home_dir().join(".claude").join("sessions");
-    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    let Ok(entries) = std::fs::read_dir(dir) else { return None };
     let procs = process_table();
     for entry in entries.take(256).flatten() {
         let path = entry.path();
@@ -855,11 +896,17 @@ pub fn recover_session_window(session: &str, folder: &str) -> bool {
         let ancestors = session_window::ancestors(&procs, pid);
         let (owners, warp) = session_window_context(&ancestors, false);
         if owners.is_empty() { continue; }
-        let opened = if warp { focus_warp_window(&owners, folder, "", true) }
-            else { focus_session_window(&owners, folder) };
-        if opened { session_window::remember(session, owners, warp); return true; }
+        return Some((owners, warp));
     }
-    false
+    None
+}
+
+pub fn recover_session_window(session: &str, folder: &str) -> bool {
+    let Some((owners, warp)) = recover_session_owners(session) else { return false };
+    let opened = if warp { focus_warp_window(&owners, folder, "", true) }
+        else { focus_session_window(&owners, folder) };
+    if opened { session_window::remember(session, owners, warp); }
+    opened
 }
 
 fn same_user_process(pid: u32) -> bool {
@@ -1301,4 +1348,132 @@ mod tests {
         drop(client);
         drop(server);
     }
+}
+
+// A cached TOPMOST style does not guarantee the actual stacking order.
+pub fn repair_island_order(win: &WebviewWindow) {
+    use ::windows::Win32::Foundation::RECT;
+    use ::windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use ::windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use ::windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowRect, SetWindowPos, GW_HWNDPREV, HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
+    };
+    fn visible_rect(h: HWND) -> Option<RECT> {
+        let mut rect = RECT::default();
+        let mut cloaked = 0u32;
+        unsafe {
+            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+                return None;
+            }
+            GetWindowRect(h, &mut rect).ok()?;
+            DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast(), 4).ok()?;
+        }
+        (cloaked == 0).then_some(rect)
+    }
+    let Some(hwnd) = hwnd_of(win) else { return };
+    let Some(island) = visible_rect(hwnd) else {
+        return;
+    };
+    if island.bottom - island.top <= 5 || island.right - island.left <= 5 {
+        return;
+    }
+    unsafe {
+        // Never raise over a foreground fullscreen app, even if another
+        // normal window is also above the island.
+        let foreground = GetForegroundWindow();
+        if let Some(r) = visible_rect(foreground) {
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let screen = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if GetMonitorInfoW(screen, &mut info).as_bool() {
+                let m = info.rcMonitor;
+                if r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+                {
+                    return;
+                }
+            }
+        }
+        let mut above = hwnd;
+        for _ in 0..48 {
+            let Ok(next) = GetWindow(above, GW_HWNDPREV) else {
+                break;
+            };
+            above = next;
+            let style = GetWindowLongPtrW(above, GWL_EXSTYLE) as u32;
+            if style & (WS_EX_TOPMOST | WS_EX_TRANSPARENT).0 != 0 {
+                continue;
+            }
+            let mut pid = 0;
+            GetWindowThreadProcessId(above, Some(&mut pid));
+            if pid == std::process::id() {
+                continue;
+            }
+            let Some(r) = visible_rect(above) else {
+                continue;
+            };
+            let mut monitor = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            let screen = MonitorFromWindow(above, MONITOR_DEFAULTTONEAREST);
+            if !GetMonitorInfoW(screen, &mut monitor).as_bool() {
+                continue;
+            }
+            let m = monitor.rcMonitor;
+            if !covers_island(&island, &r, &m) {
+                continue;
+            }
+            if SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_ASYNCWINDOWPOS | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+            )
+            .is_ok()
+            {
+                crate::log::line("island: requested stacking order repair");
+            }
+            break;
+        }
+    }
+}
+
+fn covers_island(
+    i: &::windows::Win32::Foundation::RECT,
+    r: &::windows::Win32::Foundation::RECT,
+    m: &::windows::Win32::Foundation::RECT,
+) -> bool {
+    let x = i.left + (i.right - i.left) / 2;
+    let y = i.top + (i.bottom - i.top) / 2;
+    (r.left..r.right).contains(&x)
+        && (r.top..r.bottom).contains(&y)
+        && !(r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom)
+}
+
+#[test]
+fn island_order_ignores_fullscreen_and_other_monitor() {
+    use ::windows::Win32::Foundation::RECT;
+    let rect = |left, top, right, bottom| RECT {
+        left,
+        top,
+        right,
+        bottom,
+    };
+    let island = rect(3160, 184, 3880, 504);
+    let monitor = rect(2560, 184, 4480, 1264);
+    assert!(covers_island(
+        &island,
+        &rect(2552, 176, 4488, 1224),
+        &monitor
+    ));
+    assert!(!covers_island(&island, &monitor, &monitor));
+    assert!(!covers_island(&island, &rect(0, 0, 2560, 1440), &monitor));
 }

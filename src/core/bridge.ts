@@ -288,6 +288,7 @@ export const Bridge = {
   openSession: (sessionId: string | null, path: string | null, projectName: string | null) =>
     call<boolean>("open_session", { sessionId, path, projectName }),
   sessionWindowChoices: () => call<{ id: string; label: string }[]>("session_window_choices"),
+  completionInForeground: (sessionId: string, agent: string) => call<boolean>("completion_in_foreground", { sessionId, agent }),
   selectSessionWindow: (sessionId: string, id: string) => call<boolean>("select_session_window", { sessionId, id }),
 
   /** The Claude desktop app, for the Claude Desktop pill (Windows only). */

@@ -4,7 +4,7 @@ import { Notices } from "../core/notifications";
 import { language, t } from "../i18n/i18n";
 import { State } from "../core/state";
 import type { IslandViewName } from "../core/layout";
-import { alertNeedsResponse } from "./fsm";
+import { enqueueAlert } from "./alert-queue";
 import { Todos, dueTasks, hasPendingReminders, intervalMinutes, loadTodos, markReminded, nextReminderTime, saveTodos } from "../core/todos";
 
 export function registerTodoReminders(island: { alert(view: IslandViewName): void; reveal(): void }) {
@@ -56,7 +56,7 @@ export function registerTodoReminders(island: { alert(view: IslandViewName): voi
       ? markReminded(task, now) : task);
     void saveTodos({ tasks: Todos.tasks, notes: Todos.notes });
     Sound.play("question");
-    if (!State.pendingApproval && !(State.mode === "expanded" && alertNeedsResponse(State.view))) island.alert("alarm");
+    enqueueAlert(() => { if (hasPendingReminders()) island.alert("alarm"); });
     State.notify();
   };
 

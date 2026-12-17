@@ -31,6 +31,35 @@ const hook = (payload) => emit("hook", payload);
 const task = (id = CLAUDE) => State.tasks.find((t) => t.id === id);
 const seconds = (n) => mock.timers.tick(n * 1000);
 
+test("a completion in the foreground uses a compact hint and preserves its history",async context=>{
+  context.mock.method(Bridge,"completionInForeground",async()=>true);
+  island.showCompactCompletion=(id,text,notice)=>asked.push(`compact:${text}`);
+  hook({hook_event_name:"Stop",session_id:"foreground",message:"Ready here"});
+  await new Promise(setImmediate);
+  assert.deepEqual(asked,["compact:Ready here"]);
+  assert.ok(Notices.items.some(item=>item.detail==="Ready here"));
+});
+test("a failed foreground lookup retains the normal completion alert",async context=>{
+  context.mock.method(Bridge,"completionInForeground",async()=>{throw Error("unavailable")});
+  hook({hook_event_name:"Stop",session_id:"foreground-failure",message:"Ready elsewhere"});
+  await new Promise(setImmediate);
+  assert.deepEqual(asked,["alert:finished"]);
+});
+test("a foreground lookup slower than 300ms still produces the compact completion",async context=>{
+  let resolve;context.mock.method(Bridge,"completionInForeground",()=>new Promise(done=>{resolve=done}));
+  island.showCompactCompletion=(id,text)=>asked.push(`compact:${text}`);
+  hook({hook_event_name:"Stop",session_id:"slow-foreground",message:"Slow but visible"});
+  seconds(.5);resolve(true);await new Promise(setImmediate);
+  assert.deepEqual(asked,["compact:Slow but visible"]);
+});
+test("a foreground result from an earlier turn cannot display a stale completion",async context=>{
+  let resolve;context.mock.method(Bridge,"completionInForeground",()=>new Promise(done=>{resolve=done}));
+  island.showCompactCompletion=()=>asked.push("stale-compact");
+  hook({hook_event_name:"Stop",session_id:"stale-foreground",message:"Old reply"});
+  hook({hook_event_name:"UserPromptSubmit",session_id:"stale-foreground",prompt:"Next task"});
+  asked=[];resolve(true);await new Promise(setImmediate);assert.deepEqual(asked,[]);
+});
+
 beforeEach(() => {
   for (const item of [...Notices.items]) Notices.remove(item.id);
   Notices.finishPresentation();
@@ -45,6 +74,7 @@ beforeEach(() => {
   State.paused = false;
   State.isPinned = false;
   State.pendingApproval = null;
+  State.completionCard = null;
   State.approvalQueue = [];
   State.focusBeforeApproval = null;
   State.settings = { ...DEFAULT_SETTINGS };
@@ -62,16 +92,22 @@ afterEach(() => {
 
 // ── Paused ────────────────────────────────────────────────────────────────────
 
-test("a completion into an already open island stays pending until missed or acknowledged", () => {
+test("a completion into an already open island stays pending until missed or acknowledged", async () => {
   State.mode = "expanded";
   State.view = "overview";
   State.setFocus(CLAUDE);
   hook({ hook_event_name: "Stop", session_id: "visible-history", message: "Visible completion for history" });
   const item = Notices.items.find(x => x.detail === "Visible completion for history");
+  await new Promise(setImmediate);
+
   assert.ok(item);
+  await new Promise(setImmediate);
+
   assert.equal(Notices.isUnread(item), false);
   Notices.acknowledge("finished", CLAUDE);
   Notices.finishPresentation();
+  await new Promise(setImmediate);
+
   assert.equal(Notices.items.find(x => x.id === item.id).read, true);
 });
 
@@ -242,20 +278,32 @@ test("a finished card keeps its terminal origin when another Claude session send
   assert.equal(target.path, "C:/projects/first");
 });
 
-test("a finished session opens the finished view, then goes idle after 10 s", () => {
+test("a finished session opens the finished view, then goes idle after 10 s", async () => {
   hook({ hook_event_name: "Stop", message: "done" });
+  await new Promise(setImmediate);
+
   assert.equal(task().state, "finished");
+  await new Promise(setImmediate);
+
   assert.deepEqual(task().steps, ["done"]);
+  await new Promise(setImmediate);
+
   assert.deepEqual(asked, ["alert:finished"]);
   seconds(9.9);
+  await new Promise(setImmediate);
+
   assert.equal(task().state, "finished");
   seconds(0.1);
+  await new Promise(setImmediate);
+
   assert.equal(task().state, "idle");
 });
 
-test("an alert on an island that is already open only switches its view", () => {
+test("an alert on an island that is already open only switches its view", async () => {
   State.mode = "expanded";
   hook({ hook_event_name: "Stop" });
+  await new Promise(setImmediate);
+
   assert.deepEqual(asked, ["setView:finished"]);
 });
 
@@ -278,21 +326,28 @@ test("a session finishing behind another pill only badges its own, for 10 s", ()
   assert.equal(task().pillBadge, null);
 });
 
-test("alertsFromAllPills: unfocused pill alert opens the island and restores focus after 10 s", () => {
+test("alertsFromAllPills: unfocused pill alert opens the island and restores focus after 10 s", async () => {
   State.settings.alertsFromAllPills = true;
   State.setFocus("integration_n8n");
   hook({ hook_event_name: "Stop" });
+  await new Promise(setImmediate);
+
   assert.equal(State.focusId, "integration_claude");
+  await new Promise(setImmediate);
+
   assert.deepEqual(asked, ["alert:finished"]);
   seconds(10);
+  await new Promise(setImmediate);
+
   assert.equal(State.focusId, "integration_n8n");
   State.settings.alertsFromAllPills = false;
 });
 
-test("alertsFromAllPills: while the island is open the alert's pill keeps the front", () => {
+test("alertsFromAllPills: while the island is open the alert's pill keeps the front", async () => {
   State.settings.alertsFromAllPills = true;
   State.setFocus("integration_n8n");
   hook({ hook_event_name: "Stop" });
+  await new Promise(setImmediate);
   State.mode = "expanded";
   seconds(10);
   // The finished card still names the pill that finished; closing gives n8n back.
@@ -619,7 +674,7 @@ test("Codex continuing after Stop keeps working and never raises a completed car
   assert.ok(!asked.includes("alert:finished"));
 });
 
-test("a background session and a legacy permission event cannot cancel a Codex response alert", () => {
+test("a background session and a legacy permission event cannot cancel a Codex response alert", async () => {
   codexHook("UserPromptSubmit");
   State.mode = "hidden";
   asked = [];
@@ -629,12 +684,22 @@ test("a background session and a legacy permission event cannot cancel a Codex r
   codexHook("UserPromptSubmit", "background", "aux");
   codexHook("PermissionRequest", "s1", "t1", { request_id: "late-permission" });
   seconds(1);
+  await new Promise(setImmediate);
+
   assert.deepEqual(asked, ["alert:finished"]);
+  await new Promise(setImmediate);
+
   assert.deepEqual(sent("approval_decline"), [{ requestId: "late-permission" }]);
+  await new Promise(setImmediate);
+
   assert.equal(task("agent_codex").sessionId, "s1");
   codexHook("Interrupt", "background", "aux");
   codexHook("SessionEnd", "background", "aux");
+  await new Promise(setImmediate);
+
   assert.equal(task("agent_codex").state, "finished");
+  await new Promise(setImmediate);
+
   assert.equal(task("agent_codex").finalLine, "Done.");
 });
 
@@ -651,21 +716,33 @@ test("another Codex thread or an older turn cannot finish the active turn", () =
   assert.ok(!asked.includes("alert:finished"));
 });
 
-test("Codex completion keeps the response and session after the alert expires", () => {
+test("Codex completion keeps the response and session after the alert expires", async () => {
   State.settings.autoCloseInterval = 1;
   State.mode = "expanded";
   codexHook("UserPromptSubmit");
   State.setFocus("agent_codex");
   asked = [];
   codexHook("Stop", "s1", "t1", { last_assistant_message: "Done with the changes." });
+  await new Promise(setImmediate);
+
   assert.equal(task("agent_codex").state, "thinking");
   seconds(2);
+  await new Promise(setImmediate);
+
   assert.deepEqual(asked, ["alert:finished"]);
   seconds(9.9);
+  await new Promise(setImmediate);
+
   assert.equal(task("agent_codex").state, "finished");
   seconds(0.1);
+  await new Promise(setImmediate);
+
   assert.equal(task("agent_codex").state, "idle");
+  await new Promise(setImmediate);
+
   assert.equal(task("agent_codex").sessionId, "s1");
+  await new Promise(setImmediate);
+
   assert.equal(task("agent_codex").finalLine, "Done with the changes.");
 });
 
@@ -677,11 +754,17 @@ test("a recorded Codex completion alerts once even when Stop is delayed", async 
     asked = [];
     seconds(4);
     await Promise.resolve();
+    await new Promise(setImmediate);
+
     assert.equal(task("agent_codex").state, "finished");
     codexHook("PostToolUse", "missed-stop", "complete-me");
+    await new Promise(setImmediate);
+
     assert.equal(task("agent_codex").state, "finished");
     codexHook("Stop", "missed-stop", "complete-me");
     seconds(2);
+    await new Promise(setImmediate);
+
     assert.deepEqual(asked, ["alert:finished"]);
   } finally {
     result.mock.restore();
@@ -724,7 +807,7 @@ test("a fast Codex Stop does not cancel detection of an accepted asynchronous qu
     State.setFocus("agent_codex");
     codexHook("Stop", "fast-question-chat", "fast-turn", { last_assistant_message: "Waiting for your choice." });
     seconds(2);
-    seconds(2); await Promise.resolve();
+    seconds(2); await new Promise(setImmediate);
     assert.equal(task("agent_codex").inputQuestion.id, "fast-question");
     assert.equal(asked.at(-1), "alert:question");
     seconds(10);
@@ -947,6 +1030,17 @@ test("the same request arriving twice is acknowledged again, not declined", () =
   ask("r1");
   assert.deepEqual(sent("approval_decline"), []);
   assert.deepEqual(sent("approval_ack"), [{ requestId: "r1" }, { requestId: "r1" }]);
+});
+
+test("an expired permission returns to the weekly recap instead of the timed overview", () => {
+  State.mode = "expanded";
+  State.view = "recap";
+  ask("interrupt-recap");
+  State.view = "approval";
+  asked = [];
+  seconds(110);
+  assert.equal(State.pendingApproval, null);
+  assert.deepEqual(asked, ["dropPin", "setView:recap"]);
 });
 
 test("an unanswered card is withdrawn after 110 s", () => {
@@ -1184,4 +1278,99 @@ test("Antigravity questions without usable text still alert with a translated la
   }
   assert.equal(asked.length, 5);
   assert.ok(asked.every((request) => request === "alert:question"));
+});
+
+test("two completions wait behind a task editor and keep their own messages after cleanup", async context => {
+  State.mode = "expanded";
+  State.view = "tasks";
+  State.settings.alertsFromAllPills = true;
+  const displayed = [];
+  context.mock.method(island, "alert", view => {
+    State.mode = "expanded";
+    State.view = view;
+    displayed.push([view, State.focusTask.finalLine, State.focusTask.finishedOrigin.sessionId]);
+  });
+  let first;
+  context.mock.method(Bridge, "completionInForeground", async id =>
+    id === "queue-one" ? new Promise(resolve => { first = resolve; }) : false);
+  hook({ hook_event_name: "Stop", session_id: "queue-one", message: "First reply" });
+  hook({ hook_event_name: "Stop", session_id: "queue-two", nubo_agent: "gemini", cwd: "C:/proj", message: "Second reply" });
+  await new Promise(setImmediate);
+  first(false);
+  await new Promise(setImmediate);
+  seconds(12);
+  assert.deepEqual(displayed, []);
+  assert.equal(State.view, "tasks");
+  State.mode = "compact";
+  State.notify();
+  await new Promise(setImmediate);
+  assert.deepEqual(displayed, [["finished", "First reply", "queue-one"]]);
+  State.mode = "compact";
+  State.notify();
+  await new Promise(setImmediate);
+  assert.deepEqual(displayed[1], ["finished", "Second reply", "queue-two"]);
+});
+
+test("a new agent completion waits until the active question is answered", async () => {
+  State.settings.alertsFromAllPills = true;
+  ask("active-question", {tool_name:"AskUserQuestion",tool_input:{questions:[
+    {question:"Which?",options:[{label:"A"},{label:"B"}]}
+  ]}});
+  State.mode = "expanded";
+  State.view = "question";
+  asked = [];
+  hook({hook_event_name:"Stop", session_id:"other-chat", nubo_agent:"gemini", cwd:"C:/proj", message:"Done elsewhere"});
+  await new Promise(setImmediate);
+  assert.equal(State.pendingApproval.requestId,"active-question");
+  assert.deepEqual(asked,[]);
+  State.endApproval();
+  State.view = "overview";
+  State.notify();
+  await new Promise(setImmediate);
+  assert.deepEqual(asked,["setView:finished"]);
+});
+
+test("a permission can expire behind a menu without interrupting it or resurfacing", async () => {
+  State.mode = "expanded";
+  State.view = "tasks";
+  ask("queued-expiry");
+  assert.equal(State.pendingApproval,null);
+  assert.equal(State.approvalQueue.length,1);
+  seconds(111);
+  State.mode = "compact";
+  State.notify();
+  await new Promise(setImmediate);
+  assert.deepEqual(asked,[]);
+  assert.equal(State.approvalQueue.length,0);
+});
+
+test("a compact completion keeps its six seconds before the next one takes over", async context => {
+  context.mock.method(Bridge, "completionInForeground", async () => true);
+  const messages = [];
+  context.mock.method(island, "showCompactCompletion", (_agent, text) => {
+    messages.push(text);
+    State.compactNotice = true;
+    window.setTimeout(() => { State.compactNotice = false; State.notify(); }, 6000);
+  });
+  hook({hook_event_name:"Stop", session_id:"compact-one", message:"First"});
+  hook({hook_event_name:"Stop", session_id:"compact-two", message:"Second"});
+  await new Promise(setImmediate);
+  seconds(5);
+  assert.deepEqual(messages, ["First"]);
+  seconds(1);
+  await new Promise(setImmediate);
+  assert.deepEqual(messages, ["First","Second"]);
+  seconds(6);
+});
+
+test("a pending permission opens after leaving the task editor", async () => {
+  State.mode = "expanded";
+  State.view = "tasks";
+  ask("queued-access");
+  assert.deepEqual(asked, []);
+  State.mode = "compact";
+  State.notify();
+  await new Promise(setImmediate);
+  assert.equal(State.pendingApproval.requestId, "queued-access");
+  assert.deepEqual(asked, ["alert:approval"]);
 });

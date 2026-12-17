@@ -28,6 +28,47 @@ pub struct Proc {
     pub exe: String,
 }
 
+/// One catalog shared with the frontend coverage test. Empty entries are CLI
+/// agents: their actual terminal is identified by the authenticated hook.
+pub fn agent_host_matches(agent: &str, exe: &str) -> bool {
+    let Ok(hosts) = serde_json::from_str::<HashMap<String, Vec<String>>>(include_str!("../../src/core/agent-hosts.json")) else { return false };
+    hosts.get(agent).is_some_and(|names| names.iter().any(|name| name.eq_ignore_ascii_case(exe)))
+}
+
+pub fn foreground_owner_matches(exact: Option<(isize,u32)>, owners: &[u32], windows: &[(isize,u32)], foreground: (isize,u32)) -> bool {
+    if let Some(exact)=exact {return exact==foreground;}
+    owners.contains(&foreground.1) && windows.iter().filter(|(_,pid)| *pid==foreground.1).count()==1
+        && windows.contains(&foreground)
+}
+
+#[cfg(test)]
+mod foreground_tests {
+    use super::*;
+    #[test]
+    fn every_cli_uses_the_recorded_terminal_without_guessing_another_window() {
+        for _agent in ["claude","cursor","antigravity","codex","gemini","copilot","muse","opencode","amp","hermes","claude-desktop"] {
+            assert!(foreground_owner_matches(None,&[12],&[(100,12)],(100,12)));
+            assert!(!foreground_owner_matches(None,&[12],&[(100,12),(101,12)],(101,12)));
+            assert!(!foreground_owner_matches(Some((100,12)),&[12],&[(101,12)],(101,12)));
+            assert!(!foreground_owner_matches(Some((100,12)),&[12],&[(100,13)],(100,13)));
+            assert!(!foreground_owner_matches(None,&[],&[(100,12)],(100,12)));
+        }
+    }
+    #[test]
+    fn desktop_hosts_and_cli_sessions_are_distinct() {
+        assert!(agent_host_matches("claude-desktop", "Claude.EXE"));
+        assert!(agent_host_matches("cursor", "Cursor.exe"));
+        assert!(agent_host_matches("codex", "ChatGPT.exe"));
+        assert!(agent_host_matches("antigravity", "Antigravity.exe"));
+        for agent in ["claude", "gemini", "copilot", "muse", "opencode", "amp", "hermes"] {
+            assert!(!agent_host_matches(agent,"WindowsTerminal.exe"));
+            assert!(!agent_host_matches(agent,"claude.exe"));
+        }
+        assert!(!agent_host_matches("unknown", "claude.exe"));
+        assert!(!agent_host_matches("claude-desktop", "not-claude.exe"));
+    }
+}
+
 /// Never the window of a session: the desktop shell and the services that sit
 /// at the top of every process tree. Reaching one of them means the terminal
 /// window was not an ancestor (a classic console window belongs to conhost).
@@ -152,13 +193,12 @@ pub fn folder_name(path: &str) -> &str {
     path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or_default()
 }
 
-/// Only hosts capable of displaying a Claude Code session. A project title is
+/// Terminal/editor hosts for CLI recovery; desktop agents use their own opener. A project title is
 /// never used to infer that a different process owns the session.
 pub fn host_name(exe: &str) -> Option<&'static str> {
     match exe.to_ascii_lowercase().as_str() {
         "warp.exe" => Some("Warp"),
         "windowsterminal.exe" => Some("Windows Terminal"),
-        "claude.exe" => Some("Claude Desktop"),
         "code.exe" => Some("Visual Studio Code"),
         "cursor.exe" => Some("Cursor"),
         "antigravity.exe" => Some("Antigravity"),
@@ -276,7 +316,7 @@ mod tests {
     #[test]
     fn recovery_only_offers_agent_hosts_not_arbitrary_windows() {
         assert_eq!(host_name("Warp.exe"), Some("Warp"));
-        assert_eq!(host_name("Claude.exe"), Some("Claude Desktop"));
+        assert_eq!(host_name("Claude.exe"), None);
         assert_eq!(host_name("WindowsTerminal.exe"), Some("Windows Terminal"));
         assert_eq!(host_name("conhost.exe"), Some("Terminal"));
         assert_eq!(host_name("explorer.exe"), None);

@@ -25,7 +25,7 @@ export interface RecapHost {
 }
 
 /** Views the Monday card may replace; anything else is the user busy with something. */
-const QUIET_VIEWS: ReadonlySet<IslandViewName> = new Set(["overview", "empty", "settings", "greeting"]);
+const QUIET_VIEWS: ReadonlySet<IslandViewName> = new Set(["overview", "empty"]);
 
 /** Same 1.5 s as the Mac, so it never lands on top of the event that triggered it. */
 const SHOW_DELAY_MS = 1500;
@@ -91,7 +91,7 @@ export class RecapController {
 
   private quiet(): boolean {
     if (State.paused || State.pendingApproval) return false;
-    return State.mode !== "expanded" || QUIET_VIEWS.has(State.view);
+    return !State.compactNotice && (State.mode !== "expanded" || (!State.isPinned && !State.showingPlanDetail && QUIET_VIEWS.has(State.view)));
   }
 
   async setHideProjects(hide: boolean) {

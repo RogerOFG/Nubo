@@ -192,7 +192,9 @@ pub fn download(app: AppHandle) {
         match result {
             Ok(()) => {
                 crate::log::line("speech models downloaded");
-                preload();
+                if crate::voice::is_listening() {
+                    preload();
+                }
             }
             Err(err) => crate::log::line(format!("speech models download failed: {err}")),
         }

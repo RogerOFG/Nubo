@@ -115,6 +115,8 @@ pub struct Settings {
     pub phone_relay_url: String,
     /// The date and time in the middle of the compact island. Off by default.
     pub show_clock: bool,
+    pub notification_filter: String,
+    pub notification_unread: bool,
     /// What the closed island shows at the top of the screen, where the Mac
     /// has its notch: "nubo" (the Mac's island on a screen without a notch),
     /// "time", "datetime", "claude" (the plan's usage), "music" (what plays),
@@ -204,6 +206,8 @@ impl Default for Settings {
             phone_relay: false,
             phone_relay_url: String::new(),
             show_clock: false,
+            notification_filter: "all".into(),
+            notification_unread: false,
             closed_island: "nubo".into(),
             agy_approvals_enabled: false,
             tutorial_pending: None,
@@ -550,6 +554,8 @@ mod tests {
   "phoneRelay": true,
   "phoneRelayUrl": "wss://relay.example.workers.dev",
   "showClock": true,
+  "notificationFilter": "reminders",
+  "notificationUnread": true,
   "closedIsland": "music",
   "agyApprovalsEnabled": true,
   "tutorialPending": true
@@ -1095,6 +1101,8 @@ mod tests {
                 "phoneRelay",
                 "phoneRelayUrl",
                 "showClock",
+                "notificationFilter",
+                "notificationUnread",
                 "closedIsland",
                 "agyApprovalsEnabled",
                 "tutorialPending",

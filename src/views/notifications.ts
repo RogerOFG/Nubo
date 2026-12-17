@@ -1,4 +1,5 @@
 import { Notices, type Notice, type NoticeKind } from "../core/notifications";
+import { Bridge } from "../core/bridge";
 import { State } from "../core/state";
 import { pendingAlarms } from "../core/alarms";
 import { pillDefinition } from "../core/pills";
@@ -22,7 +23,7 @@ function identity(item: Notice) {
 /** Draw the actual Nubo and its saved outfit once, without 200 animation loops. */
 function portrait(item: Notice, compact = false) {
   const who = identity(item);
-  const canvas = h("canvas", { class: "notice-nubo", width: 160, height: 160, "aria-hidden": "true" });
+  const canvas = h("canvas", { class: "notice-avatar-canvas", width: 160, height: 160, "aria-hidden": "true" });
   const ctx = typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
   if (ctx) {
     const engine = new BotEngine();
@@ -75,6 +76,12 @@ export function buildNotifications(actions: ViewActions): ViewHost {
     filters, list);
   const el = h("div", { class: "view notifications-view" }, panel);
 
+  function saveFilters(category: NoticeKind | "all", onlyUnread: boolean) {
+    State.settings = {...State.settings,notificationFilter:category,notificationUnread:onlyUnread};
+    void Bridge.saveSettings(State.settings);
+    selected=null;list.scrollTop=0;render();
+  }
+
   function open(item: Notice) {
     Notices.markRead(item.id);
     if (item.target === "alarm") { actions.setView(pendingAlarms().length ? "alarm" : "tasks"); return; }
@@ -100,6 +107,9 @@ export function buildNotifications(actions: ViewActions): ViewHost {
     ["integrations", t("Integrations"), ICONS.link], ["nubo", "Nubo", ICONS.cloud],
   ] as const;
   function render() {
+    const stored=State.settings.notificationFilter;
+    kind=(["all","agents","reminders","updates","integrations","nubo"].includes(stored)?stored:"all") as NoticeKind|"all";
+    unread=State.settings.notificationUnread===true;
     title.textContent = t("Notifications");
     count.textContent = String(Notices.unread);
     count.hidden = Notices.unread === 0;
@@ -129,10 +139,10 @@ export function buildNotifications(actions: ViewActions): ViewHost {
     } else featured.replaceChildren();
     const tabs = categories().map(([value, label, icon]) =>
       h("button", { class: "notice-filter", "aria-pressed": String(value === kind), onclick: () => {
-        kind = value; selected = null; list.scrollTop = 0; render();
+        saveFilters(value,unread);
       } }, svg(icon, 12, { stroke: 1.6 }), label));
     tabs.push(h("button", { class: "notice-filter notice-toggle", "aria-pressed": String(unread),
-      onclick: () => { unread = !unread; list.scrollTop = 0; render(); } },
+      onclick: () => saveFilters(kind,!unread) },
       svg(ICONS.envelope, 12, { stroke: 1.6 }), t("Unread")));
     filters.replaceChildren(...tabs);
     const visible = Notices.items.filter((item) => (kind === "all" || item.kind === kind) &&
@@ -187,7 +197,8 @@ export function buildNotifications(actions: ViewActions): ViewHost {
   }
   return { el, sync() {
     const key = JSON.stringify([Notices.revision, language(), State.pendingApproval?.requestId,
-      State.isPinned, Updates.status.latest?.version, State.settings.pillColors, State.settings.pillOutfits]);
+      State.isPinned, Updates.status.latest?.version, State.settings.pillColors, State.settings.pillOutfits,
+      State.settings.notificationFilter,State.settings.notificationUnread]);
     if (drawn === key) return;
     drawn = key; render();
   } };

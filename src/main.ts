@@ -1,6 +1,8 @@
 // Entry point: boot the bridge, wire the island, start the greeting.
 
 import "./style.css";
+import { uiFailureLocation } from "./core/ui-diagnostics";
+import { settleIslandZoom } from "./island/zoom-settle";
 import { Bridge, IS_TAURI, onEvent, reloadOnResume } from "./core/bridge";
 import { Sound } from "./core/sound";
 import type { DockFrame, IslandEdge } from "./core/dock";
@@ -27,21 +29,22 @@ function applyLanguage() {
 }
 
 async function main() {
+  void Bridge.log("island boot: begin");
   const root = document.getElementById("root");
   if (!root) return;
+  root.style.visibility = "hidden";
 
   void Sound.preload();
 
-  // Place on the assigned monitor first, then correct zoom before canvases size
+  // Place on the assigned monitor first, then settle zoom before canvases size
   // their bitmaps from devicePixelRatio.
-  await Bridge.reposition();
-  const dprBefore = window.devicePixelRatio || 1;
-  const zoomChanged = await Bridge.fitZoom(dprBefore);
-  if (zoomChanged) {
-    for (let i = 0; i < 20 && window.devicePixelRatio === dprBefore; i++) {
-      await new Promise((r) => setTimeout(r, 25));
-    }
-  }
+  await settleIslandZoom({
+    reposition: () => Bridge.reposition(),
+    fit: (dpr) => Bridge.fitZoom(dpr),
+    dpr: () => window.devicePixelRatio || 1,
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  });
+  void Bridge.log(`island zoom settled: dpr=${window.devicePixelRatio} viewport=${window.innerWidth}x${window.innerHeight}`);
 
   const island = new Island(root);
   // The dev previews (dev/*.html) drive the island from the console.
@@ -108,26 +111,24 @@ async function main() {
     }
   });
 
-  const checkZoom = async () => {
-    const dpr = window.devicePixelRatio || 1;
-    if (await Bridge.fitZoom(dpr)) {
+  let zoomCheck: Promise<void> | null = null;
+  const checkZoom = () =>
+    (zoomCheck ??= settleIslandZoom({
+      reposition: () => Bridge.reposition(),
+      fit: (dpr) => Bridge.fitZoom(dpr),
+      dpr: () => window.devicePixelRatio || 1,
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    }).finally(() => {
+      zoomCheck = null;
       island.ensureRunning();
-    }
-  };
+    }));
 
   await onEvent<DockFrame>("island-frame", (frame) => island.setDockFrame(frame));
   await onEvent<[IslandEdge, number] | null>("island-move-preview", (preview) => island.previewDock(preview));
   await onEvent<boolean>("island-move-end", (clicked) => island.finishDockMove(clicked, true));
-  await Bridge.reposition();
-  await checkZoom();
-  // On multi-monitor Windows setups with different DPI scales, WebView2 updates
-  // RasterizationScale asynchronously after moving from the primary monitor to
-  // the assigned monitor. Re-check once it settles so zoom returns to 100%.
-  window.setTimeout(() => void checkZoom(), 350);
-  window.setTimeout(() => void checkZoom(), 1000);
+  void Bridge.reposition();
 
   await onEvent<null>("screen-changed", async () => {
-    await Bridge.reposition();
     await checkZoom();
     island.ensureRunning();
   });
@@ -225,7 +226,9 @@ async function main() {
   if (boot?.tutorialPending || (!IS_TAURI && new URLSearchParams(window.location.search).has("tutorial"))) {
     Tutorial.request();
   }
+  root.style.visibility = "";
   island.launch();
+  void Bridge.log("island boot: ready");
   tryTutorial();
 
   // In a plain browser there is no wake strip behind the cursor: make the whole
@@ -235,4 +238,12 @@ async function main() {
   }
 }
 
-void main();
+window.addEventListener("error", (event) => {
+  void Bridge.log(`island ui error: ${uiFailureLocation(event.error)}`);
+});
+window.addEventListener("unhandledrejection", (event) => {
+  void Bridge.log(`island ui rejection: ${uiFailureLocation(event.reason)}`);
+});
+void main().catch((error) => {
+  void Bridge.log(`island boot failed: ${uiFailureLocation(error)}`);
+});

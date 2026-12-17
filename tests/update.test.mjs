@@ -140,3 +140,17 @@ test("the tray's Update Nubo to X… opens the card without marking anything", (
   assert.equal(sent("update_install").length, 1);
   assert.equal(sent("update_open_page").length, 1);
 });
+
+test("automatic updates wait for the editor and repeated offers display only once", async () => {
+  State.mode = "expanded";
+  State.view = "tasks";
+  emit("update-status", OUT);
+  emit("update-offer", "announce");
+  emit("update-offer", "announce");
+  assert.deepEqual(shown, []);
+  State.mode = "compact";
+  State.notify();
+  await new Promise(setImmediate);
+  assert.deepEqual(shown, ["update"]);
+  assert.deepEqual(sent("update_shown"), [{ kind: "announce" }]);
+});

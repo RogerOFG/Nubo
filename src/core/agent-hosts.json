@@ -1,0 +1,13 @@
+{
+  "claude": [],
+  "cursor": ["cursor.exe"],
+  "antigravity": ["antigravity.exe"],
+  "codex": ["chatgpt.exe", "codex.exe"],
+  "gemini": [],
+  "copilot": [],
+  "muse": [],
+  "opencode": [],
+  "amp": [],
+  "hermes": [],
+  "claude-desktop": ["claude.exe"]
+}

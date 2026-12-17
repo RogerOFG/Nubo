@@ -24,6 +24,7 @@ export interface TimedLyrics { format: "lrc" | "ttml"; text: string; credits: Ly
 /**
  * LRC text → lines in time order. `[mm:ss.xx] words`; a line may carry several
  * stamps (a repeated chorus); `[ar:…]`-style tags and blank lines are skipped.
+ * Enhanced LRC word stamps `<mm:ss.xx>` are hidden; line stamps still drive playback.
  * An empty line of text is kept: it is the silence between verses.
  */
 export function parseLrc(raw: string): LyricLine[] {
@@ -31,7 +32,8 @@ export function parseLrc(raw: string): LyricLine[] {
   for (const row of raw.split(/\r?\n/)) {
     const stamps = [...row.matchAll(/\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g)];
     if (stamps.length === 0) continue;
-    const text = row.replace(/\[[^\]]*\]/g, "").trim();
+    const text = row.replace(/\[[^\]]*\]/g, "")
+      .replace(/<\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?>/g, "").trim();
     for (const m of stamps) {
       const frac = m[3] ? Number(`0.${m[3]}`) : 0;
       lines.push({ time: Number(m[1]) * 60 + Number(m[2]) + frac, text });
