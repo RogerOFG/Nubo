@@ -28,6 +28,7 @@ export function sessionTarget(task: AgentTask | null | undefined, view: IslandVi
 // HWND:PID list on each fallback. A direct session match always wins first.
 export class ProjectWindows {
   private readonly selected = new Map<string, string>();
+  private readonly byAgent = new Map<string, string>();
   private readonly folders = new Map<string, string>();
 
   private put(map: Map<string, string>, key: string, value: string) {
@@ -36,20 +37,32 @@ export class ProjectWindows {
     if (map.size > 256) map.delete(map.keys().next().value!);
   }
 
-  observe(agent: string, session: string, cwd: string) {
-    if (!agent || !session || !cwd) return;
+  private normalizePath(cwd: string | null | undefined): string | null {
+    if (!cwd) return null;
     const path = cwd.replaceAll("\\", "/");
-    if (!/^(?:[a-z]:\/|\/)/i.test(path)) return;
-    this.put(this.folders, JSON.stringify([agent, session]), path.replace(/\/+$/, "").toLowerCase());
+    if (!/^(?:[a-z]:\/|\/)/i.test(path)) return null;
+    return path.replace(/\/+$/, "").toLowerCase();
   }
 
-  key(agent: string | undefined, session: string | null) {
-    const folder = this.folders.get(JSON.stringify([agent, session]));
+  observe(agent: string, session: string, cwd: string) {
+    if (!agent || !session) return;
+    const norm = this.normalizePath(cwd);
+    if (!norm) return;
+    this.put(this.folders, JSON.stringify([agent, session]), norm);
+  }
+
+  key(agent: string | undefined, session: string | null, fallbackPath?: string | null) {
+    if (!agent) return null;
+    const folder = this.folders.get(JSON.stringify([agent, session])) ?? this.normalizePath(fallbackPath);
     return folder ? JSON.stringify([agent, folder]) : null;
   }
 
   remember(key: string | null, id: string) {
     if (key) this.put(this.selected, key, id);
+  }
+
+  rememberAgent(agent: string | undefined, id: string) {
+    if (agent) this.put(this.byAgent, agent, id);
   }
 
   candidates<T extends { id: string }>(key: string | null, choices: T[]): T[] {
@@ -59,6 +72,16 @@ export class ProjectWindows {
     const live = choices.find(choice => choice.id === id);
     if (live) return [live];
     this.selected.delete(key);
+    return choices;
+  }
+
+  agentCandidates<T extends { id: string }>(agent: string | undefined, choices: T[]): T[] {
+    if (!agent) return choices;
+    const id = this.byAgent.get(agent);
+    if (!id) return choices;
+    const live = choices.find(choice => choice.id === id);
+    if (live) return [live];
+    this.byAgent.delete(agent);
     return choices;
   }
 }

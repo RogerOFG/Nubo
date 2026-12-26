@@ -281,6 +281,19 @@ pub fn remember_window(session: &str, window: (isize, u32)) {
 }
 
 #[cfg(windows)]
+static SELECTED_WINDOW: Mutex<Option<(isize, u32)>> = Mutex::new(None);
+
+#[cfg(windows)]
+pub fn remember_selected_window(window: (isize, u32)) {
+    *SELECTED_WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(window);
+}
+
+#[cfg(windows)]
+pub fn selected_window() -> Option<(isize, u32)> {
+    *SELECTED_WINDOW.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(windows)]
 pub fn window(session: &str) -> Option<(isize, u32)> {
     SESSIONS.lock().unwrap_or_else(|e| e.into_inner()).iter()
         .find(|entry| entry.id == session).and_then(|entry| entry.window)

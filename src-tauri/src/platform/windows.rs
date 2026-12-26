@@ -865,6 +865,11 @@ pub fn completion_in_foreground(session: &str, agent: &str) -> bool {
                 }
             }
         }
+        if session_window::window(session).is_none() && session_window::lookup(session).is_none() {
+            if session_window::selected_window() == Some((foreground.0 as isize, pid)) {
+                return true;
+            }
+        }
         crate::log::line(format!("completion window: session={session} foreground_pid={pid} owners={:?} exact={}", session_window::lookup(session), session_window::window(session).is_some()));
         // Query just the foreground PID, rather than scanning all processes.
         let Ok(process)=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,false,pid) else {return false};
@@ -874,7 +879,22 @@ pub fn completion_in_foreground(session: &str, agent: &str) -> bool {
         if !ok {return false;}
         let path=String::from_utf16_lossy(&path[..size as usize]);
         let exe=path.rsplit(['\\','/']).next().unwrap_or("");
-        session_window::agent_host_matches(agent,exe)
+        if session_window::agent_host_matches(agent, exe) {
+            return true;
+        }
+        // Warp runs shells under a detached daemon so `owners` is None for CLI
+        // sessions inside Warp. When the foreground window is the sole visible
+        // Warp window, treat detached CLI completions as visible in front.
+        if session_window::window(session).is_none()
+            && session_window::lookup(session).is_none()
+            && exe.eq_ignore_ascii_case("warp.exe")
+        {
+            let warp_windows = top_windows().into_iter().filter(|(_, owner, _)| *owner == pid).count();
+            if warp_windows == 1 {
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -951,10 +971,12 @@ pub fn select_session_window(session: &str, id: &str) -> bool {
     // Recheck the pair after enumeration: the window may have closed meanwhile.
     let mut actual = 0;
     unsafe { GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut actual)); }
-    if actual != pid || !bring_forward(hwnd) { return false; }
+    if actual != pid { return false; }
     let warp = process_table().get(&pid).is_some_and(|proc| proc.exe.eq_ignore_ascii_case("warp.exe"));
     session_window::remember(session, vec![pid], warp);
     session_window::remember_window(session, (hwnd, pid));
+    session_window::remember_selected_window((hwnd, pid));
+    let _ = bring_forward(hwnd);
     true
 }
 

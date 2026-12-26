@@ -63,11 +63,178 @@
 @keyframes alarm-bell { 0%,20%,100% { transform:none; } 4%,12% { transform:rotate(-10deg); } 8%,16% { transform:rotate(10deg); } }
 @keyframes compact-alarm-glow { 0%,100% { border-color:#d891387a; box-shadow:inset 0 1px 0 #ffc97415; } 50% { border-color:#f6ad4ccc; box-shadow:0 0 8px #b8742438; } }
 @media(prefers-reduced-motion:reduce) { .alarm-rays,.alarm-icon svg,#compact-alarm,#compact-alarm > svg { animation:none; } .alarm-action { transition:none; } }
-/* Completion hints widen the compact island, never increase its height. */
-.compact-completion {position:absolute;left:50px;right:54px;top:50%;transform:translateY(-50%);height:24px;display:flex;align-items:center;gap:7px;padding:2px 10px;box-sizing:border-box;border:1px solid #83d6bc88;border-radius:14px;background:linear-gradient(110deg,#153b35,#15242d);color:#e9fff6;cursor:pointer;overflow:hidden;white-space:nowrap;animation:completion-glow 2s ease-in-out infinite}
-.compact-completion[hidden]{display:none}.completion-check{color:#8ef4c0;font-size:14px}.compact-completion strong{font:600 10px var(--font);flex-shrink:0;white-space:nowrap}.completion-preview{font:450 10px var(--font);overflow:hidden;text-overflow:ellipsis;min-width:0}
-#root[data-completion="true"] :is(#island-clock,#compact-plan,#island-lyric,#side-lyrics){visibility:hidden;pointer-events:none}
-.dock-lateral .compact-completion{left:4px;right:4px;gap:3px;padding:2px 4px}.dock-lateral .completion-preview{display:none}
-@keyframes completion-glow{50%{border-color:#b0ffe0;box-shadow:0 0 9px #59d8b044}}
-@media(prefers-reduced-motion:reduce){.compact-completion{animation:none}}
+/* Completion hints widen the compact island horizontally and expand height smoothly on lateral edges. */
+.compact-completion {
+  position: absolute;
+  left: 50px;
+  right: 54px;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 10px;
+  box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--completion-color, #4ade80) 58%, transparent);
+  border-radius: 14px;
+  background: linear-gradient(110deg, color-mix(in srgb, var(--completion-color, #22c55e) 22%, #11131b), #131c20);
+  color: #e9fff6;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  animation: completion-in 0.34s cubic-bezier(0.22, 1.25, 0.36, 1) both, completion-glow 2.2s ease-in-out 0.34s infinite;
+}
+.compact-completion[hidden] { display: none; }
+.completion-check {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: #6ee7b7;
+  animation: completion-check-in 0.36s cubic-bezier(0.22, 1.35, 0.36, 1) 0.06s both;
+}
+.completion-check svg {
+  display: block;
+}
+.completion-check svg path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 0;
+  animation: completion-draw 0.38s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
+}
+.completion-dot {
+  display: none;
+}
+.compact-completion strong {
+  font: 600 10px var(--font);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.completion-preview {
+  font: 450 10px var(--font);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.compact-completion.leaving {
+  pointer-events: none;
+  animation: completion-out 0.26s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.compact-completion.leaving .completion-check {
+  animation: completion-check-out 0.22s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.compact-completion.leaving .completion-check svg path {
+  animation: completion-undraw 0.2s ease-in forwards;
+}
+#root[data-completion="true"] :is(#island-clock,#compact-plan,#island-lyric,#side-lyrics) {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Lateral compact completion: airy vertical squircle with animated SVG check & agent dot */
+.dock-lateral .compact-completion {
+  left: 50%;
+  right: auto;
+  top: 52px;
+  transform: translateX(-50%);
+  width: 40px;
+  height: 54px;
+  padding: 6px 0;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  border-radius: 15px;
+  border: 1px solid rgba(52, 211, 153, 0.48);
+  background: linear-gradient(180deg, rgba(34, 197, 94, 0.22), rgba(14, 18, 22, 0.94));
+  box-shadow: 0 6px 16px rgba(16, 185, 129, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  transition: transform 0.2s cubic-bezier(0.22, 1.3, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
+  animation: completion-lateral-in 0.38s cubic-bezier(0.22, 1.25, 0.36, 1) both, completion-lateral-breathe 2.2s ease-in-out 0.38s infinite;
+}
+.dock-lateral .compact-completion.leaving {
+  animation: completion-lateral-out 0.26s cubic-bezier(0.4, 0, 1, 1) forwards;
+}
+.dock-lateral .compact-completion:hover {
+  transform: translateX(-50%) scale(1.07);
+  border-color: rgba(110, 231, 183, 0.85);
+  box-shadow: 0 8px 20px rgba(16, 185, 129, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+.dock-lateral .compact-completion strong,
+.dock-lateral .completion-preview {
+  display: none;
+}
+.dock-lateral .completion-check {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(34, 197, 94, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(110, 231, 183, 0.45), 0 0 10px rgba(52, 211, 153, 0.28);
+  color: #86efac;
+}
+.dock-lateral .completion-check svg {
+  width: 13px;
+  height: 13px;
+}
+.dock-lateral .completion-dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--completion-color, #4ade80);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--completion-color, #4ade80) 75%, transparent);
+}
+@keyframes completion-in {
+  from { opacity: 0; transform: translateY(-50%) scale(0.92); }
+  to { opacity: 1; transform: translateY(-50%) scale(1); }
+}
+@keyframes completion-out {
+  from { opacity: 1; transform: translateY(-50%) scale(1); }
+  to { opacity: 0; transform: translateY(-50%) scale(0.9); }
+}
+@keyframes completion-lateral-in {
+  0% { opacity: 0; transform: translateX(-50%) translateY(-8px) scale(0.6); }
+  100% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+@keyframes completion-lateral-out {
+  0% { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+  100% { opacity: 0; transform: translateX(-50%) translateY(6px) scale(0.65); }
+}
+@keyframes completion-check-in {
+  0% { opacity: 0; transform: scale(0.45) rotate(-14deg); }
+  65% { opacity: 1; transform: scale(1.12) rotate(3deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+@keyframes completion-check-out {
+  0% { opacity: 1; transform: scale(1) rotate(0deg); }
+  100% { opacity: 0; transform: scale(0.45) rotate(12deg); }
+}
+@keyframes completion-draw {
+  from { stroke-dashoffset: 28; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes completion-undraw {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: 28; }
+}
+@keyframes completion-lateral-breathe {
+  0%, 100% {
+    border-color: rgba(52, 211, 153, 0.42);
+    box-shadow: 0 6px 16px rgba(16, 185, 129, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  50% {
+    border-color: rgba(110, 231, 183, 0.78);
+    box-shadow: 0 6px 20px rgba(52, 211, 153, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  }
+}
+@keyframes completion-glow {
+  50% { border-color: #b0ffe0; box-shadow: 0 0 9px #59d8b044; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .compact-completion,
+  .dock-lateral .compact-completion,
+  .completion-check,
+  .completion-check svg path {
+    animation: none;
+    transition: none;
+  }
+}
 .compact-completion{border-color:color-mix(in srgb,var(--completion-color,#83d6bc) 65%,transparent);background:linear-gradient(110deg,color-mix(in srgb,var(--completion-color,#83d6bc) 22%,#11131b),#15242d)}

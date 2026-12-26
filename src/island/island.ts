@@ -38,7 +38,8 @@ import { dominantPct } from "../core/plan";
 import { language, t, tl } from "../i18n/i18n";
 import { CLAUDE_PLAN_COLOR, claudeCompactPillVisible, claudePillVisible, closePlanCard, codexPillVisible, openPlanColor, planCardOpen } from "../views/usage";
 import { buildHeader, buildViews, type ViewActions, type ViewHost } from "../views/views";
-import { h } from "../views/dom";
+import { h, svg } from "../views/dom";
+import { ICONS } from "../views/icons";
 import { buildSessionDropList, type SessionDropList } from "../views/session-drop";
 import { DROP_TEXT_RIGHT_WITH_LIST, dropTargetAt, dropTargets } from "../core/launch";
 import { alertCloseDelay, alertNeedsResponse, IslandStateMachine } from "./fsm";
@@ -95,13 +96,22 @@ export class Island {
     window.clearTimeout(this.completionTimer);
     const task = snapshot ?? State.tasks.find((t) => t.id === agentId);
     State.setFocus(agentId);
-    const clear = () => {
+    const finalize = () => {
       window.clearTimeout(this.completionTimer);
       chip.remove();
       if (this.completionChip !== chip) return;
       this.completionChip = null;
       State.compactNotice = false;
       State.notify();
+    };
+    const clear = (animate = false) => {
+      window.clearTimeout(this.completionTimer);
+      if (!animate || chip.classList.contains("leaving") || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        finalize();
+        return;
+      }
+      chip.classList.add("leaving");
+      this.completionTimer = window.setTimeout(finalize, 280);
     };
     const chip = h(
       "button",
@@ -112,7 +122,7 @@ export class Island {
         onmousedown: (event: Event) => event.stopPropagation(),
         onclick: (event: Event) => {
           event.stopPropagation();
-          clear();
+          clear(false);
           State.setFocus(agentId);
           if (task) State.completionCard = { id: noticeId, task };
           this.alert(task ? "finished" : "notifications");
@@ -120,7 +130,8 @@ export class Island {
           Notices.markRead(noticeId);
         },
       },
-      h("span", { class: "completion-check", text: "✓" }),
+      h("span", { class: "completion-check" }, svg(ICONS.check, 13, { stroke: 2.6 })),
+      h("span", { class: "completion-dot" }),
       h("strong", { text: task?.name ?? "Nubo" }),
       h("span", { class: "completion-preview", text }),
     );
@@ -128,7 +139,7 @@ export class Island {
     State.compactNotice = true;
     if (task && /^#[0-9a-f]{6}$/i.test(task.color)) chip.style.setProperty("--completion-color", task.color);
     this.islandEl.append(chip);
-    this.completionTimer = window.setTimeout(clear, 6000);
+    this.completionTimer = window.setTimeout(() => clear(true), 5720);
     this.reveal();
     State.notify();
   }
@@ -336,7 +347,7 @@ export class Island {
       openTerminal: () => {
         const task = State.focusTask;
         const target = sessionTarget(task, State.view, State.pendingApproval);
-        const projectKey = projectWindows.key(task?.id, target.sessionId);
+        const projectKey = projectWindows.key(task?.id, target.sessionId, target.path);
         const view = State.view;
         const focus = State.focusId;
         const request = State.pendingApproval?.requestId;
@@ -357,7 +368,8 @@ export class Island {
             const hosts = target.sessionId && task?.id !== CLAUDE_DESKTOP_ID && task?.id !== "agent_codex" && task?.id !== "agent_antigravity"
               ? await Bridge.sessionWindowChoices() : [];
             if (State.view !== view || State.focusId !== focus) return;
-            const choices = projectWindows.candidates(projectKey, hosts ?? []);
+            const byProject = projectWindows.candidates(projectKey, hosts ?? []);
+            const choices = byProject.length === 1 ? byProject : projectWindows.agentCandidates(task?.id, byProject);
             if (choices.length && target.sessionId) {
               const single = await openSingleSessionChoice(choices, (id) => Bridge.selectSessionWindow(target.sessionId!, id));
               if (single !== null) {
@@ -378,7 +390,10 @@ export class Island {
                   return;
                 }
                 const selected = await Bridge.selectSessionWindow(target.sessionId!, id);
-                if (selected) projectWindows.remember(projectKey, id);
+                if (selected) {
+                  projectWindows.remember(projectKey, id);
+                  projectWindows.rememberAgent(task?.id, id);
+                }
                 if (State.sessionWindowPicker !== picker || State.view !== "note") return;
                 if (selected) {
                   accepted();
@@ -1267,6 +1282,7 @@ export class Island {
       }
       if (State.mode === "compact") {
         if (hasPendingReminders()) return {w:96,h:State.otherTasks.length?168:116,r:15};
+        if (this.completionChip) return { w: 58, h: State.otherTasks.length ? 184 : 132, r: 17 };
         return this.sideLyricsCompact() ? { w: SIDE_PANEL_W, h: 194, r: EXPANDED_CORNER }
           : { w: SIDE_COMPACT_W, h: (State.otherTasks.length ? SIDE_COMPACT_H : 76)
             + (State.settings.showClock ? 18 : 0) + (this.compactUsage() ? 24 : 0), r: 15 };
@@ -1992,7 +2008,7 @@ export class Island {
       const plan = this.compactUsage();
       this.islandEl.style.setProperty("--side-clock-y", hasMinis ? plan ? "34%" : "49%" : plan ? "49%" : "73%");
       const center = hasMinis || plan ? clock && plan ? 0.18 : 0.25 : clock ? 0.3 : 0.5;
-      p = { cx: this.width.value / 2, cy: hasPendingReminders()?24:this.height.value * center + 4, diameter: 22, opacity: 1 };
+      p = { cx: this.width.value / 2, cy: hasPendingReminders() ? 24 : this.completionChip ? 28 : this.height.value * center + 4, diameter: 22, opacity: 1 };
     }
     if (!this.lateral && State.mode === "compact") {
       const hasCompanions = !!this.completionChip || hasPendingReminders() || State.otherTasks.length > 0 || this.compactUsage() || State.settings.showClock || this.compactLyrics();
