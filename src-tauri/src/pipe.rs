@@ -26,7 +26,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
@@ -277,7 +277,8 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         }
     }
 
-    note_session_window(&pipe, &payload, &event);
+    payload = note_session_window(pipe.client_pid(), payload, &event).await;
+    if payload.is_null() { return; }
     crate::herdr::observe(&payload, &event);
     // Counts for the weekly recap — never the command, path or prompt itself.
     crate::recap::observe(&app, &payload);
@@ -445,27 +446,44 @@ async fn client_gone(pipe: &mut impl Relay) {
 /// Only while the session is unknown, so the process snapshot is not taken on
 /// every event. The relay must still be running for its parents to be found:
 /// a permission request always is (it waits for us), a quick event may already
-/// have exited, and then a later event of the session tries again.
-fn note_session_window(pipe: &impl Relay, payload: &Value, event: &str) {
-    let Some(session) = payload.get("session_id").and_then(Value::as_str) else { return };
-    if !session_window::valid_session(session) { return; }
-    if event == "SessionEnd" {
+/// have exited, and then a later event of the session tries again — less often
+/// each time, for a session whose window cannot be found. The snapshot is
+/// taken off the async threads. Gives the payload back (null if that failed).
+async fn note_session_window(client: Option<u32>, payload: Value, event: &str) -> Value {
+    let due = event != "SessionEnd"
         // A completion card can still be waiting for "Open terminal". Retain
         // its bounded association; focusing verifies the window still exists.
-        return;
-    }
-    let warp = cfg!(windows) && payload["term_program"].as_str()
-        .is_some_and(|term| term.eq_ignore_ascii_case("WarpTerminal"));
-    if session_window::known(session) && (!warp || session_window::is_warp(session)) {
-        return;
-    }
-    let client = pipe.client_pid();
+        && payload.get("session_id").and_then(Value::as_str).is_some_and(|session| {
+            session_window::valid_session(session) && !window_known(session, &payload)
+                && (event == "PermissionRequest" || payload["nubo_console"].is_object()
+                    || session_window::may_look(session, Instant::now()))
+        });
+    if !due { return payload; }
+    tokio::task::spawn_blocking(move || {
+        look_for_session_window(client, &payload);
+        payload
+    }).await.unwrap_or(Value::Null)
+}
+
+fn runs_in_warp(payload: &Value) -> bool {
+    cfg!(windows) && payload["term_program"].as_str()
+        .is_some_and(|term| term.eq_ignore_ascii_case("WarpTerminal"))
+}
+
+fn window_known(session: &str, payload: &Value) -> bool {
+    session_window::known(session) && (!runs_in_warp(payload) || session_window::is_warp(session))
+}
+
+fn look_for_session_window(client: Option<u32>, payload: &Value) {
+    let Some(session) = payload.get("session_id").and_then(Value::as_str) else { return };
+    let warp = runs_in_warp(payload);
+    #[cfg(not(windows))]
     let ancestors = client.map(crate::platform::process_ancestors).unwrap_or_default();
     #[cfg(windows)]
     let console = crate::platform::session_console_window(payload);
     #[cfg(windows)]
-    let (mut owners, warp) = crate::platform::session_window_context(
-        &ancestors, warp || session_window::is_warp(session),
+    let (ancestors, mut owners, warp) = crate::platform::relay_window_context(
+        client, warp || session_window::is_warp(session),
     );
     #[cfg(windows)]
     if let Some((_, pid)) = console { owners = vec![pid]; }
@@ -478,6 +496,7 @@ fn note_session_window(pipe: &impl Relay, payload: &Value, event: &str) {
         #[cfg(windows)]
         if let Some(window) = console { session_window::remember_window(session, window); }
     }
+    session_window::looked(session, session_window::known(session), Instant::now());
 }
 
 /// Two waits: a short one for "the card is up", then the long one for a human.
@@ -575,6 +594,75 @@ mod tests {
 
     fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {
         tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+    }
+
+    /// What `wait_for_decision` answers to `replies` (each sent after its delay, in ms) and how long it took, on a
+    /// simulated clock. `close` drops the channel after the last one; otherwise it stays open and silent.
+    fn decide(replies: Vec<(u64, Reply)>, close: bool) -> (Option<String>, Duration) {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().start_paused(true).build().unwrap();
+        runtime.block_on(async {
+            let (tx, mut rx) = mpsc::channel(4);
+            let sender = async move {
+                for (after, reply) in replies {
+                    tokio::time::sleep(Duration::from_millis(after)).await;
+                    let _ = tx.send(reply).await;
+                }
+                if !close { std::future::pending::<()>().await; }
+                drop(tx);
+                std::future::pending::<()>().await;
+            };
+            let started = tokio::time::Instant::now();
+            tokio::select! {
+                answer = wait_for_decision("test", &mut rx) => (answer, started.elapsed()),
+                _ = sender => unreachable!(),
+            }
+        })
+    }
+
+    // The times are written out, not taken from the constants: changing one has to be on purpose.
+    // The simulated clock counts in milliseconds, so a timeout may land one past.
+    fn about(took: Duration, ms: u64) -> bool {
+        (ms..=ms + 2).contains(&(took.as_millis() as u64))
+    }
+
+    #[test]
+    fn a_card_that_never_comes_up_leaves_the_question_to_the_terminal() {
+        let (answer, took) = decide(vec![], false);
+        assert_eq!(answer, None);
+        assert!(about(took, 800), "{took:?}");
+    }
+
+    #[test]
+    fn nobody_clicking_leaves_the_question_to_the_terminal() {
+        let (answer, took) = decide(vec![(100, Reply::Ack)], false);
+        assert_eq!(answer, None, "Nubo never answers by itself");
+        assert!(about(took, 108_100), "{took:?}");
+    }
+
+    #[test]
+    fn a_click_counts_before_or_after_the_card_says_it_is_up() {
+        assert_eq!(decide(vec![(10, Reply::Decision("allow".into()))], false).0.as_deref(), Some("allow"));
+        let late = vec![(10, Reply::Ack), (107_000, Reply::Decision("deny".into()))];
+        assert_eq!(decide(late, false).0.as_deref(), Some("deny"));
+    }
+
+    #[test]
+    fn a_declined_or_withdrawn_card_leaves_the_question_to_the_terminal_at_once() {
+        let (answer, took) = decide(vec![(10, Reply::Decline)], false);
+        assert_eq!(answer, None);
+        assert!(about(took, 10), "{took:?}");
+        let (answer, took) = decide(vec![(10, Reply::Ack), (500, Reply::Decline)], false);
+        assert_eq!(answer, None);
+        assert!(about(took, 510), "{took:?}");
+    }
+
+    #[test]
+    fn a_closed_channel_leaves_the_question_to_the_terminal_at_once() {
+        for replies in [vec![], vec![(10, Reply::Ack)]] {
+            let (answer, took) = decide(replies, true);
+            assert_eq!(answer, None);
+            assert!(took < Duration::from_millis(50), "{took:?}");
+        }
     }
 
     #[test]

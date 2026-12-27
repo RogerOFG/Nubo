@@ -11,7 +11,7 @@ use std::time::Duration;
 use reqwest::Url;
 use serde_json::{json, Value};
 
-use crate::chat::{self, Chat, ChatContext, ChatReply, ModelInfo};
+use crate::chat::{self, Chat, ChatContext, ChatReply, Cut, FileGap, ModelInfo, Question};
 use crate::i18n::{t, tf};
 use crate::{net, secrets};
 
@@ -38,7 +38,7 @@ pub const PROVIDERS: &[Provider] = &[
         base_url: "https://api.openai.com/v1",
         key: "openai-api-key",
         models_path: "models",
-        default_model: "gpt-4o",
+        default_model: "gpt-6-luna",
         not_chat: &[
             "embed", "tts", "whisper", "dall-e", "audio", "realtime", "moderat", "codex",
             "computer-use", "transcribe", "image", "sora", "babbage", "davinci", "instruct",
@@ -51,7 +51,7 @@ pub const PROVIDERS: &[Provider] = &[
         base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
         key: "google-api-key",
         models_path: "models",
-        default_model: "gemini-2.0-flash",
+        default_model: "gemini-3.6-flash",
         not_chat: &["embed", "imagen", "veo", "aqa", "tts", "audio", "live"],
         max_tokens_field: "max_tokens",
     },
@@ -72,9 +72,11 @@ pub fn provider(id: &str) -> Option<&'static Provider> {
 }
 
 const MAX_TOKENS: u32 = 4096;
-/// Text and code files are inlined; anything larger is skipped.
+/// OpenAI's reasoning models count their reasoning in the same limit.
+const MAX_TOKENS_REASONING: u32 = 16_384;
+/// Text and code files are inlined, up to this size.
 const MAX_INLINE_TEXT: u64 = 200_000;
-/// Images are sent inline as data URLs; past this size they are skipped.
+/// The largest picture (sent inline as a data URL) and the largest PDF.
 const MAX_IMAGE: u64 = 5_000_000;
 
 fn url(p: &Provider, tail: &str) -> Result<Url, String> {
@@ -83,18 +85,26 @@ fn url(p: &Provider, tail: &str) -> Result<Url, String> {
 }
 
 /// The user's message for one turn: plain text, or text and an image part
-/// when the first turn carries a dropped picture.
-fn user_message(first: bool, context: Option<&ChatContext>, query: &str) -> Value {
+/// when the first turn carries a dropped picture. Also what is missing of a file
+/// that did not go whole; one that is too large is an error.
+fn user_message(first: bool, context: Option<&ChatContext>, query: &str) -> Result<(Value, Option<FileGap>), String> {
     let mut prefix = String::new();
     let mut image = None;
+    let mut gap = None;
     match context.filter(|_| first) {
-        Some(ChatContext::File { name, path }) => match file_part(path) {
+        Some(ChatContext::File { name, path }) => match file_part(path)? {
             Some(FilePart::Image(part)) => {
                 image = Some(part);
                 prefix = format!("File: {name}\n\n");
             }
-            Some(FilePart::Text(body)) => prefix = format!("File: {name}\nFile contents:\n{body}\n\n"),
-            None => prefix = format!("File: {name}\n\n"),
+            Some(FilePart::Text(body)) => {
+                gap = body.ends_with(TRUNCATED).then_some(FileGap::Partly);
+                prefix = format!("File: {name}\nFile contents:\n{body}\n\n");
+            }
+            None => {
+                gap = Some(FileGap::Unread);
+                prefix = format!("File: {name}\n\n");
+            }
         },
         Some(ChatContext::Window { app_name, title, url }) => {
             prefix = format!("{}\n\n", chat::window_line(app_name, title, url.as_deref()));
@@ -102,10 +112,11 @@ fn user_message(first: bool, context: Option<&ChatContext>, query: &str) -> Valu
         None => {}
     }
     let text = format!("{prefix}{query}");
-    match image {
+    let message = match image {
         None => json!({ "role": "user", "content": text }),
         Some(part) => json!({ "role": "user", "content": [part, { "type": "text", "text": text }] }),
-    }
+    };
+    Ok((message, gap))
 }
 
 fn request_body(p: &Provider, model: &str, system: &str, history: &[Value], user: &Value) -> Value {
@@ -113,7 +124,8 @@ fn request_body(p: &Provider, model: &str, system: &str, history: &[Value], user
     messages.extend(history.iter().cloned());
     messages.push(user.clone());
     let mut body = json!({ "model": model, "messages": messages });
-    body[p.max_tokens_field] = json!(MAX_TOKENS);
+    let reasons = p.id == "openai" && !model.starts_with("gpt-3") && !model.starts_with("gpt-4") && !model.starts_with("chatgpt-4");
+    body[p.max_tokens_field] = json!(if reasons { MAX_TOKENS_REASONING } else { MAX_TOKENS });
     body
 }
 
@@ -132,7 +144,24 @@ fn reply_text(p: &Provider, response: &Value) -> Result<String, String> {
     if let Some(msg) = response.pointer("/error/message").and_then(Value::as_str) {
         return Err(format!("{}: {msg}", p.name));
     }
-    Err(t("No response text."))
+    Err(match cut(response) {
+        Some(Cut::Length) => t("The answer reached its length limit before any text. Ask for something shorter."),
+        Some(cut) => cut.notice(),
+        None => t("No response text."),
+    })
+}
+
+/// Whether the answer stopped before its end.
+fn cut(response: &Value) -> Option<Cut> {
+    if let Some(msg) = response.pointer("/error/message").and_then(Value::as_str) {
+        return Some(Cut::Server(msg.to_string()));
+    }
+    match response.pointer("/choices/0/finish_reason").and_then(Value::as_str) {
+        Some("length") => Some(Cut::Length),
+        Some("content_filter") => Some(Cut::Filter),
+        Some("error") => Some(Cut::Connection),
+        _ => None,
+    }
 }
 
 fn status_error(p: &Provider, status: u16, detail: &str) -> String {
@@ -156,39 +185,45 @@ pub async fn send(
     chat: &Chat,
     p: &'static Provider,
     model: &str,
-    query: String,
+    query: Question,
     context: Option<ChatContext>,
 ) -> Result<ChatReply, String> {
     let key = secrets::get_async(p.key).await.ok_or_else(|| tf("{name} API key missing. Add it in Settings.", &[("name", p.name)]))?;
     if model.is_empty() {
         return Err(tf("Pick a {name} model above the chat box.", &[("name", p.name)]));
     }
-    let turn = chat.begin(p.id);
+    let mut turn = chat.begin(p.id);
+    turn.mail |= query.mail.is_some();
     let first = turn.first;
-    let (user, plain) = tauri::async_runtime::spawn_blocking(move || {
-        (user_message(first, context.as_ref(), &query), chat::plain_question(first, context.as_ref(), &query))
-    }).await.map_err(|error| error.to_string())?;
+    let (user, file, plain, query) = tauri::async_runtime::spawn_blocking(move || {
+        let (user, gap) = user_message(first, context.as_ref(), &query.sent())?;
+        let plain = chat::plain_question(first, context.as_ref(), &query.kept());
+        let file = match context {
+            Some(ChatContext::File { name, .. }) => gap.map(|gap| (name, gap)),
+            _ => None,
+        };
+        Ok::<_, String>((user, file, plain, query))
+    }).await.map_err(|error| error.to_string())??;
     let body = request_body(p, model, &chat::system_prompt(false), &turn.history, &user);
 
     let endpoint = url(p, "chat/completions")?;
-    let response = net::client(&endpoint, Duration::from_secs(90))?
-        .post(endpoint)
-        .bearer_auth(&key)
-        .json(&body)
-        .send()
+    let limit = Duration::from_secs(90);
+    let client = net::client(&endpoint, limit)?;
+    let chat::Answered { response, retry_after } = chat::post(limit, || client.post(endpoint.clone()).bearer_auth(&key).json(&body))
         .await
         .map_err(|e| tf("Network error: {error}", &[("error", &e.to_string())]))?;
     let status = response.status();
     if !status.is_success() {
         let body = net::read_capped(response, net::MAX_ERROR_BODY).await.unwrap_or_default();
-        return Err(status_error(p, status.as_u16(), &net::error_detail(&body)));
+        return Err(chat::with_wait(status_error(p, status.as_u16(), &net::error_detail(&body)), retry_after));
     }
     let bytes = net::read_capped(response, net::MAX_BODY).await?;
     let json: Value = serde_json::from_slice(&bytes).map_err(|e| tf("Bad API response: {error}", &[("error", &e.to_string())]))?;
     let text = reply_text(p, &json)?;
 
-    chat.commit(&turn, user, json!({ "role": "assistant", "content": text }), &plain, &text);
-    Ok(ChatReply { text })
+    chat.commit_question(&turn, &query, user, json!({ "role": "assistant", "content": text }), &plain, &text);
+    let file = file.as_ref().map(|(name, gap)| (name.as_str(), *gap));
+    Ok(ChatReply { text, notice: chat::notice_with(file, cut(&json).as_ref()) })
 }
 
 /// The provider's chat models. Only ever asked with the user's key, once they
@@ -257,6 +292,9 @@ fn is_free(m: &Value, id: &str) -> bool {
     id.ends_with(":free") || (zero("/pricing/prompt") && zero("/pricing/completion"))
 }
 
+/// How a text that was cut ends.
+const TRUNCATED: &str = "... [truncated]";
+
 enum FilePart {
     Image(Value),
     Text(String),
@@ -284,7 +322,8 @@ fn extract_pdf_text(path: &str) -> Option<String> {
             let mut cut = MAX_INLINE_TEXT as usize;
             while !full.is_char_boundary(cut) { cut -= 1; }
             full.truncate(cut);
-            full.push_str("\n... [truncated]");
+            full.push('\n');
+            full.push_str(TRUNCATED);
             break;
         }
     }
@@ -296,15 +335,15 @@ fn extract_pdf_text(path: &str) -> Option<String> {
     }
 }
 
-/// Images → image_url data URL, text/code/PDF → inline text. Larger files and
-/// binary files without extractable text go by name only.
-fn file_part(path: &str) -> Option<FilePart> {
+/// Images → image_url data URL, text/code/PDF → inline text. Binary files without
+/// extractable text go by name only; larger files are an error, before they are read.
+fn file_part(path: &str) -> Result<Option<FilePart>, String> {
     let ext = std::path::Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_lowercase();
-    let len = std::fs::metadata(path).ok()?.len();
+    let Ok(meta) = std::fs::metadata(path) else { return Ok(None) };
     let image = match ext.as_str() {
         "jpg" | "jpeg" => Some("image/jpeg"),
         "png" => Some("image/png"),
@@ -312,24 +351,20 @@ fn file_part(path: &str) -> Option<FilePart> {
         "webp" => Some("image/webp"),
         _ => None,
     };
+    let limit = if image.is_some() || ext == "pdf" { MAX_IMAGE } else { MAX_INLINE_TEXT };
+    if meta.len() > limit {
+        return Err(chat::too_large(path, limit));
+    }
     if let Some(media) = image {
-        if len > MAX_IMAGE {
-            return None;
-        }
-        let bytes = std::fs::read(path).ok()?;
-        let url = format!("data:{media};base64,{}", crate::claude::base64_for(&bytes));
-        return Some(FilePart::Image(json!({ "type": "image_url", "image_url": { "url": url } })));
+        return Ok(std::fs::read(path).ok().map(|bytes| {
+            let url = format!("data:{media};base64,{}", crate::claude::base64_for(&bytes));
+            FilePart::Image(json!({ "type": "image_url", "image_url": { "url": url } }))
+        }));
     }
     if ext == "pdf" {
-        if len > MAX_IMAGE {
-            return None;
-        }
-        return extract_pdf_text(path).map(FilePart::Text);
+        return Ok(extract_pdf_text(path).map(FilePart::Text));
     }
-    if len > MAX_INLINE_TEXT {
-        return None;
-    }
-    std::fs::read_to_string(path).ok().map(FilePart::Text)
+    Ok(std::fs::read_to_string(path).ok().map(FilePart::Text))
 }
 
 #[cfg(test)]
@@ -359,7 +394,7 @@ mod tests {
     #[test]
     fn the_request_is_system_then_history_then_the_new_turn() {
         let history = vec![json!({"role":"user","content":"a"}), json!({"role":"assistant","content":"b"})];
-        let user = user_message(false, None, "c");
+        let user = user_message(false, None, "c").unwrap().0;
         assert_eq!(user, json!({"role":"user","content":"c"}));
         let body = request_body(p("google"), "gemini-x", "sys", &history, &user);
         assert_eq!(body["model"], "gemini-x");
@@ -369,9 +404,10 @@ mod tests {
         assert_eq!(msgs[0], json!({"role":"system","content":"sys"}));
         assert_eq!(msgs[3], user);
         assert!(body.get("tools").is_none(), "chat only: no tools");
-        // OpenAI's reasoning models refuse the old field name.
+        // OpenAI's reasoning models refuse the old field name, and reason within the limit.
         let body = request_body(p("openai"), "gpt-5", "sys", &[], &user);
-        assert_eq!(body["max_completion_tokens"], MAX_TOKENS);
+        assert_eq!(body["max_completion_tokens"], MAX_TOKENS_REASONING);
+        assert_eq!(request_body(p("openai"), "gpt-4o", "sys", &[], &user)["max_completion_tokens"], MAX_TOKENS);
         assert!(body.get("max_tokens").is_none());
     }
 
@@ -383,28 +419,37 @@ mod tests {
         std::fs::write(&txt, "hello").unwrap();
         let ctx = ChatContext::File { name: "notes.txt".into(), path: txt.to_string_lossy().into() };
         assert_eq!(
-            user_message(true, Some(&ctx), "sum up")["content"],
+            user_message(true, Some(&ctx), "sum up").unwrap().0["content"],
             "File: notes.txt\nFile contents:\nhello\n\nsum up"
         );
-        assert_eq!(user_message(false, Some(&ctx), "more")["content"], "more");
+        assert_eq!(user_message(false, Some(&ctx), "more").unwrap().0["content"], "more");
+        // Past the limit the question stops and says it.
+        std::fs::File::options().write(true).open(&txt).unwrap().set_len(MAX_INLINE_TEXT + 1).unwrap();
+        assert_eq!(user_message(true, Some(&ctx), "q").unwrap_err(), "notes.txt is too large to send: 200 KB at most.");
 
         let png = dir.join("pic.png");
         std::fs::write(&png, [0x89, b'P', b'N', b'G']).unwrap();
         let ctx = ChatContext::File { name: "pic.png".into(), path: png.to_string_lossy().into() };
-        let msg = user_message(true, Some(&ctx), "what is it?");
+        let (msg, gap) = user_message(true, Some(&ctx), "what is it?").unwrap();
+        assert_eq!(gap, None);
         let parts = msg["content"].as_array().unwrap();
         assert_eq!(parts[0]["type"], "image_url");
         assert!(parts[0]["image_url"]["url"].as_str().unwrap().starts_with("data:image/png;base64,"));
         assert_eq!(parts[1], json!({"type":"text","text":"File: pic.png\n\nwhat is it?"}));
 
+        std::fs::File::options().write(true).open(&png).unwrap().set_len(MAX_IMAGE + 1).unwrap();
+        assert!(user_message(true, Some(&ctx), "q").unwrap_err().contains("5 MB at most"));
+
         let pdf = dir.join("doc.pdf");
         std::fs::write(&pdf, "%PDF").unwrap();
         let ctx = ChatContext::File { name: "doc.pdf".into(), path: pdf.to_string_lossy().into() };
-        assert_eq!(user_message(true, Some(&ctx), "q")["content"], "File: doc.pdf\n\nq");
+        let (msg, gap) = user_message(true, Some(&ctx), "q").unwrap();
+        assert_eq!(msg["content"], "File: doc.pdf\n\nq");
+        assert_eq!(gap, Some(FileGap::Unread));
         let _ = std::fs::remove_dir_all(dir);
 
         let ctx = ChatContext::Window { app_name: "Code".into(), title: "x".into(), url: None };
-        assert_eq!(user_message(true, Some(&ctx), "q")["content"], "Context — App: Code, Window: x\n\nq");
+        assert_eq!(user_message(true, Some(&ctx), "q").unwrap().0["content"], "Context — App: Code, Window: x\n\nq");
     }
 
     #[test]
@@ -414,6 +459,13 @@ mod tests {
         let failed = json!({"error":{"message":"upstream down"}});
         assert_eq!(reply_text(p("openrouter"), &failed).unwrap_err(), "OpenRouter: upstream down");
         assert_eq!(reply_text(p("google"), &json!({"choices":[]})).unwrap_err(), "No response text.");
+        assert_eq!(cut(&ok), None);
+        let half = json!({"choices":[{"finish_reason":"length","message":{"content":"Half"}}]});
+        assert_eq!((reply_text(p("openai"), &half).unwrap().as_str(), cut(&half)), ("Half", Some(Cut::Length)));
+        let filtered = json!({"choices":[{"finish_reason":"content_filter","message":{"content":""}}]});
+        assert_eq!(reply_text(p("openai"), &filtered).unwrap_err(), Cut::Filter.notice());
+        let reasoned = json!({"choices":[{"finish_reason":"length","message":{"content":null}}]});
+        assert!(reply_text(p("openai"), &reasoned).unwrap_err().contains("length limit"));
     }
 
     #[test]
@@ -501,7 +553,7 @@ mod tests {
             name: "exercises.pdf".into(),
             path: pdf_path.to_string_lossy().into(),
         };
-        let msg = user_message(true, Some(&ctx), "Please answer");
+        let msg = user_message(true, Some(&ctx), "Please answer").unwrap().0;
         let content = msg["content"].as_str().unwrap();
         assert!(content.contains("File: exercises.pdf\nFile contents:\n"));
         assert!(content.contains("Solve: 2 + 2 = ?"));

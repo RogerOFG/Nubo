@@ -26,6 +26,7 @@ const STRINGS = {
   placeholderFirst: N_("Ask me anything…"),
   placeholderNext: N_("Continue…"),
   send: N_("Send"),
+  stop: N_("Stop"),
   switchModel: N_("Switch provider or model"),
   noModel: N_("Choose a model"),
   loading: N_("Loading models…"),
@@ -34,6 +35,9 @@ const STRINGS = {
 };
 
 let nextId = 1;
+
+/** Under some answers: it was cut, or the file could not be read. By message id. */
+const notices = new Map<number, string>();
 
 function bubble(message: ChatMessage): HTMLElement {
   if (message.role === "user") {
@@ -48,6 +52,8 @@ function bubble(message: ChatMessage): HTMLElement {
   const { prose, plan } = splitPlan(message.content);
   renderMarkdown(reply, prose);
   if (plan) reply.append(mailPlanCard(`chat-${message.id}-${message.content.length}`, "", message.content));
+  const notice = notices.get(message.id);
+  if (notice) reply.append(h("div", { class: "picker-status", text: notice }));
   return h("div", { class: "chat-row" }, reply);
 }
 
@@ -236,7 +242,7 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     placeholder: t(STRINGS.placeholderFirst),
     spellcheck: "false",
   }) as HTMLInputElement;
-  const send = h("button", { class: "send-btn", title: tl(STRINGS.send) }, svg(ICONS.arrowUp, 11));
+  const send = h("button", { class: "send-btn" }, svg(ICONS.arrowUp, 11));
   const bar = h("div", { class: "chat-bar" }, input, send);
 
   const modelDot = h("i", { class: "model-dot" });
@@ -271,6 +277,10 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
   (el.querySelector(".card") as HTMLElement).style.setProperty("--wash", "rgba(99,102,241,0.5)");
 
   let sending = false;
+  let stopping = false;
+  // A question that failed and its error, shown until the next one: the model
+  // never answered it, so it is not part of the conversation.
+  let failed: ChatMessage[] = [];
   let renderedCount = -1;
   // A local model answers token by token: where its text so far is shown.
   let live: HTMLElement | null = null;
@@ -281,6 +291,16 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     modelName.textContent = chipLabel(State.settings, activeModel(State.settings)) || t(STRINGS.noModel);
     modelBtn.classList.toggle("open", picker.isOpen);
     modelBtn.disabled = sending;
+  }
+
+  /** The round button sends, or stops the answer being written. */
+  function drawSendButton() {
+    if (send.dataset.stops !== String(sending)) {
+      send.dataset.stops = String(sending);
+      clear(send);
+      send.append(svg(sending ? ICONS.xmark : ICONS.arrowUp, 11));
+    }
+    send.title = t(sending ? STRINGS.stop : STRINGS.send);
   }
 
   modelBtn.addEventListener("click", () => {
@@ -306,7 +326,9 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     if (picker.isOpen) picker.close();
     input.value = "";
     sending = true;
+    stopping = false;
     drawModelButton();
+    drawSendButton();
     Sound.play("send");
 
     const file = State.promptFile;
@@ -315,7 +337,10 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
       State.promptFile = null;
       State.chatHistory = [];
     }
-    State.chatHistory.push({ id: nextId++, role: "user", content: query });
+    State.chatHistory = State.chatHistory.filter((m) => !failed.includes(m));
+    failed = [];
+    const question: ChatMessage = { id: nextId++, role: "user", content: query };
+    State.chatHistory.push(question);
     State.stateOverride = "thinking";
     State.notify();
     onHeightChange();
@@ -323,17 +348,38 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     try {
       if (file) await Bridge.chatReset();
       const reply = await Bridge.chatSend(query, context, MailChat.on && HOST_OS === "windows");
-      State.chatHistory.push({ id: nextId++, role: "assistant", content: reply.text });
+      const answer: ChatMessage = { id: nextId++, role: "assistant", content: reply.text };
+      if (reply.notice) notices.set(answer.id, reply.notice);
+      State.chatHistory.push(answer);
       State.stateOverride = null;
       Sound.play("finish");
     } catch (err) {
-      if (file) State.promptFile = file;
+      // Nothing is lost: the question goes back in the field, and its file with it.
+      if (file) State.promptFile ??= file;
+      if (!input.value) input.value = query;
       State.stateOverride = null;
-      State.noteMessage = String(err).replace(/^Error:\s*/, "");
-      State.view = "note";
-      Sound.play("error");
+      const message = String(err).replace(/^Error:\s*/, "");
+      const inFront = State.view === "prompt" && !State.pendingApproval;
+      if (stopping || inFront) {
+        State.chatHistory = State.chatHistory.filter((m) => m !== question);
+      }
+      if (!stopping) {
+        if (inFront) {
+          State.noteMessage = message;
+          State.view = "note";
+        } else {
+          // Another view is up, maybe a request waiting for an answer: it stays, and
+          // the chat says what happened when the user comes back to it.
+          const error: ChatMessage = { id: nextId++, role: "assistant", content: "" };
+          notices.set(error.id, message);
+          State.chatHistory.push(error);
+          failed = [question, error];
+        }
+        Sound.play("error");
+      }
     } finally {
       sending = false;
+      drawSendButton();
       live = null;
       renderedCount = -1; // the finished answer replaces the streamed one
       drawModelButton();
@@ -349,17 +395,25 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
     }
   }
 
-  send.addEventListener("click", () => void submit());
+  send.addEventListener("click", () => {
+    if (!sending) return void submit();
+    stopping = true;
+    void Bridge.chatStop();
+  });
   input.addEventListener("keydown", (e) => {
     const key = (e as KeyboardEvent).key;
     if (key === "Enter") {
       e.preventDefault();
       void submit();
-    } else if (key === "Escape" && picker.isOpen) {
-      e.preventDefault();
-      picker.close();
     }
-    e.stopPropagation(); // Escape closes the island, not the chat
+    // Escape goes on to the island, which folds away.
+    if (key !== "Escape") e.stopPropagation();
+  });
+  el.addEventListener("keydown", (e) => {
+    if ((e as KeyboardEvent).key !== "Escape" || !picker.isOpen) return;
+    e.preventDefault();
+    e.stopPropagation(); // the open picker first
+    picker.close();
   });
 
   return {
@@ -386,6 +440,7 @@ export function buildPrompt(onHeightChange: () => void): ViewHost {
       // Leaving the chat folds the picker away.
       if (State.view !== "prompt" && picker.isOpen) picker.close();
       drawModelButton();
+      drawSendButton();
 
       input.placeholder = t(State.chatHistory.length === 0 ? STRINGS.placeholderFirst : STRINGS.placeholderNext);
       input.disabled = sending;

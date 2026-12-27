@@ -21,6 +21,18 @@ export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 export const seg = (t: number, a: number, b: number) => clamp((t - a) / (b - a), 0, 1);
 
+/** At most about 60 drawn frames a second, whatever the monitor. */
+const FRAME_MS = 1000 / 60;
+/** Enough for what only breathes. */
+const CALM_FRAME_MS = 1000 / 30;
+/** Frames come a little early or late: at 60 Hz none may be dropped for it. */
+const FRAME_SLACK_MS = 4;
+
+export function frameDue(nowMs: number, lastDrawMs: number, calm = false): boolean {
+  // A clock that went back must not stop the drawing.
+  return nowMs < lastDrawMs || nowMs - lastDrawMs >= (calm ? CALM_FRAME_MS : FRAME_MS) - FRAME_SLACK_MS;
+}
+
 /** cubic-bezier(x1,y1,x2,y2) — used for the 340 ms close curve (.45,0,.2,1). */
 export function cubicBezier(x1: number, y1: number, x2: number, y2: number): EaseFn {
   const cx = (t: number) => ((1 - t) ** 2 * 3 * t * x1) + (3 * (1 - t) * t * t * x2) + t ** 3;

@@ -91,7 +91,7 @@
 }
 
 .wa-count {
-  font: 700 9px var(--font);
+  font: 700 10px var(--font);
   color: #0b0c0e;
   background: #25d366;
   border-radius: 999px;
@@ -176,7 +176,7 @@
 }
 
 .wa-sender {
-  font: 600 9px var(--font);
+  font: 600 11px var(--font);
   color: rgba(37, 211, 102, 0.8);
   white-space: nowrap;
   overflow: hidden;
@@ -245,7 +245,7 @@
 }
 
 .wa-note {
-  font: 400 9.5px var(--font);
+  font: 400 10px var(--font);
   min-height: 0;
   padding: 2px 0 4px;
   white-space: nowrap;

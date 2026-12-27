@@ -439,6 +439,15 @@ pub fn cursor_physical() -> Option<(f64, f64)> {
     None
 }
 
+/// Not known here: the integrations keep their pace (integrations.rs).
+pub fn idle_time() -> Option<std::time::Duration> {
+    None
+}
+
+pub fn session_locked() -> bool {
+    false
+}
+
 pub fn left_button_down() -> bool {
     false
 }

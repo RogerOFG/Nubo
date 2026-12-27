@@ -147,7 +147,7 @@
   align-items: center;
   gap: 6px;
   padding-top: 7px;
-  font: 400 9.5px var(--font);
+  font: 400 11px var(--font);
   font-variant-numeric: tabular-nums;
   color: var(--dim-3);
 }

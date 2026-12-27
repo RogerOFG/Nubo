@@ -5,10 +5,13 @@
 
 import "./hub.css";
 import { h, clear } from "../views/dom";
-import { t, onLanguageChange } from "../i18n/i18n";
+import { t, tl, onLanguageChange } from "../i18n/i18n";
 import { onEvent } from "../core/bridge";
 import { FlowBridge, type FlowPrefs, type FlowStatus, type ModelsStatus, flowKeyId } from "../core/flow";
 import { hero, liveNubo, setVoiceLevel, setWindowShown } from "./hero";
+import { writeFlowPrefs } from "./native";
+import { reportSave, saveAlert } from "./save";
+import { onLeave } from "./leave";
 import { icon, keyLabel } from "./ui";
 import { searchSettings, type SettingsSearchHit } from "./search";
 
@@ -62,12 +65,17 @@ export interface HubContext {
   navigate(page: PageId): void;
   /** Reads the status again (prefs, models) and redraws the sidebar's line. */
   refresh(): Promise<FlowStatus>;
-  /** Saves new preferences and keeps them as the window's. */
-  setPrefs(change: (p: FlowPrefs) => void): Promise<void>;
+  /**
+   * Saves new preferences and keeps them as the window's. False when they could
+   * not be saved: the window says so and goes back to the saved ones.
+   */
+  setPrefs(change: (p: FlowPrefs) => void): Promise<boolean>;
   /** The band of a page, its Nubos walking. */
   hero(page: PageId, title: string, subtitle: string | null, actions?: HTMLElement[], compact?: boolean): HTMLElement;
-  /** Set by a page: called when the page is left. */
+  /** Called when the page is left; a page adds to it with `onLeave` (./leave.ts). */
   onLeave?: () => void;
+  /** The page was left, maybe before it was done drawing. */
+  left?: boolean;
 }
 
 export type FlowPageRenderer = (container: HTMLElement, ctx: HubContext) => void | Promise<void>;
@@ -76,7 +84,7 @@ export interface HubOptions {
   version: string;
   flowPages: Partial<Record<PageId, FlowPageRenderer>>;
   /** Draws the island's settings for one of the Notch pages into `container`. */
-  renderNotch(page: PageId, container: HTMLElement): Promise<void>;
+  renderNotch(page: PageId, container: HTMLElement, onLeave: (undo: () => void) => void): Promise<void>;
 }
 
 const DEFAULT_STATUS: FlowStatus = {
@@ -112,6 +120,12 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   const statusLine = h("div", { class: "hub-status" });
   const scroll = h("div", { class: "hub-scroll" });
   let rendering = 0;
+  /** What the page on screen was given: each has its own, to leave only what it set up. */
+  let pageCtx: HubContext | null = null;
+  /** The preferences as they are saved; `status` may be ahead of them for a moment. */
+  let savedPrefs = status.prefs;
+  let prefsQueue: Promise<unknown> = Promise.resolve();
+  let prefsPending = 0;
 
   const ctx: HubContext = {
     get status() {
@@ -119,7 +133,12 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     },
     navigate: (page) => void show(page),
     refresh: async () => {
-      status = (await FlowBridge.status()) ?? status;
+      await prefsQueue;
+      const fresh = await FlowBridge.status();
+      if (fresh) {
+        status = fresh;
+        savedPrefs = fresh.prefs;
+      }
       drawStatus();
       return status;
     },
@@ -128,7 +147,29 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       change(next);
       status = { ...status, prefs: next };
       drawStatus();
-      await FlowBridge.setPrefs(next);
+      prefsPending++;
+      const saved = prefsQueue.then(async () => {
+        // On top of what is saved, so an earlier change that failed stays out.
+        const prefs = { ...savedPrefs };
+        change(prefs);
+        let error: unknown = null;
+        let ok = true;
+        try {
+          await writeFlowPrefs(prefs);
+          savedPrefs = prefs;
+        } catch (cause) {
+          error = cause;
+          ok = false;
+        }
+        reportSave(error);
+        if (--prefsPending === 0) {
+          status = { ...status, prefs: savedPrefs };
+          drawStatus();
+        }
+        return ok;
+      });
+      prefsQueue = saved;
+      return saved;
     },
     hero: (page, title, subtitle, actions = [], compact = false) => hero(page, title, subtitle, actions, compact),
   };
@@ -161,8 +202,12 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   async function show(page: PageId, targetAnchor?: string) {
     const def = ALL.find((p) => p.id === page) ?? FLOW_PAGES[0];
-    ctx.onLeave?.();
-    ctx.onLeave = undefined;
+    if (pageCtx) {
+      pageCtx.left = true;
+      pageCtx.onLeave?.();
+    }
+    const own: HubContext = (pageCtx = Object.create(ctx));
+    if (def.id !== current) reportSave(null);
     current = def.id;
     activeAnchor = targetAnchor ?? null;
     for (const [id, el] of items) el.classList.toggle("on", id === current);
@@ -171,12 +216,12 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     const page_ = h("div", { class: "hub-page" });
     const renderer = opts.flowPages[def.id];
     if (renderer) {
-      await renderer(page_, ctx);
+      await renderer(page_, own);
     } else {
       page_.append(hero(def.id, def.title(), def.subtitle?.() ?? null, [], def.id === "general"));
       const container = h("div", { id: "settings-root" });
       page_.append(container);
-      await opts.renderNotch(def.id, container);
+      await opts.renderNotch(def.id, container, (undo) => onLeave(own, undo));
     }
     if (token !== rendering) return;
     clear(scroll);
@@ -212,7 +257,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   const searchClear = h("button", {
     class: "hub-search-clear",
-    title: t("Close"),
+    title: tl("Close"),
+    "aria-label": tl("Close"),
     style: "display:none",
   }, icon("x"));
 
@@ -315,7 +361,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   side.append(h("div", { class: "spacer" }), statusLine, h("div", { class: "hub-version", text: `Nubo ${opts.version}` }));
 
   clear(root);
-  root.append(side, h("main", { class: "hub-panel" }, scroll));
+  root.append(side, h("main", { class: "hub-panel" }, saveAlert(), scroll));
   drawStatus();
   await show(current);
 
@@ -324,6 +370,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (ALL.some((p) => p.id === id)) void show(id);
   });
   void onEvent<FlowPrefs>("flow-prefs", (prefs) => {
+    savedPrefs = prefs;
+    if (prefsPending > 0) return;
     status = { ...status, prefs };
     drawStatus();
   });

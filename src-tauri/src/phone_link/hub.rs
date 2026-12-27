@@ -158,6 +158,9 @@ pub struct ApprovalIn {
     pub pill_id: String,
     pub tool: String,
     pub command: String,
+    /// The relay had already shortened the command: the phone may not allow it either.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// The values the island stores for Nubo's wardrobe ("auto" follows the seasons on the phone's own calendar).
@@ -625,7 +628,7 @@ impl Hub {
         }
         if let Some(a) = approval.filter(|a| !a.request_id.is_empty()) {
             let tool = clip(&a.tool, 64);
-            let truncated = a.command.chars().count() > MAX_COMMAND_CHARS;
+            let truncated = a.truncated || a.command.chars().count() > MAX_COMMAND_CHARS;
             let command = clip(&a.command, MAX_COMMAND_CHARS);
             let approval = Approval {
                 fingerprint: fingerprint(&a.pill_id, &a.session_id, &tool, &command, &a.request_id),
@@ -1243,6 +1246,7 @@ mod tests {
             pill_id: "integration_claude".into(),
             tool: "Bash".into(),
             command: command.into(),
+            truncated: false,
         }
     }
 

@@ -116,7 +116,8 @@ export function linkSnapshot(): LinkSnapshot {
   const a = State.pendingApproval;
   const approval =
     a && !a.questions && a.requestId
-      ? { requestId: a.requestId, sessionId: a.sessionId, pillId: a.pillId, tool: a.tool, command: bareCommand(a.tool, a.command) }
+      ? { requestId: a.requestId, sessionId: a.sessionId, pillId: a.pillId, tool: a.tool, command: bareCommand(a.tool, a.command),
+          ...(a.commandCut ? { truncated: true } : {}) }
       : null;
   const question =
     a && a.questions && a.questions.length > 0 && a.requestId

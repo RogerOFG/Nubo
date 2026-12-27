@@ -10,7 +10,8 @@ import {
 } from "../../core/mail";
 import type { HubContext } from "../shell";
 import { emptyState } from "../hero";
-import { button, card, divider, icon, iconButton, label, row, select, toggle } from "../ui";
+import { reportSave } from "../save";
+import { button, card, divider, icon, iconButton, label, row, select, labelledBy, toggle } from "../ui";
 
 const EMPTY: TriageView = {
   settings: { autoSort: false, autoSortSince: null, banned: [], vip: [], rules: [] },
@@ -21,8 +22,27 @@ async function load(): Promise<TriageView> {
   return (await MailBridge.triage()) ?? EMPTY;
 }
 
-function save(settings: MailSettings) {
-  void MailBridge.setTriage(settings);
+let saving: Promise<unknown> = Promise.resolve();
+
+/**
+ * Saves a change on top of what is saved, one at a time. `view` has it once it is
+ * written; when it could not be, the window says so and the answer is false.
+ */
+function save(view: TriageView, change: (s: MailSettings) => MailSettings): Promise<boolean> {
+  const done = saving.then(async () => {
+    const next = change(view.settings);
+    try {
+      await MailBridge.setTriage(next);
+    } catch (error) {
+      reportSave(error);
+      return false;
+    }
+    view.settings = next;
+    reportSave(null);
+    return true;
+  });
+  saving = done;
+  return done;
 }
 
 function input(placeholder: string, onEnter?: () => void): HTMLInputElement {
@@ -47,8 +67,7 @@ function autoSortHint(view: TriageView, redraw: () => void): HTMLElement | null 
   if (view.settings.autoSort) return null;
   return card(row(t("Automatic sorting is off: these settings do nothing until it is on."), null,
     button(t("Turn on"), () => {
-      save({ ...view.settings, autoSort: true });
-      window.setTimeout(redraw, 300);
+      void save(view, (s) => ({ ...s, autoSort: true })).then((ok) => ok && redraw());
     }, "primary")));
 }
 
@@ -62,10 +81,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
 
   const sortCard = card(row(t("Sort new messages automatically"),
     t("Only messages that arrive from now on, in every Outlook account. The classic Outlook must be open."),
-    toggle(view.settings.autoSort, (on) => {
-      save({ ...view.settings, autoSort: on });
-      view.settings.autoSort = on;
-    })));
+    toggle(view.settings.autoSort, (on) => save(view, (s) => ({ ...s, autoSort: on })))));
   if (!view.windows) {
     sortCard.append(divider(), h("div", { class: "hub-note", text: t("Outlook is only reached on Windows.") }));
   } else if (!view.outlookOpen) {
@@ -150,16 +166,15 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
       case "move": return mailbox.value.trim() ? { kind: "move", mailbox: mailbox.value.trim() } : null;
     }
   };
-  const add = () => {
+  const add = async () => {
     const v = value.value.trim();
     const a = action();
     if (!v || !a) return;
-    const rules = [...view.settings.rules, {
+    const rule = {
       id: `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 8)}`,
       name: ruleName(field, v, a), enabled: true, conditions: [{ field, value: v }], action: a,
-    }];
-    view.settings = { ...view.settings, rules };
-    save(view.settings);
+    };
+    if (!(await save(view, (s) => ({ ...s, rules: [...s.rules, rule] })))) return;
     value.value = "";
     mailbox.value = "";
     drawRules();
@@ -174,9 +189,13 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
     kind = k;
     mailbox.style.display = k === "move" ? "" : "none";
   });
+  const ifWord = h("b", { class: "mail-if", text: t("If") });
+  const thenWord = h("b", { class: "mail-if", text: t("Then") });
+  labelledBy(fields, ifWord);
+  labelledBy(kinds, thenWord);
   page.append(card(
-    h("div", { class: "hub-row mail-rule-line" }, h("b", { class: "mail-if", text: t("If") }), fields, h("span", { class: "mail-dim", text: t("contains") }), value),
-    h("div", { class: "hub-row mail-rule-line" }, h("b", { class: "mail-if", text: t("Then") }), kinds, mailbox, h("span", { class: "grow" }), button(t("Add"), add, "primary")),
+    h("div", { class: "hub-row mail-rule-line" }, ifWord, fields, h("span", { class: "mail-dim", text: t("contains") }), value),
+    h("div", { class: "hub-row mail-rule-line" }, thenWord, kinds, mailbox, h("span", { class: "grow" }), button(t("Add"), add, "primary")),
   ));
 
   const list = card();
@@ -190,16 +209,13 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
     }
     view.settings.rules.forEach((r, i) => {
       if (i > 0) list.append(divider());
+      const name = h("span", { class: "grow", text: r.name });
       list.append(h("div", { class: "hub-list-row" },
-        toggle(r.enabled, (on) => {
-          view.settings = { ...view.settings, rules: view.settings.rules.map((x) => (x.id === r.id ? { ...x, enabled: on } : x)) };
-          save(view.settings);
-        }),
-        h("span", { class: "grow", text: r.name }),
+        labelledBy(toggle(r.enabled, (on) =>
+          save(view, (s) => ({ ...s, rules: s.rules.map((x) => (x.id === r.id ? { ...x, enabled: on } : x)) }))), name),
+        name,
         iconButton("trash", t("Delete"), () => {
-          view.settings = { ...view.settings, rules: view.settings.rules.filter((x) => x.id !== r.id) };
-          save(view.settings);
-          drawRules();
+          void save(view, (s) => ({ ...s, rules: s.rules.filter((x) => x.id !== r.id) })).then((ok) => ok && drawRules());
         }),
       ));
     });
@@ -217,12 +233,11 @@ function chipsPage(
   if (hint) page.append(hint);
   const chips = h("div", { class: "hub-chips" });
   const field = input(placeholder, () => add());
-  const add = () => {
+  const add = async () => {
     const w = field.value.trim();
-    const list = view.settings[key];
-    if (!w || list.some((x) => x.toLowerCase() === w.toLowerCase())) return;
-    view.settings = { ...view.settings, [key]: [...list, w] };
-    save(view.settings);
+    const has = (list: string[]) => list.some((x) => x.toLowerCase() === w.toLowerCase());
+    if (!w || has(view.settings[key])) return;
+    if (!(await save(view, (s) => (has(s[key]) ? s : { ...s, [key]: [...s[key], w] })))) return;
     field.value = "";
     draw();
   };
@@ -237,9 +252,7 @@ function chipsPage(
       const remove = h("button", { title: t("Delete"), "aria-label": t("Delete") });
       remove.append(icon("x"));
       remove.addEventListener("click", () => {
-        view.settings = { ...view.settings, [key]: view.settings[key].filter((x) => x !== w) };
-        save(view.settings);
-        draw();
+        void save(view, (s) => ({ ...s, [key]: s[key].filter((x) => x !== w) })).then((ok) => ok && draw());
       });
       chips.append(h("span", { class: "hub-chip" }, h("span", { text: w }), remove));
     }

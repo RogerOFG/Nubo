@@ -362,6 +362,45 @@ test("if all providers lack timed lyrics the expanded panel keeps its unavailabl
   }
 });
 
+test("a song without lyrics is not looked up again, one that could not be asked for is", async () => {
+  const fetch = Bridge.spotifyLyrics;
+  const searched = [];
+  let fail = false;
+  Bridge.spotifyLyrics = async (provider) => {
+    searched.push(provider);
+    if (fail && provider === "unison") throw new Error("offline");
+    return null;
+  };
+  const play = async (id) => {
+    Spotify.state = playing({ playing: false, track: track({ id }) });
+    syncLyrics();
+    await new Promise(setImmediate);
+  };
+  const real = Date.now;
+  try {
+    setLyricsView(true);
+    await play("instrumental");
+    await play("another");
+    assert.equal(searched.length, 6);
+    await play("instrumental");
+    assert.equal(searched.length, 6, "known to have none");
+    Date.now = () => real() + 25 * 3600_000;
+    await play("another");
+    assert.equal(searched.length, 9, "a day later it may have them");
+    Date.now = real;
+
+    fail = true;
+    await play("offline");
+    await play("instrumental");
+    await play("offline");
+    assert.equal(searched.length, 15, "a failure is not an answer");
+  } finally {
+    Date.now = real;
+    Bridge.spotifyLyrics = fetch;
+    setLyricsView(false);
+  }
+});
+
 test("turning off lyrics stops a pending lookup from querying the next provider", async () => {
   const fetch = Bridge.spotifyLyrics;
   let complete;

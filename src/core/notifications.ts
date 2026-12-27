@@ -65,9 +65,39 @@ function forView(view: IslandViewName, pill?: string | null, request?: string): 
     return false;
   });
 }
-function changed() {
-  revision++;
+/** Changes arriving within this time of a write share the next one. */
+const SAVE_EVERY = 300;
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let unsaved = false;
+function write() {
+  unsaved = false;
   try { localStorage.setItem(KEY, JSON.stringify(items)); } catch { /* This run still keeps its history. */ }
+}
+/**
+ * The first change after a quiet moment is written at once, so a lone notice
+ * is never at risk; the rest of a burst is written together.
+ */
+function save() {
+  unsaved = true;
+  if (saveTimer !== null) return;
+  write();
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    if (unsaved) save();
+  }, SAVE_EVERY);
+}
+function flush() {
+  if (unsaved) write();
+}
+if (typeof window !== "undefined") {
+  window.addEventListener?.("pagehide", flush);
+  // It bubbles up from the document.
+  window.addEventListener?.("visibilitychange", flush);
+}
+/** `stored`: whether the history itself changed, and not only what is on screen. */
+function changed(stored = true) {
+  revision++;
+  if (stored) save();
   State.notify();
 }
 
@@ -82,13 +112,13 @@ export const Notices = {
     presented.clear();
     presentedView = view;
     if (item) presented.add(item.id);
-    changed();
+    changed(false);
   },
   finishPresentation() {
     if (!presented.size) return;
     presented.clear();
     presentedView = null;
-    changed();
+    changed(false);
   },
   currentId(view: IslandViewName, pill?: string | null, request?: string) {
     const active = presentedView === view ? items.find((item) => presented.has(item.id)) : undefined;
@@ -129,4 +159,6 @@ export const Notices = {
     items = items.filter((item) => !item.read);
     changed();
   },
+  /** Writes what is still waiting to be saved. */
+  flush,
 };

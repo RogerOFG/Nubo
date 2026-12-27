@@ -808,21 +808,6 @@ body {
   background: rgba(255, 255, 255, 0.15);
 }
 
-.btn .kbd {
-  font-size: 10.5px;
-  padding: 0 4px;
-  border-radius: 4px;
-  opacity: 0.55;
-}
-
-.btn.primary .kbd {
-  border: 1px solid rgba(0, 0, 0, 0.4);
-}
-
-.btn.secondary .kbd {
-  border: 1px solid rgba(255, 255, 255, 0.4);
-}
-
 .link-btn {
   border: 0;
   background: transparent;
@@ -892,6 +877,51 @@ body {
   color: var(--dim-3);
   margin-left: auto;
   flex: 0 0 auto;
+}
+
+/* How many sessions of the agent are at work at once. */
+.who .at-work {
+  flex: 0 0 auto;
+  min-width: 16px;
+  padding: 1px 4px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--ink);
+  font: 600 10px/14px var(--font);
+  text-align: center;
+}
+
+/* "$0.42 · Sonnet · context 68%", under the ticker. */
+.session-stats {
+  margin: 3px 12px 0 108px;
+  font: 400 11px/14px var(--font);
+  color: var(--dim-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The card is lower at the sides: the ticker gives it its room. */
+.dock-lateral .session-stats {
+  margin: 0 12px 0 72px;
+}
+
+.dock-lateral .ticker:has(+ .session-stats:not([hidden])) {
+  margin-top: 2px;
+}
+
+.session-stats.full {
+  color: #f5b95a;
+}
+
+/* Read out, never seen. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .jump {
@@ -1096,16 +1126,8 @@ body {
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  animation: shimmer 2.2s linear infinite;
-}
-
-@keyframes shimmer {
-  from {
-    background-position: 130% 0;
-  }
-  to {
-    background-position: -130% 0;
-  }
+  /* The light is moved by island/shimmer.ts: an animation here, even in steps,
+     restyles the page on every frame of the monitor. */
 }
 
 /* ── Agent pills ────────────────────────────────────────────────────────── */
@@ -1135,6 +1157,11 @@ body {
     box-shadow 0.18s, filter 0.18s;
 }
 
+.pill:focus-visible {
+  outline: 2px solid #b79cf3;
+  outline-offset: 1px;
+}
+
 .pill .mini {
   margin-left: 7px;
 }
@@ -1144,7 +1171,7 @@ body {
   left: 0;
   right: 0;
   text-align: center;
-  font: 600 10px var(--font);
+  font: 600 11px var(--font);
   color: var(--dim-3);
   white-space: nowrap;
   overflow: hidden;
@@ -1235,6 +1262,32 @@ body {
   user-select: text;
 }
 
+/* What a permission authorises: all of it can be read, wrapped, scrolling past
+   the room the card has. */
+.code.command {
+  flex: 0 1 auto;
+  min-height: 27px;
+  max-height: 102px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: hidden auto;
+  text-overflow: clip;
+}
+
+/* A command too long for the relay: why there is no Allow, beside the buttons. */
+.code.command + .actions {
+  flex-wrap: wrap;
+}
+.code.command + .actions .btn {
+  flex: 0 0 auto;
+}
+.code.command + .actions .sub {
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: center;
+  font-size: 11.5px;
+}
+
 .stack {
   position: relative;
   z-index: 1;
@@ -1259,6 +1312,27 @@ body {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+/* The card grows with the question and its options (core/layout.ts); past the
+   room the window has, the options scroll. */
+.question-view .stack > * {
+  flex: 0 0 auto;
+}
+.question-view .stack > .options {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #55505f transparent;
+}
+/* Laid out at its final width from the first frame, while the island is still
+   opening: the height is measured on it. */
+#root:not(.dock-lateral) .question-view .stack {
+  width: 618px;
+}
+#root:not(.dock-lateral) .question-view .question-text:not(.codex-input-question) {
+  -webkit-line-clamp: 4;
 }
 
 .question-text {

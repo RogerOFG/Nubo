@@ -75,11 +75,33 @@ export function divider(): HTMLElement {
   return h("div", { class: "hub-divider" });
 }
 
+let fields = 0;
+
+/** A control is read out as the text beside it, in the language of that text. */
+export function labelledBy<T extends HTMLElement>(control: T, name: HTMLElement, detail?: HTMLElement | null): T {
+  const id = (el: HTMLElement) => {
+    if (!el.getAttribute("id")) el.setAttribute("id", `hub-field-${++fields}`);
+    return el.getAttribute("id")!;
+  };
+  control.setAttribute("aria-labelledby", id(name));
+  if (detail) control.setAttribute("aria-describedby", id(detail));
+  return control;
+}
+
+/** Controls without a text of their own; a button says what it does. */
+function needsName(el: HTMLElement): boolean {
+  return ["SELECT", "INPUT"].includes(el.tagName) || el.classList.contains("switch") || el.classList.contains("hub-segmented");
+}
+
 export function row(title: string, detail: string | null, ...trailing: (HTMLElement | null)[]): HTMLElement {
-  const text = h("div", { class: "text" }, h("div", { class: "title", text: title }));
-  if (detail) text.append(h("div", { class: "detail", text: detail }));
-  const el = h("div", { class: "hub-row" }, text);
-  for (const t of trailing) if (t) el.append(t);
+  const name = h("div", { class: "title", text: title });
+  const about = detail ? h("div", { class: "detail", text: detail }) : null;
+  const el = h("div", { class: "hub-row" }, h("div", { class: "text" }, name, about));
+  for (const t of trailing) {
+    if (!t) continue;
+    if (needsName(t)) labelledBy(t, name, about);
+    el.append(t);
+  }
   return el;
 }
 
@@ -95,36 +117,72 @@ export function button(text: string, onclick: () => void, kind: "" | "primary" |
   }) as HTMLButtonElement;
 }
 
+/**
+ * Tells `onChange` about each change of a control. When it answers with a
+ * promise of `false` (not saved), `show` puts the last saved value back,
+ * unless a later change is on its way.
+ */
+function settling<T>(value: T, show: (v: T) => void, onChange: (v: T) => unknown): (next: T) => void {
+  let saved = value;
+  let latest = 0;
+  return (next) => {
+    const turn = ++latest;
+    const result = onChange(next);
+    if (!(result instanceof Promise)) {
+      saved = next;
+      return;
+    }
+    void result.then((ok) => {
+      if (ok !== false) saved = next;
+      else if (turn === latest) show(saved);
+    });
+  };
+}
+
 /** The settings window's switch, so both windows look alike. */
-export function toggle(on: boolean, onChange: (v: boolean) => void): HTMLElement {
-  const el = h("button", { class: on ? "switch on" : "switch", "aria-pressed": on });
+export function toggle(on: boolean, onChange: (v: boolean) => unknown): HTMLElement {
+  const el = h("button", { class: "switch" });
+  const show = (v: boolean) => {
+    el.classList.toggle("on", v);
+    el.setAttribute("aria-pressed", String(v));
+  };
+  show(on);
+  const changed = settling(on, show, onChange);
   el.addEventListener("click", () => {
     const next = !el.classList.contains("on");
-    el.classList.toggle("on", next);
-    el.setAttribute("aria-pressed", String(next));
-    onChange(next);
+    show(next);
+    changed(next);
   });
   return el;
 }
 
-export function segmented<T extends string>(options: [T, string][], value: T, onChange: (v: T) => void): HTMLElement {
-  const el = h("div", { class: "hub-segmented" });
-  for (const [id, text] of options) {
-    const b = h("button", { class: id === value ? "on" : "", text });
-    b.addEventListener("click", () => {
-      for (const other of el.querySelectorAll("button")) other.classList.toggle("on", other === b);
-      onChange(id);
+export function segmented<T extends string>(options: [T, string][], value: T, onChange: (v: T) => unknown): HTMLElement {
+  const el = h("div", { class: "hub-segmented", role: "group" });
+  const buttons = options.map(([id, text]) => ({ id, el: h("button", { text }) }));
+  const show = (v: T) => {
+    for (const b of buttons) {
+      b.el.classList.toggle("on", b.id === v);
+      b.el.setAttribute("aria-pressed", String(b.id === v));
+    }
+  };
+  show(value);
+  const changed = settling(value, show, onChange);
+  for (const b of buttons) {
+    b.el.addEventListener("click", () => {
+      show(b.id);
+      changed(b.id);
     });
-    el.append(b);
+    el.append(b.el);
   }
   return el;
 }
 
-export function select<T extends string>(options: [T, string][], value: T, onChange: (v: T) => void): HTMLSelectElement {
+export function select<T extends string>(options: [T, string][], value: T, onChange: (v: T) => unknown): HTMLSelectElement {
   const el = h("select", { class: "hub-select" }) as HTMLSelectElement;
   for (const [id, text] of options) el.append(h("option", { value: id, text }));
   el.value = value;
-  el.addEventListener("change", () => onChange(el.value as T));
+  const changed = settling(value, (v) => (el.value = v), onChange);
+  el.addEventListener("change", () => changed(el.value as T));
   return el;
 }
 

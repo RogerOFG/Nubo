@@ -3,8 +3,9 @@
 //!
 //! Claude Code hands its status line command the session's JSON on stdin, and
 //! whatever that command prints becomes the status line. Nubo only wants the
-//! plan limits (`rate_limits`) out of it: they go on to the app in the
-//! background and nothing else of the input does. If the user had a status line
+//! plan limits (`rate_limits`) out of it, and the session's cost, model and
+//! context use: they go on to the app in the background and nothing else of the
+//! input does (no folder, no file, no text of the user's). If the user had a status line
 //! of their own, it is run the way Claude Code runs it — `/bin/sh -c` on Linux,
 //! Git Bash's `bash -c` on Windows — with the same input, and what it prints is
 //! passed on untouched, so it keeps working.
@@ -69,16 +70,35 @@ pub fn run() -> ! {
     std::process::exit(0);
 }
 
-/// The one line the app gets from a status line call: the limits and which
-/// session they came from, nothing else (no cwd, no model, no transcript).
-/// Without limits — API-key users — there is nothing to send.
+/// The longest model name passed on.
+const MAX_MODEL: usize = 60;
+
+/// The one line the app gets from a status line call: the limits, which session
+/// they came from, and that session's cost, model and context use; nothing else
+/// (no cwd, no transcript). Limits are missing for API-key users, the rest for
+/// old versions of Claude Code; with none of it there is nothing to send.
 pub fn payload(map: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
-    let limits = map.get("rate_limits").filter(|v| v.is_object())?;
-    let mut value = serde_json::json!({
-        "hook_event_name": "StatusLine",
-        "session_id": map.get("session_id").cloned().unwrap_or(serde_json::Value::Null),
-        "rate_limits": limits,
-    });
+    let number = |group: &str, key: &str| map.get(group)?.get(key).filter(|v| v.as_f64().is_some_and(|n| n >= 0.0)).cloned();
+    let model = map.get("model").and_then(|m| m.get("display_name")).and_then(|v| v.as_str())
+        .map(|name| name.trim().chars().take(MAX_MODEL).collect::<String>())
+        .filter(|name| !name.is_empty());
+    let mut value = serde_json::json!({});
+    let fields = value.as_object_mut()?;
+    for (key, found) in [
+        ("rate_limits", map.get("rate_limits").filter(|v| v.is_object()).cloned()),
+        ("nubo_model", model.map(Into::into)),
+        ("nubo_cost_usd", number("cost", "total_cost_usd")),
+        ("nubo_context_percent", number("context_window", "used_percentage")),
+    ] {
+        if let Some(found) = found {
+            fields.insert(key.into(), found);
+        }
+    }
+    if fields.is_empty() {
+        return None;
+    }
+    fields.insert("hook_event_name".into(), "StatusLine".into());
+    fields.insert("session_id".into(), map.get("session_id").cloned().unwrap_or(serde_json::Value::Null));
     truncate_strings(&mut value);
     let mut line = value.to_string();
     line.push('\n');
@@ -235,10 +255,13 @@ mod tests {
     use std::ffi::OsString;
 
     #[test]
-    fn only_the_limits_and_the_session_go_to_the_app() {
+    fn only_the_numbers_the_model_and_the_session_go_to_the_app() {
         let input = serde_json::json!({
-            "session_id": "s1", "cwd": "/secret", "model": { "id": "x" },
+            "session_id": "s1", "cwd": "/secret", "model": { "id": "x", "display_name": "Sonnet" },
             "transcript_path": "/home/me/.claude/x.jsonl",
+            "workspace": { "current_dir": "/secret", "project_dir": "/secret" },
+            "cost": { "total_cost_usd": 0.42, "total_duration_ms": 9000 },
+            "context_window": { "used_percentage": 68, "context_window_size": 200000 },
             "rate_limits": { "five_hour": { "used_percentage": 42, "resets_at": 1 } }
         });
         let line = payload(input.as_object().unwrap()).unwrap();
@@ -247,12 +270,25 @@ mod tests {
         assert_eq!(v["hook_event_name"], "StatusLine");
         assert_eq!(v["session_id"], "s1");
         assert_eq!(v["rate_limits"]["five_hour"]["used_percentage"], 42);
-        assert_eq!(v.as_object().unwrap().len(), 3);
+        assert_eq!(v["nubo_model"], "Sonnet");
+        assert_eq!(v["nubo_cost_usd"], 0.42);
+        assert_eq!(v["nubo_context_percent"], 68);
+        assert_eq!(v.as_object().unwrap().len(), 6);
+        assert!(!line.contains("secret"));
     }
 
     #[test]
-    fn without_limits_nothing_is_sent() {
-        // API-key users get no rate_limits.
+    fn an_api_key_session_sends_its_numbers_without_limits() {
+        let input = serde_json::json!({ "session_id": "s1", "cost": { "total_cost_usd": 1.5 }, "context_window": { "used_percentage": null } });
+        let v: serde_json::Value = serde_json::from_str(payload(input.as_object().unwrap()).unwrap().trim()).unwrap();
+        assert_eq!(v["nubo_cost_usd"], 1.5);
+        assert_eq!(v.as_object().unwrap().len(), 3, "no empty fields: {v}");
+    }
+
+    #[test]
+    fn without_numbers_nothing_is_sent() {
+        let odd = serde_json::json!({ "session_id": "s1", "cost": { "total_cost_usd": "1" }, "model": { "display_name": " " } });
+        assert!(payload(odd.as_object().unwrap()).is_none());
         assert!(payload(serde_json::json!({ "session_id": "s1" }).as_object().unwrap()).is_none());
         assert!(payload(serde_json::json!({ "rate_limits": "x" }).as_object().unwrap()).is_none());
     }

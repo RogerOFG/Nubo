@@ -25,6 +25,7 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
     period = p;
     draw();
   });
+  picker.setAttribute("aria-label", t("Statistics"));
   page.append(ctx.hero("insights", t("Statistics"), t("What you dictated, how fast, and where."), [picker]), body);
 
   function stat(labelText: string, value: string, sub: string | null) {

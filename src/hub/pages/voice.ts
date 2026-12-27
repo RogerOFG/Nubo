@@ -25,7 +25,7 @@ function elevenKey(): HTMLElement {
       );
       return;
     }
-    const input = h("input", { class: "hub-input", type: "password", placeholder: t("ElevenLabs key"), autocomplete: "off", spellcheck: "false", style: "width:220px" }) as HTMLInputElement;
+    const input = h("input", { class: "hub-input", type: "password", placeholder: t("ElevenLabs key"), "aria-label": t("ElevenLabs key"), autocomplete: "off", spellcheck: "false", style: "width:220px" }) as HTMLInputElement;
     const save = button(t("Save key"), () => {
       const value = input.value.trim();
       if (!value) return;
@@ -45,11 +45,16 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
   const prefs = status.prefs;
   page.append(ctx.hero("voice", "OK Nubo", t("Say « OK Nubo », then ask anything: add a pill, play music, the weather, an email to prepare.")));
 
+  /** The page changes with some of its settings: drawn again once they are saved. */
+  const reopen = (ok: boolean) => {
+    if (ok) ctx.navigate("voice");
+    return ok;
+  };
   const ready = status.models.parakeet.state === "ready";
   page.append(label(t("Listening")));
   const main = card(
     row(t("Listen for « OK Nubo »"), t("The microphone stays open; only what follows « OK Nubo » goes further."),
-      toggle(prefs.voice, (on) => void ctx.setPrefs((p) => (p.voice = on)).then(() => ctx.navigate("voice")))),
+      toggle(prefs.voice, (on) => ctx.setPrefs((p) => (p.voice = on)).then(reopen))),
     divider(),
     row(t("Parakeet, on your computer"), t("Hears « OK Nubo » here, without the internet."), modelsControl(ctx, () => ctx.navigate("voice"))),
   );
@@ -63,12 +68,12 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
   page.append(label(t("Answers")));
   const outputs: [VoiceOutput, string][] = [["system", t("System voice")], ["elevenlabs", "ElevenLabs"], ["off", t("Text only")]];
   const answers = card(
-    row(t("Nubo answers out loud"), null, segmented(outputs, prefs.voiceOutput, (v) => void ctx.setPrefs((p) => (p.voiceOutput = v)).then(() => ctx.navigate("voice")))),
+    row(t("Nubo answers out loud"), null, segmented(outputs, prefs.voiceOutput, (v) => ctx.setPrefs((p) => (p.voiceOutput = v)).then(reopen))),
   );
   if (prefs.voiceOutput === "elevenlabs") {
     answers.append(
       divider(),
-      row(t("Voice"), null, segmented([["female", t("Female")], ["male", t("Male")]], prefs.voiceGender, (g) => void ctx.setPrefs((p) => (p.voiceGender = g)))),
+      row(t("Voice"), null, segmented([["female", t("Female")], ["male", t("Male")]], prefs.voiceGender, (g) => ctx.setPrefs((p) => (p.voiceGender = g)))),
       divider(),
       row(t("ElevenLabs key"), null, elevenKey()),
     );

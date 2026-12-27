@@ -1,4 +1,5 @@
-import { enqueueAlert, occupied, reserveAlert } from "./alert-queue";
+import { enqueueAlert, enqueueRequest, occupied, requestMustWait, reserveAlert } from "./alert-queue";
+import { Sessions, type AgentSession } from "./sessions";
 import { hasPendingReminders } from "../core/todos";
 import { projectWindows } from "../core/session-target";
 // Hook events from Claude Code and every other agent → island state.
@@ -17,6 +18,7 @@ import { agentColor, agentName, takesCard, validateAgent } from "./agents";
 import { alertNeedsResponse, RESPONSE_ALERT_SECONDS } from "./fsm";
 import type { Island } from "./island";
 import { parseClaudePlan, restorePlanUsage } from "../core/plan";
+import { forgetSessionStats, noteSessionStats } from "../core/session-stats";
 import { setClaudePlanUsage, storedClaudePlanUsage } from "../views/usage";
 import { N_, t } from "../i18n/i18n";
 import { Launch } from "../core/launch";
@@ -84,7 +86,7 @@ function dropQueued(match: (x: ApprovalInfo) => boolean): ApprovalInfo[] {
 /** Takes the approval or question card down and gives the island back. */
 export function dropPendingCard(island: Island): void {
   if (!State.pendingApproval) return;
-  const resumeRecap = State.endApproval();
+  const resume = State.endApproval();
   if (State.pendingApproval) {
     // The next request in line takes the card, the way a new one comes up.
     const view = State.pendingApproval.questions ? "question" : "approval";
@@ -95,7 +97,7 @@ export function dropPendingCard(island: Island): void {
   }
   island.dropPin();
   if (State.view === "approval" || State.view === "question") {
-    island.setView(resumeRecap ? "recap" : State.defaultView());
+    island.setView(resume ?? State.defaultView());
   }
   State.notify();
 }
@@ -213,6 +215,8 @@ interface HookPayload {
   tool_input?: Record<string, unknown>;
   /** Set by the relay when an edit was too big to forward whole (> 256 KB). */
   nubo_diff_truncated?: boolean;
+  /** Set by the relay when the text a permission card shows was too long to forward whole. */
+  nubo_command_cut?: boolean;
   /** Optional agent tag: lowercase, digits and hyphens, ≤ 24 chars. */
   nubo_agent?: string;
   /** "agy_pre_tool": an Antigravity command Nubo may show on the card (agents.ts). */
@@ -302,6 +306,7 @@ function stepLabel(tool: string, input: Record<string, unknown>): string {
  * Ordered by how specific the field is, so an unfamiliar tool still shows
  * whatever identifying string it carries instead of falling back to its name.
  */
+// Same list and order as shown_field in hook/src/main.rs.
 const APPROVAL_FIELDS = [
   "command", // Bash, PowerShell
   "file_path", // Write, Edit, MultiEdit, NotebookEdit
@@ -368,6 +373,52 @@ function clearSession(id: string) {
   t.finalLine = null;
 }
 
+/** A request on the pill's card outranks what its other sessions do. */
+function heldByRequest(id: string, sessionId: string): boolean {
+  const req = State.pendingApproval;
+  return !!sessionId && req?.pillId === id && req.sessionId !== sessionId;
+}
+
+/** The pill goes back to a session that is still at work. */
+function showSession(s: AgentSession) {
+  const task = State.tasks.find((x) => x.id === s.agent);
+  if (!task) return;
+  if (task.sessionId !== s.id) {
+    task.sessionId = s.id || null;
+    delete task.sessionTurnId;
+    if (s.cwd) {
+      task.sessionCwd = s.cwd;
+      // An agent's pill keeps the agent's name.
+      if (task.source === "claudeCode" || s.agent === CURSOR_ID) task.name = s.name;
+    }
+  }
+  if (State.pendingApproval?.pillId === s.agent) return;
+  if (task.finalLine != null && s.step) State.appendStep(s.agent, s.step);
+  task.finalLine = null;
+  State.updateTask(s.agent, s.state);
+}
+
+/**
+ * A turn that never said it was over: the terminal was closed by force, or the
+ * answer interrupted. The pill stops claiming work nobody is doing.
+ */
+function sessionWentQuiet(s: AgentSession) {
+  // The transcript watcher still follows this Codex turn: long, not dead.
+  if (s.agent === "agent_codex" && watchedCodexTurn?.session === s.id) {
+    Sessions.work(s, "working");
+    return;
+  }
+  const task = State.tasks.find((x) => x.id === s.agent);
+  if (!task || (task.state !== "thinking" && task.state !== "working")) return;
+  const other = Sessions.otherBusy(s.agent, s.id);
+  if (other) {
+    if ((task.sessionId ?? "") === s.id) showSession(other);
+    return;
+  }
+  clearSession(s.agent);
+  State.notify();
+}
+
 /** The final message stays on the card until the next turn starts. */
 function clearFinalLine(id: string) {
   const t = State.tasks.find((x) => x.id === id);
@@ -379,19 +430,21 @@ function clearFinalLine(id: string) {
  * ticker step with its +N −M counts. Nothing is kept for a pill that does not
  * exist, so a stray event cannot grow memory. An edit the relay had to cut
  * would give wrong counts: the PreToolUse step ("Edits · file") stands alone.
+ * After the turn's final message (`step` false) only the diff is kept.
  */
-function recordDiff(agentId: string, payload: HookPayload) {
+function recordDiff(agentId: string, payload: HookPayload, step = true) {
   if (payload.nubo_diff_truncated) return;
   if (!State.tasks.some((t) => t.id === agentId)) return;
   const diff = buildFileDiff(payload.tool_name ?? "", payload.tool_input ?? {});
   if (!diff) return;
   const id = State.appendSessionDiff(agentId, diff);
-  State.appendStep(agentId, makeDiffStep(fileName(diff.path), diff.added, diff.removed, id));
+  if (step) State.appendStep(agentId, makeDiffStep(fileName(diff.path), diff.added, diff.removed, id));
 }
 
 export function registerHookHandlers(island: Island) {
   // The last plan numbers seen survive a restart, as on the Mac.
   State.planUsage ??= restorePlanUsage(storedClaudePlanUsage());
+  Sessions.onQuiet(sessionWentQuiet);
   void onEvent<HookPayload>("hook", (payload) => handleHook(island, payload));
   // The relay stopped waiting without a decision and the terminal has taken
   // over: a card still up for that request would be lying (#857).
@@ -449,11 +502,13 @@ function watchCodexTurn(island: Island, payload: HookPayload) {
 }
 
 function handleHook(island: Island, payload: HookPayload, settledCodexStop = false) {
-  // Account-wide numbers from the status line relay, not part of any session:
-  // keep the latest, nothing else (no reveal, no sound), paused or not.
+  // Numbers from the status line relay, the plan's and the session's own: keep
+  // the latest, nothing else (no reveal, no sound), paused or not.
   if (payload.hook_event_name === "StatusLine") {
     const usage = parseClaudePlan(payload.rate_limits);
     if (usage) setClaudePlanUsage(usage);
+    if (noteSessionStats(payload.session_id, payload as Record<string, unknown>)
+      && State.tasks.some((task) => task.sessionId === payload.session_id)) State.notify();
     return;
   }
 
@@ -629,6 +684,54 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
     dropPendingCard(island);
   }
 
+  const toolKey = toolCallId || payload.call_id || payload.tool_name || "Tool";
+  const wasOver = Sessions.get(agentId, sessionId)?.busy === false;
+  // A result that arrives after Stop, of a call made before it, is not new work.
+  // Without a session ID there is no telling whose it is.
+  const lateResult = !isCodex && !!sessionId && wasOver &&
+    (name === "PostToolUse" || name === "PostToolUseFailure") &&
+    Sessions.get(agentId, sessionId)!.tools.has(toolKey);
+  if (name === "SessionEnd") {
+    Sessions.remove(agentId, sessionId);
+    forgetSessionStats(sessionId);
+  }
+  else if (name) {
+    const session = Sessions.seen(agentId, sessionId, projectName, cwd);
+    switch (name) {
+      case "UserPromptSubmit":
+        Sessions.work(session, "thinking");
+        session.step = promptStep(payload.prompt ?? payload.message ?? "");
+        break;
+      case "PreToolUse":
+        Sessions.work(session, "working");
+        Sessions.toolStarted(session, toolKey);
+        session.step = stepLabel(payload.tool_name ?? "Tool", payload.tool_input ?? {});
+        break;
+      case "PostToolUse":
+      case "PostToolUseFailure":
+        if (!lateResult) Sessions.work(session, "working");
+        Sessions.toolEnded(session, toolKey);
+        break;
+      case "PermissionRequest":
+        Sessions.work(session, "working");
+        break;
+      case "SubagentStart":
+        if (isCodex) Sessions.work(session, "working");
+        break;
+      case "Stop":
+      case "StopFailure":
+      case "Interrupt":
+        Sessions.close(session);
+        break;
+    }
+  }
+  /** Another session of this agent that is still at work. An event without a session speaks for the agent. */
+  const otherBusy = () => sessionId ? Sessions.otherBusy(agentId, sessionId) : null;
+  /** The pill shows this session's state, unless another one's request is on the card. */
+  const showState = (state: Parameters<typeof State.updateTask>[1]) => {
+    if (!heldByRequest(agentId, sessionId)) State.updateTask(agentId, state);
+  };
+
   // Read after the card above is dropped: its pill may have handed the front
   // back to the pill you were on.
   const focused = State.focusId === agentId;
@@ -662,7 +765,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       ensurePill();
       supersedeStop();
       clearFinalLine(agentId);
-      State.updateTask(agentId, "thinking");
+      showState("thinking");
       // The field is `prompt`; reading `message` meant this step was always blank.
       const asked = promptStep(payload.prompt ?? payload.message ?? "");
       if (asked) State.appendStep(agentId, asked);
@@ -696,7 +799,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         inputQuestion(payload.tool_use_id || payload.toolCall?.id || `${sessionId}/${tool}/${Date.now()}/${++observedQuestionSequence}`,
           questionText(payload.tool_input ?? {}) || t("Needs input"));
       } else {
-        State.updateTask(agentId, "working");
+        showState("working");
         State.appendStep(agentId, stepLabel(tool, payload.tool_input ?? {}));
         surface("overview", false);
       }
@@ -715,6 +818,10 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         const id = payload.tool_use_id || payload.toolCall?.id;
         if (id) resolveQuestion(id);
       }
+      if (lateResult) {
+        recordDiff(agentId, payload, false);
+        break;
+      }
       supersedeStop();
       // The question was answered in the terminal: the card would be lying.
       if (
@@ -725,14 +832,15 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         Notices.acknowledgeRequest(State.pendingApproval.requestId);
         dropPendingCard(island);
       }
-      State.updateTask(agentId, "working");
+      showState("working");
       recordDiff(agentId, payload);
       break;
 
     case "PostToolUseFailure":
+      if (lateResult) break;
       if (isCodex) ensurePill();
       supersedeStop();
-      State.updateTask(agentId, "working");
+      showState("working");
       State.appendStep(agentId, t("⚠ failed"));
       break;
 
@@ -790,7 +898,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         const task = State.tasks.find((entry) => entry.id === agentId);
         if (task) task.sessionId = sessionId;
       }
-      State.updateTask(agentId, "finished");
+      showState("finished");
       const finishedTask = State.tasks.find((task) => task.id === agentId);
       if (finishedTask) finishedTask.finishedOrigin = {
         sessionId: sessionId || finishedTask.sessionId || null,
@@ -817,12 +925,16 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       const eligible = focused || agentId === focusBeforeAlert || agentId === State.focusBeforeApproval ||
         State.settings.alertsFromAllPills || isCodex;
       if (!asking && eligible && finishedTask) {
-        const snapshot = { ...finishedTask, steps: [...finishedTask.steps] };
+        const snapshot = { ...finishedTask, state: "finished" as const, steps: [...finishedTask.steps] };
         const deliver = reserveAlert();
         if (occupied()) State.setPillBadge(agentId, "finished");
         const ready = (visible: boolean) => {
           const current = State.tasks.find(task => task.id === agentId);
-          const stale = !current || (current.finishedOrigin === snapshot.finishedOrigin && current.state !== "finished");
+          // The pill moved on: with this session's next turn the card is out of
+          // date, with another session's work it is not.
+          const movedOn = current?.finishedOrigin === snapshot.finishedOrigin && current?.state !== "finished";
+          const byAnother = !!sessionId && !Sessions.get(agentId, sessionId)?.busy && otherBusy() != null;
+          const stale = !current || (movedOn && !byAnother);
           deliver(() => {
             const item = Notices.items.find(entry => entry.id === notice.id);
             if (stale || !item || item.read) return;
@@ -865,7 +977,11 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
           // pill you had comes back when it closes (island.ts), as on the Mac. An agent
           // pill about to go hands the front back now.
           if (alertPill === agentId && ((isExternalAgent && !isCodex) || State.mode !== "expanded")) restoreAlertFocus();
-          if (isExternalAgent && !isCodex) {
+          const other = otherBusy();
+          if (other || heldByRequest(agentId, sessionId)) {
+            if (State.tasks.find((task) => task.id === agentId)?.pillBadge === "finished") State.setPillBadge(agentId, null);
+            if (other) showSession(other);
+          } else if (isExternalAgent && !isCodex) {
             State.removeTask(agentId);
           } else {
             State.updateTask(agentId, "idle");
@@ -879,8 +995,14 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
     case "Interrupt":
       // Codex: the user stopped the turn. Back to idle, nothing to celebrate.
       supersedeStop();
-      State.updateTask(agentId, "idle");
-      State.setPillBadge(agentId, null);
+      {
+        const other = otherBusy();
+        if (other) showSession(other);
+        else {
+          State.updateTask(agentId, "idle");
+          State.setPillBadge(agentId, null);
+        }
+      }
       {
         const current = State.tasks.find((entry) => entry.id === agentId);
         if (current?.inputQuestion) {
@@ -895,7 +1017,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         kind: "agents", source: agentName(validAgent ?? "claude"), title: t("Error"),
         detail: payload.message || t("Session stopped on an error."), important: true, pill: agentId, view: "error" });
       supersedeStop();
-      State.updateTask(agentId, "error");
+      showState("error");
       Sound.play("error");
       if (occupied()) State.setPillBadge(agentId, "error");
       if (focused || State.settings.alertsFromAllPills || agentId === focusBeforeAlert) {
@@ -906,7 +1028,18 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       } else State.setPillBadge(agentId, "error");
       break;
 
-    case "SessionEnd":
+    case "SessionEnd": {
+      const task = State.tasks.find((entry) => entry.id === agentId);
+      const shown = task?.sessionId ?? "";
+      const other = otherBusy();
+      if (other) {
+        // One of several sessions closed: the pill stays with those at work.
+        if (cancelStopTimer(agentId) && task?.pillBadge === "finished") State.setPillBadge(agentId, null);
+        if (shown === sessionId || task?.state === "finished") showSession(other);
+        break;
+      }
+      // The pill shows another session, which has not ended.
+      if (sessionId && shown && shown !== sessionId && Sessions.get(agentId, shown)) break;
       // Nothing left for the timer to do, and it must not outlive the session: a
       // recreated pill could otherwise be removed by the old timer.
       cancelStopTimer(agentId);
@@ -918,6 +1051,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         clearSession(agentId);
       }
       break;
+    }
 
     case "SubagentStart":
       if (isCodex) {
@@ -970,6 +1104,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         pillId: agentId,
         tool,
         command: approvalTarget(tool, input),
+        ...(payload.nubo_command_cut === true ? { commandCut: true } : {}),
         ...(questions ? { questions } : {}),
       };
       Notices.add({ key: `request/${requestId}`, kind: "agents",
@@ -981,11 +1116,11 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       // taken over and the card would be lying.
       armRequestTimeout(island, requestId);
       Sound.play(view);
-      if (occupied() && !(State.mode === "expanded" && State.view === "recap" && !State.pendingApproval)) {
-        // Another card is up: this one waits in line, its pill badged, and the
-        // card on screen stays as it is.
+      if (requestMustWait()) {
+        // Another request is up, or the user is busy in the island: this one
+        // waits in line, its pill badged, and what is on screen stays as it is.
         State.approvalQueue.push(info);
-        if (!State.pendingApproval) enqueueAlert(() => {
+        if (!State.pendingApproval) enqueueRequest(() => {
           if (State.approvalQueue[0] !== info) return;
           State.approvalQueue.shift();
           State.beginApproval(info);

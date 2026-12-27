@@ -38,13 +38,15 @@ pub const HOOK_EVENTS: &[(&str, u64)] = &[
     ("SubagentStop", 10),
 ];
 
-/// Marker that identifies a Nubo entry inside settings.json.
+/// The relay's name, which identifies a Nubo entry inside settings.json.
 const MARKER: &str = "nubo-hook";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HookStatus {
     pub installed: bool,
+    /// Installed, but this many of the events Nubo listens to are not (an older version wrote them).
+    pub missing: usize,
     /// Nubo's status line relay (plan usage) is the one in settings.json.
     pub plan_relay_installed: bool,
     pub settings_path: String,
@@ -102,8 +104,7 @@ fn entry_is_ours(entry: &Value) -> bool {
             hooks.iter().any(|h| {
                 h.get("command")
                     .and_then(Value::as_str)
-                    .map(|c| c.contains(MARKER))
-                    .unwrap_or(false)
+                    .is_some_and(|c| agents::runs_program(c, MARKER))
             })
         })
         .unwrap_or(false)
@@ -112,7 +113,7 @@ fn entry_is_ours(entry: &Value) -> bool {
 /// The status line in settings.json is Nubo's relay (old installs wrote
 /// `nubo-hook StatusLine`, new ones `nubo-hook --statusline`; both match).
 fn status_line_is_ours(v: &Value) -> bool {
-    v.get("command").and_then(Value::as_str).is_some_and(|c| c.contains(MARKER))
+    v.get("command").and_then(Value::as_str).is_some_and(|c| agents::runs_program(c, MARKER))
 }
 
 /// Settings with Nubo's hooks added; everything else is left untouched. A
@@ -193,22 +194,22 @@ fn edits(install: bool) -> Vec<FileEdit<'static>> {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
+/// How many of HOOK_EVENTS do not reach Nubo, or None when no entry at all is Nubo's.
+fn missing_events(settings: &Value) -> Option<usize> {
+    let hooks = settings.get("hooks")?.as_object()?;
+    let ours = |list: &Value| list.as_array().is_some_and(|list| list.iter().any(entry_is_ours));
+    hooks.values().any(ours).then(|| {
+        HOOK_EVENTS.iter().filter(|(event, _)| !hooks.get(*event).is_some_and(ours)).count()
+    })
+}
+
 pub fn status() -> HookStatus {
     let current = read_settings_lossy();
-    let installed = current
-        .get("hooks")
-        .and_then(Value::as_object)
-        .map(|hooks| {
-            hooks
-                .values()
-                .filter_map(Value::as_array)
-                .flatten()
-                .any(entry_is_ours)
-        })
-        .unwrap_or(false);
+    let missing = missing_events(&current);
     let hook_path = settings::hook_exe_path();
     HookStatus {
-        installed,
+        installed: missing.is_some(),
+        missing: missing.unwrap_or(0),
         plan_relay_installed: plan_relay_installed(&current),
         settings_path: settings_path().to_string_lossy().to_string(),
         hook_ready: hook_path.exists(),
@@ -486,6 +487,24 @@ mod tests {
         assert_eq!(std::fs::read(&new).unwrap(), b"{\"command\":\"old\"}");
         assert!(legacy.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hooks_from_an_older_version_are_told_from_whole_ones() {
+        assert_eq!(missing_events(&json!({})), None);
+        let theirs = json!({ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "node C:/nubo/x.js" }] }] } });
+        assert_eq!(missing_events(&theirs), None, "a folder of that name is not Nubo");
+
+        let mut settings = merged(&theirs).unwrap();
+        assert_eq!(missing_events(&settings), Some(0));
+        settings["hooks"].as_object_mut().unwrap().remove("StopFailure");
+        assert_eq!(missing_events(&settings), Some(1));
+        // Somebody else's hook for the event does not make up for ours.
+        settings["hooks"]["SubagentStop"] = theirs["hooks"]["Stop"].clone();
+        assert_eq!(missing_events(&settings), Some(2));
+        let again = merged(&settings).unwrap();
+        assert_eq!(missing_events(&again), Some(0), "installing again completes them");
+        assert_eq!(again["hooks"]["SubagentStop"].as_array().unwrap().len(), 2, "and keeps theirs");
     }
 
     #[test]

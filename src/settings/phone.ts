@@ -6,6 +6,7 @@ import { modelId, modelsOf, toggleModel, usableProviders } from "../core/phone-c
 import { PROVIDERS, type ProviderDef } from "../core/providers";
 import type { Settings } from "../core/state";
 import { h } from "../views/dom";
+import { labelledRow } from "./parts";
 import { t } from "../i18n/i18n";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
@@ -114,7 +115,7 @@ export function phoneSection(on: boolean, makeToggle: Toggle, settings: Settings
     h("h2", {}, h("span", { text: t("Android phone") })),
     h("div", { class: "hint", text: t("Send your agents' sessions to Nubo for Android and answer permission requests from the phone. Off by default; it only listens on your local network.") }),
     h("div", { class: "hint", text: t("Allow on the phone asks for the fingerprint or the screen lock. Deny does not.") }),
-    h("div", { class: "row" }, h("label", { text: t("Phone link") }), switchEl),
+    labelledRow(t("Phone link"), switchEl),
     note,
     detail,
   );
@@ -143,8 +144,8 @@ export function relayStateText(state: PhoneRelayState): string {
 function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
   const note = h("div", { class: "hint" });
   const state = h("div", { class: "hint" });
-  const address = h("input", { type: "text", placeholder: "wss://", style: "width:100%", autocomplete: "off", spellcheck: "false" }) as HTMLInputElement;
-  const access = h("input", { type: "password", style: "width:100%", autocomplete: "off", spellcheck: "false" }) as HTMLInputElement;
+  const address = h("input", { type: "text", placeholder: "wss://", "aria-label": t("Relay address"), style: "width:100%", autocomplete: "off", spellcheck: "false" }) as HTMLInputElement;
+  const access = h("input", { type: "password", "aria-label": t("Relay access key"), style: "width:100%", autocomplete: "off", spellcheck: "false" }) as HTMLInputElement;
   let current: PhoneRelayStatus = { enabled: false, url: "", hasAccess: false, state: "off", shown: true };
 
   const show = (status: PhoneRelayStatus | null) => {
@@ -199,7 +200,7 @@ function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
   return h(
     "div",
     {},
-    h("div", { class: "row" }, h("label", { text: t("Away from home Wi-Fi") }), switchEl),
+    labelledRow(t("Away from home Wi-Fi"), switchEl),
     h("div", { class: "hint", text: t("Reach this computer from your phone on mobile data or another network, through a relay you deployed yourself. Everything is encrypted end to end: the relay only forwards data it cannot read. Off by default.") }),
     h("div", { class: "row" }, h("label", { text: t("Relay address") })),
     h("div", { class: "row" }, address, saveAddress),
@@ -238,7 +239,7 @@ function detailsBlock(makeToggle: Toggle): HTMLElement {
   return h(
     "div",
     {},
-    h("div", { class: "row" }, h("label", { text: t("Show session details on the phone") }), switchEl),
+    labelledRow(t("Show session details on the phone"), switchEl),
     h("div", { class: "hint", text: t("Sends the last steps (as shown on the island, so they can include commands), the final line, the project's folder name and the colour. Never a path.") }),
     note,
   );
@@ -270,7 +271,7 @@ function answersBlock(makeToggle: Toggle): HTMLElement {
   return h(
     "div",
     {},
-    h("div", { class: "row" }, h("label", { text: t("Let the phone answer Claude Code's questions") }), switchEl),
+    labelledRow(t("Let the phone answer Claude Code's questions"), switchEl),
     h("div", { class: "hint", text: t("The phone shows each question with its options. Every answer is confirmed with the phone's fingerprint or screen lock.") }),
     note,
   );
@@ -347,7 +348,7 @@ function usageBlock(makeToggle: Toggle): HTMLElement {
   return h(
     "div",
     {},
-    h("div", { class: "row" }, h("label", { text: t("Show my plan usage on the phone") }), switchEl),
+    labelledRow(t("Show my plan usage on the phone"), switchEl),
     h("div", { class: "hint", text: t("The phone shows how much of your Claude and Codex plans is used and when they reset: the same percentages as the pills here, nothing else.") }),
     note,
   );
@@ -380,7 +381,7 @@ function recapBlock(makeToggle: Toggle): HTMLElement {
   return h(
     "div",
     {},
-    h("div", { class: "row" }, h("label", { text: t("Show my weekly recap on the phone") }), switchEl),
+    labelledRow(t("Show my weekly recap on the phone"), switchEl),
     h("div", { class: "hint", text: t("The phone shows last week's recap: time coding, sessions, files, lines, commands, permissions and the agent you used most. Counts only. The project's name is added only if you also show session details.") }),
     note,
   );
@@ -412,7 +413,7 @@ function diffsBlock(makeToggle: Toggle): HTMLElement {
   return h(
     "div",
     {},
-    h("div", { class: "row" }, h("label", { text: t("Show the files an agent changed on the phone") }), switchEl),
+    labelledRow(t("Show the files an agent changed on the phone"), switchEl),
     h("div", { class: "hint", text: t("The phone lists the files each agent changed and, when you tap one, shows what changed in it (200 lines at most, long lines cut). File names and lines go only to your paired phone, over the pinned encrypted link, and only when it asks.") }),
     note,
   );
@@ -501,7 +502,7 @@ function chatBlock(makeToggle: Toggle, settings: Settings): HTMLElement {
   return h(
     "div",
     {},
-    h("div", { class: "row" }, h("label", { text: t("Let the phone chat with my AI providers") }), switchEl),
+    labelledRow(t("Let the phone chat with my AI providers"), switchEl),
     h("div", { class: "hint", text: t("Chat uses the API keys saved on this computer. The phone never sees them, and each message may cost money.") }),
     note,
     body,

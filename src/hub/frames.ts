@@ -18,6 +18,18 @@ export function shouldAnimate(live: number, pageVisibility: string, windowShown:
   return live > 0 && windowShown && pageVisibility === "visible";
 }
 
+/** Milliseconds between two drawings: a full rate only while the pointer plays
+ *  with the Nubos, half of it for a decoration nobody is touching. */
+const ACTIVE_FRAME = 1000 / 60;
+const IDLE_FRAME = 1000 / 30;
+/** Screens do not tick exactly on time. */
+const TOLERANCE = 2;
+
+/** Whether it is time to draw again, `elapsed` ms after the last drawing. */
+export function frameDue(elapsed: number, active: boolean): boolean {
+  return elapsed >= (active ? ACTIVE_FRAME : IDLE_FRAME) - TOLERANCE;
+}
+
 /** Whether a canvas at `box` shows at least one pixel of a `width`×`height`
  *  viewport: one scrolled out of the page, or not laid out, is not drawn. */
 export function onScreen(box: Box, width: number, height: number): boolean {

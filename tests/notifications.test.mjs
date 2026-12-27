@@ -56,6 +56,7 @@ test("history persists, deduplicates and retains the newest 200 entries in time 
   for (let i = 0; i < 205; i++) Notices.add(notice(`n${i}`), now + i + 10);
   assert.equal(Notices.items.length, 200);
   assert.equal(Notices.items[0].key, "n204");
+  Notices.flush(); // a burst is written together, a moment later
   const saved = JSON.parse(storage.get("nubo.notifications.v1"));
   assert.equal(saved.length, 200);
   Notices.markRead(saved[0].id);
@@ -217,6 +218,7 @@ test("reopening restores read state, removes expired or invalid entries and hand
   reset();
   Notices.add(notice("persisted"));
   Notices.markRead();
+  Notices.flush();
   const saved = JSON.parse(storage.get("nubo.notifications.v1"));
   storage.set("nubo.notifications.v1", JSON.stringify([
     { ...saved[0], id: "expired", at: Date.now() - 31 * 86400000 },

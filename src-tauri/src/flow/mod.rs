@@ -509,13 +509,12 @@ pub fn flow_status(flow: State<Arc<Flow>>) -> FlowStatus {
 }
 
 #[tauri::command]
-pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) {
+pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) -> Result<(), String> {
     let flow = flow.inner().clone();
     let before = {
         let mut store = flow.store.lock().unwrap();
         let before = store.prefs.clone();
-        store.prefs = prefs.clone();
-        store.save_prefs();
+        store.save_prefs(prefs.clone())?;
         if before.keep_days != prefs.keep_days {
             store.prune(store::now_ms());
         }
@@ -541,6 +540,7 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, prefs: Prefs) {
         }
     }
     let _ = app.emit("flow-prefs", &prefs);
+    Ok(())
 }
 
 #[tauri::command]

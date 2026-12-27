@@ -93,7 +93,9 @@ export interface PreparedMail {
   subject: string;
   body: string;
   attachments: string[];
-  problem: "noPage" | "badAddress" | null;
+  problem: "noPage" | "ambiguousPage" | "badAddress" | null;
+  /** The pages that could be this recipient's (0-based), for the user to pick from. */
+  choices: { page: number; excerpt: string }[];
 }
 
 export type PlanPhase =
@@ -146,11 +148,16 @@ export const MailBridge = {
   act: (message: MailMessage, kind: "read" | "flag" | "unflag" | "junk" | "ignore" | "vip") =>
     call<void>("mail_act", { message, kind }),
   triage: () => call<TriageView>("mail_triage"),
-  setTriage: (settings: MailSettings) => call<void>("mail_triage_set", { settings }),
+  /** Fails when the settings could not be written. */
+  setTriage: async (settings: MailSettings): Promise<void> => {
+    if (IS_TAURI) await invoke<void>("mail_triage_set", { settings });
+  },
   clearJournal: () => call<void>("mail_journal_clear"),
   undo: (id: string) => call<void>("mail_undo", { id }),
   planShow: (id: string, text: string) => call<PlanRun>("mail_plan_show", { id, text }),
   planTest: (id: string) => call<void>("mail_plan_test", { id }),
+  planPickPage: (id: string, index: number, page: number) => call<void>("mail_plan_pick_page", { id, index, page }),
+  planOpenPage: (id: string, index: number, page: number) => call<void>("mail_plan_open_page", { id, index, page }),
   planStart: (id: string) => call<void>("mail_plan_start", { id }),
   planCancel: (id: string) => call<void>("mail_plan_cancel", { id }),
 };

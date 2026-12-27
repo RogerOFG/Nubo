@@ -3,9 +3,12 @@ import { lateralEdge } from "../core/dock";
 // colours and wording are copied from the Swift views so both platforms read
 // identically.
 
-import { h, svg, clear, dot } from "./dom";
+import { h, svg, clear, dot, pressable } from "./dom";
 import { ICONS } from "./icons";
 import { Ticker } from "./ticker";
+import { announce, spoken } from "./announce";
+import { contextNearlyFull, sessionStats, statsText, type SessionStats } from "../core/session-stats";
+import { Sessions } from "../island/sessions";
 import { hasPendingReminders } from "../core/todos";
 import { State, type AgentTask } from "../core/state";
 import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
@@ -105,14 +108,8 @@ function btn(
   label: string | Msg,
   kind: "primary" | "secondary",
   onClick: () => void,
-  kbd?: string,
 ): HTMLElement {
-  return h(
-    "button",
-    { class: `btn ${kind}`, onclick: onClick },
-    h("span", { text: label }),
-    kbd ? h("span", { class: "kbd", text: kbd }) : null,
-  );
+  return h("button", { class: `btn ${kind}`, onclick: onClick }, h("span", { text: label }));
 }
 
 /** AgentWho — coloured dot + task name + grey label. */
@@ -124,6 +121,9 @@ function agentWho(task: AgentTask | null, label: string): HTMLElement {
   row.append(h("span", { text: label }));
   return row;
 }
+
+/** The same as agentWho, for a screen reader. */
+const whoIs = (label: string) => [State.focusTask?.name, label].filter(Boolean).join(" ");
 
 function stack(padLeft: number, padRight: number, ...children: Node[]): HTMLElement {
   const el = h("div", { class: "stack inset-stack" }, ...children);
@@ -242,7 +242,8 @@ function buildOverview(actions: ViewActions): ViewHost {
     State.notify();
   });
   const who = h("div", { class: "who" });
-  const tickerBody = h("div", { class: "card-body" }, who, ticker.el);
+  const stats = h("div", { class: "session-stats", hidden: true });
+  const tickerBody = h("div", { class: "card-body" }, who, ticker.el, stats);
   const leftBody = h("div", { class: "left-body" });
   const jump = h(
     "button",
@@ -417,6 +418,10 @@ function buildOverview(actions: ViewActions): ViewHost {
           h("span", { class: "name", text: task.name }),
           h("span", { class: "tool", text: t(sessionSubtitle(task.id)) }),
         );
+        const atWork = Sessions.busyCount(task.id);
+        if (atWork > 1) {
+          who.append(h("span", { class: "at-work", text: String(atWork), title: t("{n} sessions working", { n: atWork }) }));
+        }
         if (task.steps.length > 1) {
           who.append(h("span", {
             class: "count",
@@ -424,6 +429,7 @@ function buildOverview(actions: ViewActions): ViewHost {
           }));
         }
         ticker.sync(task);
+        syncStats(stats, sessionStats(task.sessionId));
       } else if (task && task.id === SPOTIFY_ID) {
         // Its own card for every state: playing, idle, not installed.
         if (mode !== "spotify") {
@@ -485,21 +491,35 @@ function buildOverview(actions: ViewActions): ViewHost {
       const pillKey = others.map((t) => `${t.id}:${t.color}:${t.pillBadge ?? ""}`).join("|");
       if (pillKey !== pillIds) {
         pillIds = pillKey;
+        // Picking a pill with the keyboard rebuilds them: the focus stays in its place.
+        const focused = Array.from(pills.children).indexOf(document.activeElement as Element);
         clear(pills);
         spotifyPill = null;
         for (const t of others) {
           if (t.id === SPOTIFY_ID) {
             spotifyPill = buildSpotifyPill(t, () => actions.setFocus(t.id));
-            pills.append(spotifyPill.el);
+            pills.append(pressable(spotifyPill.el));
           } else {
             pills.append(buildPill(t, actions));
           }
         }
         pruneMiniBots();
+        if (focused >= 0) (pills.children[focused] as HTMLElement | undefined)?.focus();
       }
       spotifyPill?.sync();
     },
   };
+}
+
+/** "$0.42 · Sonnet · context 68%", with whatever of it is known. */
+function syncStats(el: HTMLElement, s: SessionStats | null) {
+  const text = s ? statsText(s) : "";
+  const full = contextNearlyFull(s);
+  el.hidden = text === "";
+  el.classList.toggle("full", full);
+  if (el.textContent !== text) el.textContent = text;
+  const title = full ? t("The context is almost full.") : s?.costUsd != null ? t("Cost estimated by Claude Code.") : "";
+  if (el.title !== title) el.title = title;
 }
 
 /**
@@ -519,12 +539,12 @@ export function hasSessionTicker(task: AgentTask): boolean {
 function buildPill(task: AgentTask, actions: ViewActions): HTMLElement {
   const label = task.id === "integration_claude" ? pillDefinition(task.id)!.name : task.name;
   const canvas = createMiniBot(task, 24);
-  const pill = h(
+  const pill = pressable(h(
     "div",
     { class: "pill", onclick: () => actions.setFocus(task.id) },
     canvas,
     h("span", { class: "lbl", text: label }),
-  );
+  ));
   pill.style.borderColor = `${task.color}24`;
   pill.addEventListener("mouseenter", () => {
     pill.style.background = `${task.color}2e`;
@@ -578,8 +598,29 @@ function buildEmpty(actions: ViewActions): ViewHost {
 
 // ── Approval ──────────────────────────────────────────────────────────────────
 
-/** How long a fresh permission card ignores clicks on its buttons. */
+/** How long a fresh permission card or question ignores clicks on its buttons. */
 const CLICK_GUARD_MS = 600;
+
+/**
+ * The card pops up under a cursor that was busy with something else: a click
+ * meant for the window underneath must not land on Allow, or on an answer that
+ * can't be taken back. Clicks in the first moments after `shows` is given
+ * something new are ignored.
+ */
+function clickGuard() {
+  let shown: string | null = null;
+  let shownAt = 0;
+  return {
+    shows(what: string | null) {
+      if (what === shown) return;
+      shown = what;
+      shownAt = performance.now();
+    },
+    // Website demo decisions are simulated. Keep the guard on real approvals.
+    accepts: () => import.meta.env?.NUBO_SIMULATOR === true
+      || performance.now() - shownAt >= CLICK_GUARD_MS,
+  };
+}
 
 /**
  * The ⌃ in the corner of a waiting card: folds the island to its compact size
@@ -594,21 +635,20 @@ function foldButton(actions: ViewActions): HTMLElement {
   );
 }
 
-function buildApproval(actions: ViewActions): ViewHost {
+export function buildApproval(actions: ViewActions): ViewHost {
   const who = h("div");
-  const code = h("div", { class: "code" });
+  // Focusable, so a long command can be scrolled from the keyboard too.
+  const code = h("div", { class: "code command", tabindex: "0" });
   const row = h("div", { class: "actions" });
   const el = h("div", { class: "view" },
     card("amber", stack(116, 16, who, code, row), foldButton(actions)));
   let rowKey = "";
-  // The card pops up under a cursor that was busy with something else: a click
-  // meant for the window underneath must not land on Allow. Clicks in the first
-  // moments after a new request appears are ignored.
+  const guard = clickGuard();
   let shownFor: string | null = null;
-  let shownAt = 0;
-  // Website demo decisions are simulated. Keep the guard on real approvals.
-  const acceptingClicks = () => import.meta.env?.NUBO_SIMULATOR === true
-    || performance.now() - shownAt >= CLICK_GUARD_MS;
+  // The next request can take over between two frames: the text on the card must
+  // be that of the request being answered.
+  const acceptingClicks = () => guard.accepts() && (State.pendingApproval?.requestId ?? null) === shownFor;
+  // No keyboard shortcut for these: a stray key must never grant a permission.
   const guarded = (d: "allow" | "deny") => () => {
     if (!acceptingClicks()) return;
     actions.decide(d);
@@ -620,31 +660,43 @@ function buildApproval(actions: ViewActions): ViewHost {
   return {
     el,
     sync() {
-      const req = State.pendingApproval?.requestId ?? null;
-      if (req !== shownFor) {
-        shownFor = req;
-        shownAt = performance.now();
-      }
+      shownFor = State.pendingApproval?.requestId ?? null;
+      guard.shows(shownFor);
       clear(who);
       who.append(agentWho(State.focusTask, t("needs permission")));
       // The whole point of approving here rather than in the terminal: this line
       // is the command, the file path or the URL being authorised, not just the
       // name of the tool asking.
-      code.textContent = State.pendingApproval?.command || State.pendingApproval?.tool || "…";
-      code.title = code.textContent;
+      const command = State.pendingApproval?.command || State.pendingApproval?.tool || "…";
+      if (shownFor) announce(`approval/${shownFor}`, `${whoIs(t("needs permission"))}: ${spoken(command)}`);
+      if (code.textContent !== command) {
+        code.textContent = command;
+        code.title = command;
+        code.scrollTop = 0;
+      }
       // Two buttons, built once per kind of card. Rebuilding them between a
       // mouse-down and a mouse-up would swallow the click. "Always" is gone until
       // the remembered-rules list exists to back it. Antigravity waits on the card:
       // a third button hands the command back to its own prompt in the terminal,
       // where its "Always allow" lives (as on the Mac).
       const agy = State.pendingApproval?.pillId === "agent_antigravity";
-      const key = agy ? "agy" : "built";
+      const cut = State.pendingApproval?.commandCut === true;
+      const key = cut ? "cut" : agy ? "agy" : "built";
       if (rowKey === key) return;
       rowKey = key;
       clear(row);
+      // The end of this one never reached the island: no Allow for text nobody can read.
+      if (cut) {
+        row.append(
+          btn(tl("Deny"), "secondary", guarded("deny")),
+          btn(tl("Reply in terminal"), "primary", inTerminal),
+          h("div", { class: "sub", text: tl("Too long to show in full here.") }),
+        );
+        return;
+      }
       row.append(
-        btn(tl("Deny"), "secondary", guarded("deny"), "N"),
-        btn(tl("Allow"), "primary", guarded("allow"), "Y"),
+        btn(tl("Deny"), "secondary", guarded("deny")),
+        btn(tl("Allow"), "primary", guarded("allow")),
       );
       if (agy) row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
     },
@@ -669,6 +721,12 @@ export function buildQuestion(actions: ViewActions): ViewHost {
   // The buttons are only rebuilt when what they show changes: rebuilding them
   // between a mouse-down and a mouse-up would swallow the click.
   let rowKey = "";
+  // Counted from each question, not only the first: a double click on an option
+  // must not answer the next one too.
+  const guard = clickGuard();
+  const guarded = (act: () => void) => () => {
+    if (guard.accepts() && State.pendingApproval?.requestId === requestId) act();
+  };
 
   const next = (question: string, answer: string | string[], total: number) => {
     answers[question] = answer;
@@ -694,6 +752,7 @@ export function buildQuestion(actions: ViewActions): ViewHost {
         if (task?.inputQuestion) {
           title.textContent = task.inputQuestion.message;
           title.title = title.textContent;
+          announce(`question/${task.id}/${task.inputQuestion.id}`, `${whoIs(t("is asking a question"))}: ${spoken(title.textContent)}`);
           const passiveKey = `passive/${task.id}`;
           if (rowKey !== passiveKey) {
             rowKey = passiveKey;
@@ -720,6 +779,7 @@ export function buildQuestion(actions: ViewActions): ViewHost {
         answers = {};
         picked = new Set();
       }
+      guard.shows(`${requestId}:${index}`);
       const q = questions[Math.min(index, questions.length - 1)];
       const asking = questions.length > 1
         ? t("is asking ({index} of {total})", { index: index + 1, total: questions.length })
@@ -727,6 +787,8 @@ export function buildQuestion(actions: ViewActions): ViewHost {
       who.append(agentWho(State.focusTask, asking));
       title.textContent = q.question;
       title.title = q.question;
+      announce(`question/${requestId}/${index}`,
+        `${whoIs(asking)}: ${spoken(q.question)} ${q.options.map((option) => option.label).join(", ")}`);
 
       const key = `${requestId}:${index}:${[...picked].join("|")}`;
       if (rowKey === key) return;
@@ -734,7 +796,7 @@ export function buildQuestion(actions: ViewActions): ViewHost {
       clear(row);
       for (const option of q.options) {
         const on = picked.has(option.label);
-        const button = btn(option.label, on ? "primary" : "secondary", () => {
+        const button = btn(option.label, on ? "primary" : "secondary", guarded(() => {
           if (!q.multiSelect) {
             next(q.question, option.label, questions.length);
             return;
@@ -742,14 +804,14 @@ export function buildQuestion(actions: ViewActions): ViewHost {
           if (on) picked.delete(option.label);
           else picked.add(option.label);
           State.notify();
-        });
+        }));
         if (option.description) button.title = option.description;
         row.append(button);
       }
       if (q.multiSelect) {
-        const done = btn(tl("Done"), "primary", () => {
+        const done = btn(tl("Done"), "primary", guarded(() => {
           if (picked.size > 0) next(q.question, [...picked], questions.length);
-        });
+        }));
         if (picked.size === 0) done.classList.add("off");
         row.append(done);
       }
@@ -758,7 +820,7 @@ export function buildQuestion(actions: ViewActions): ViewHost {
           class: "link-btn",
           style: "color:#8e939c",
           text: tl("Answer in terminal"),
-          onclick: () => actions.answerInTerminal(),
+          onclick: guarded(() => actions.answerInTerminal()),
         }),
       );
     },
@@ -767,14 +829,27 @@ export function buildQuestion(actions: ViewActions): ViewHost {
 
 // ── Error ─────────────────────────────────────────────────────────────────────
 
-function buildError(actions: ViewActions): ViewHost {
+/** Where an agent's session is opened: its own app, or the terminal. */
+function openSessionLabel(task: AgentTask | null): string {
+  return task?.id === "agent_codex" ? t("Open Codex")
+    : task?.id === "agent_claude-desktop" ? t("Open Claude")
+    : task?.id === "agent_antigravity" ? t("Open the chat") : t("Open terminal");
+}
+
+export function buildError(actions: ViewActions): ViewHost {
   const who = h("div");
   const title = h("div", { class: "title" });
   const detail = h("div", { class: "detail" });
-  const row = h("div", { class: "actions" },
-    btn(tl("Retry"), "primary", () => actions.setView(State.defaultView())),
-    btn(tl("Open in n8n"), "secondary", () => actions.openUrl("")),
-  );
+  // A service's error is looked at in the service, an agent's in its session.
+  const openLabel = h("span");
+  const open = h("button", {
+    class: "btn primary",
+    onclick: () => {
+      if (State.focusTask?.source === "n8n") actions.openTarget();
+      else actions.openTerminal();
+    },
+  }, openLabel);
+  const row = h("div", { class: "actions" }, open, btn(tl("OK"), "secondary", () => actions.collapse()));
   const el = h("div", { class: "view" }, card("red", stack(116, 16, who, title, detail, row)));
   return {
     el,
@@ -787,6 +862,9 @@ function buildError(actions: ViewActions): ViewHost {
       title.textContent = task?.source === "n8n" ? t("Workflow stopped.") : t("Session stopped on an error.");
       detail.textContent = (task && lastTextStep(task.steps)) ?? t("No detail available.");
       detail.title = detail.textContent;
+      const label = task?.id === "integration_n8n" ? t("Open in n8n")
+        : task?.source === "n8n" ? t("Open") : openSessionLabel(task);
+      if (openLabel.textContent !== label) openLabel.textContent = label;
     },
   };
 }
@@ -813,9 +891,7 @@ function buildFinished(actions: ViewActions): ViewHost {
       title.textContent = completionText(task, task?.finalLine);
       title.title = title.textContent;
       // Sessions from the Claude desktop app live there, not in a terminal.
-      const label = task?.id === "agent_codex" ? t("Open Codex")
-        : task?.id === "agent_claude-desktop" ? t("Open Claude")
-        : task?.id === "agent_antigravity" ? t("Open the chat") : t("Open terminal");
+      const label = openSessionLabel(task);
       const span = open.firstElementChild as HTMLElement;
       if (span.textContent !== label) span.textContent = label;
     },

@@ -58,3 +58,22 @@ test("an explicit choice follows the same agent and project across sessions only
   assert.deepEqual(memory.candidates(key,changed),changed);
   assert.deepEqual(memory.candidates(key,hosts),hosts);
 });
+
+test("a window picked for one project is only the first offer for another project of the same agent", async () => {
+  const memory = new ProjectWindows();
+  const hosts = [{id:"1:10"}, {id:"2:20"}];
+  memory.observe("claude","sA","C:/p/A");
+  memory.observe("claude","sB","C:/p/B");
+  memory.remember(memory.key("claude","sA"), "2:20");
+  memory.rememberAgent("claude", "2:20");
+  const offer = memory.agentFirst("claude", memory.candidates(memory.key("claude","sB"), hosts));
+  assert.deepEqual(offer, [hosts[1], hosts[0]]);
+  const opened = [];
+  assert.equal(await openSingleSessionChoice(offer, async id => { opened.push(id); return true; }), null);
+  assert.deepEqual(opened, []);
+  // The project it was picked for still opens straight away.
+  assert.deepEqual(memory.agentFirst("claude", memory.candidates(memory.key("claude","sA"), hosts)), [hosts[1]]);
+  // A window that closed is forgotten.
+  assert.deepEqual(memory.agentFirst("claude", [hosts[0]]), [hosts[0]]);
+  assert.deepEqual(memory.agentFirst("claude", hosts), hosts);
+});

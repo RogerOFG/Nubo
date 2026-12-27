@@ -30,23 +30,27 @@ use ::windows::Win32::System::Diagnostics::ToolHelp::{
 use ::windows::Win32::System::Ole::RevokeDragDrop;
 use ::windows::Win32::System::Pipes::GetNamedPipeClientProcessId;
 use ::windows::Win32::System::Registry::{RegGetValueW, HKEY_CLASSES_ROOT, RRF_RT_REG_SZ};
-use ::windows::Win32::System::SystemInformation::GetLocalTime;
+use ::windows::Win32::System::RemoteDesktop::{
+    WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
+};
+use ::windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount};
 use ::windows::Win32::System::Threading::{
     AttachThreadInput, GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken,
     QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use ::windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyboardLayoutList, MapVirtualKeyExW, ToUnicodeEx, HKL, MAPVK_VK_TO_VSC,
+    GetAsyncKeyState, GetKeyboardLayoutList, GetLastInputInfo, MapVirtualKeyExW, ToUnicodeEx, HKL, LASTINPUTINFO, MAPVK_VK_TO_VSC,
     VK_CONTROL, VK_ESCAPE, VK_LBUTTON, VK_MENU, VK_SHIFT,
 };
 use ::windows::Win32::UI::Shell::{
     ShellExecuteExW, SHELLEXECUTEINFOW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
 };
 use ::windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, EnumChildWindows, EnumWindows, GetClassNameW, GetCursorPos,
+    EnumChildWindows, EnumWindows, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
-    IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
+    IsHungAppWindow, IsIconic, IsWindow, IsWindowVisible, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+    ShowWindowAsync, HWND_TOP, SWP_ASYNCWINDOWPOS, SWP_NOMOVE, SWP_NOSIZE,
     GWL_EXSTYLE, GW_OWNER, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WS_EX_APPWINDOW, WS_EX_NOACTIVATE,
     WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
@@ -366,6 +370,33 @@ pub fn cursor_physical() -> Option<(f64, f64)> {
     let mut p = POINT::default();
     unsafe { GetCursorPos(&mut p).ok()? };
     Some((p.x as f64, p.y as f64))
+}
+
+/// How long since the last key or mouse movement anywhere, or None when Windows does not say.
+pub fn idle_time() -> Option<std::time::Duration> {
+    let mut last = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    unsafe { GetLastInputInfo(&mut last) }.as_bool().then(|| {
+        // Both count milliseconds since the start and wrap together.
+        let now = unsafe { GetTickCount() };
+        std::time::Duration::from_millis(now.wrapping_sub(last.dwTime).into())
+    })
+}
+
+/// Whether this session is on the lock screen. When Windows does not say, it is not.
+pub fn session_locked() -> bool {
+    let (mut data, mut size) = (PWSTR::null(), 0u32);
+    let asked = unsafe { WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut data, &mut size) };
+    if asked.is_err() || data.is_null() {
+        return false;
+    }
+    let mut locked = false;
+    if size as usize >= std::mem::size_of::<WTSINFOEXW>() {
+        // SAFETY: Windows filled at least one WTSINFOEXW; read without assuming its alignment.
+        let info = unsafe { std::ptr::read_unaligned(data.0.cast::<WTSINFOEXW>()) };
+        locked = info.Level == 1 && unsafe { info.Data.WTSInfoExLevel1.SessionFlags } == WTS_SESSIONSTATE_LOCK as i32;
+    }
+    unsafe { WTSFreeMemory(data.0.cast()) };
+    locked
 }
 
 /// True while the left mouse button is held — the only signal we get that a
@@ -794,9 +825,16 @@ pub fn first_with_window(pids: &[u32]) -> Option<u32> {
     pids.iter().copied().find(|pid| windows.iter().any(|(_, owner, _)| owner == pid))
 }
 
-/// Keep Warp's owner even if its window was temporarily hidden when the hook ran.
-pub fn session_window_context(ancestors: &[u32], warp_hint: bool) -> (Vec<u32>, bool) {
+/// The relay's ancestors and the session's window among them, from one snapshot.
+pub fn relay_window_context(client: Option<u32>, warp_hint: bool) -> (Vec<u32>, Vec<u32>, bool) {
     let procs = process_table();
+    let ancestors = client.map(|pid| session_window::ancestors(&procs, pid)).unwrap_or_default();
+    let (owners, warp) = session_window_context(&procs, &ancestors, warp_hint);
+    (ancestors, owners, warp)
+}
+
+/// Keep Warp's owner even if its window was temporarily hidden when the hook ran.
+fn session_window_context(procs: &HashMap<u32, Proc>, ancestors: &[u32], warp_hint: bool) -> (Vec<u32>, bool) {
     let warp = ancestors.iter().copied().find(|pid| {
         procs.get(pid).is_some_and(|p| p.exe.eq_ignore_ascii_case("warp.exe"))
     });
@@ -865,11 +903,6 @@ pub fn completion_in_foreground(session: &str, agent: &str) -> bool {
                 }
             }
         }
-        if session_window::window(session).is_none() && session_window::lookup(session).is_none() {
-            if session_window::selected_window() == Some((foreground.0 as isize, pid)) {
-                return true;
-            }
-        }
         crate::log::line(format!("completion window: session={session} foreground_pid={pid} owners={:?} exact={}", session_window::lookup(session), session_window::window(session).is_some()));
         // Query just the foreground PID, rather than scanning all processes.
         let Ok(process)=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,false,pid) else {return false};
@@ -882,19 +915,10 @@ pub fn completion_in_foreground(session: &str, agent: &str) -> bool {
         if session_window::agent_host_matches(agent, exe) {
             return true;
         }
-        // Warp runs shells under a detached daemon so `owners` is None for CLI
-        // sessions inside Warp. When the foreground window is the sole visible
-        // Warp window, treat detached CLI completions as visible in front.
-        if session_window::window(session).is_none()
-            && session_window::lookup(session).is_none()
-            && exe.eq_ignore_ascii_case("warp.exe")
-        {
-            let warp_windows = top_windows().into_iter().filter(|(_, owner, _)| *owner == pid).count();
-            if warp_windows == 1 {
-                return true;
-            }
+        session_window::window(session).is_none() && exe.eq_ignore_ascii_case("warp.exe") && {
+            let windows = top_windows().into_iter().filter(|(_, owner, _)| *owner == pid).count();
+            session_window::sole_warp_window_shows(session, exe, windows)
         }
-        false
     }
 }
 
@@ -914,7 +938,7 @@ fn recover_session_owners(session: &str) -> Option<(Vec<u32>, bool)> {
         if !procs.get(&pid).is_some_and(|proc| ["claude.exe", "node.exe"].contains(&proc.exe.to_ascii_lowercase().as_str()))
             || process_creation_time(pid) != Some(started) || !same_user_process(pid) { continue; }
         let ancestors = session_window::ancestors(&procs, pid);
-        let (owners, warp) = session_window_context(&ancestors, false);
+        let (owners, warp) = session_window_context(&procs, &ancestors, false);
         if owners.is_empty() { continue; }
         return Some((owners, warp));
     }
@@ -975,9 +999,9 @@ pub fn select_session_window(session: &str, id: &str) -> bool {
     let warp = process_table().get(&pid).is_some_and(|proc| proc.exe.eq_ignore_ascii_case("warp.exe"));
     session_window::remember(session, vec![pid], warp);
     session_window::remember_window(session, (hwnd, pid));
-    session_window::remember_selected_window((hwnd, pid));
-    let _ = bring_forward(hwnd);
-    true
+    // The choice is kept even if Windows refuses the focus, but the caller only
+    // marks the notice read when the window really came forward.
+    bring_forward(hwnd)
 }
 
 /// When the short-lived relay exited before its ancestry could be read, use
@@ -1010,11 +1034,13 @@ fn bring_forward(raw: isize) -> bool {
         if !IsWindow(Some(hwnd)).as_bool() {
             return false;
         }
-        if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindow(hwnd, SW_RESTORE);
-        } else {
-            let _ = ShowWindow(hwnd, SW_SHOW);
+        // A program that stopped answering would hold every call below that
+        // waits for it. The others are only queued, for one that stops later.
+        if IsHungAppWindow(hwnd).as_bool() {
+            crate::log::line("window: not brought forward, its program is not responding");
+            return false;
         }
+        let _ = ShowWindowAsync(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
 
         // The island window has WS_EX_NOACTIVATE, so clicks on it do not make Nubo
         // the active foreground window. Windows blocks SetForegroundWindow unless the
@@ -1044,7 +1070,7 @@ fn bring_forward(raw: isize) -> bool {
             false
         };
 
-        let _ = BringWindowToTop(hwnd);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_ASYNCWINDOWPOS);
         let ok = SetForegroundWindow(hwnd).as_bool();
 
         if attached_target {

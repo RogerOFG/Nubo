@@ -120,8 +120,23 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
 // dropped the whole sequence — Nubo included — is drawn by src/upload, which
 // owns its own constants (USC) straight from UploadSequenceEngine.swift.
 
-/** The question view with options to pick from: room for two rows of them. */
+/** The question view with options to pick from: room for two rows of them, at least. */
 export const QUESTION_PICKER_H = 200;
+/** Past this (the window is PANEL_H high) the options scroll. */
+export const QUESTION_MAX_H = 304;
+
+/** The island for a question card whose content is `body` high: header above, borders and margin around. */
+export function questionHeight(body: number): number {
+  return Math.min(QUESTION_MAX_H, Math.max(QUESTION_PICKER_H, Math.ceil(42 + body + 2 + 10)));
+}
+
+/** The permission view when the command needs more than one line. Past that it scrolls. */
+export const APPROVAL_LONG_H = 236;
+
+/** Whether what a permission authorises needs more than the one line of the usual card. */
+export function longCommand(request: { command: string; commandCut?: boolean } | null | undefined): boolean {
+  return !!request && (request.commandCut === true || request.command.length > 60 || request.command.includes("\n"));
+}
 
 /** Chat view grows with the conversation — IslandContainer.chatPromptHeight. */
 export function chatPromptHeight(messageCount: number): number {

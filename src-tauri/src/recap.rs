@@ -10,7 +10,8 @@
 // 12-week rolling window and a hard cap on its length, and is written whole to
 // a temporary file then renamed over the old one, so a crash never leaves half
 // a file. Nothing in it ever leaves the machine.
-// Active turns are checkpointed after each work event. Session and file keys
+// Active turns are checkpointed a few seconds after a work event, several events
+// at a time: the whole history is written each time. Session and file keys
 // are SHA-256 fingerprints so a restarted app can continue the same counters.
 //
 // Aggregation (weeks, top agent, busiest day…) happens in the island
@@ -21,7 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -35,6 +36,8 @@ pub const WINDOW_SECS: i64 = 12 * 7 * 86_400;
 /// A turn with no event for two hours is closed at its last event (agent
 /// crashed, or never sent Stop) — RecapStore.pruneStale.
 const STALE_SECS: i64 = 2 * 3600;
+/// How long work events gather before they are written.
+const CHECKPOINT_AFTER: Duration = Duration::from_secs(3);
 /// Hard caps, whatever the window holds: about 2 MB of JSON at most.
 const MAX_TURNS: usize = 10_000;
 const MAX_DECISIONS: usize = 10_000;
@@ -178,6 +181,8 @@ pub struct Recap {
     requests: HashMap<String, String>,
     /// The last image saved, so "Show in folder" never takes a path from the page.
     last_saved: Option<PathBuf>,
+    /// Counts in memory that are not in the file yet.
+    dirty: bool,
 }
 
 impl Recap {
@@ -194,6 +199,7 @@ impl Recap {
             drafts,
             requests: HashMap::new(),
             last_saved: None,
+            dirty: false,
         };
         recap.prune(now);
         recap.close_stale(now);
@@ -203,10 +209,11 @@ impl Recap {
         recap
     }
 
-    /// One hook event, as the relay delivered it.
-    pub fn observe(&mut self, payload: &Value, now: i64) {
+    /// One hook event, as the relay delivered it. True when its counts wait for
+    /// a `flush` nobody has been asked for yet.
+    pub fn observe(&mut self, payload: &Value, now: i64) -> bool {
         if !self.history.prefs.enabled {
-            return;
+            return false;
         }
         self.close_stale(now);
         let event = text(payload, "hook_event_name");
@@ -249,7 +256,12 @@ impl Recap {
             }
             _ => {}
         }
-        if matches!(event, "UserPromptSubmit" | "PreToolUse" | "PostToolUse") {
+        matches!(event, "UserPromptSubmit" | "PreToolUse" | "PostToolUse") && !std::mem::replace(&mut self.dirty, true)
+    }
+
+    /// Writes what `observe` left in memory, if anything.
+    pub fn flush(&mut self) {
+        if self.dirty {
             self.save();
         }
     }
@@ -417,7 +429,9 @@ impl Recap {
         }
     }
 
-    fn save(&self) {
+    fn save(&mut self) {
+        // Even if it fails: the next event asks again.
+        self.dirty = false;
         if let Err(err) = self.write_snapshot() {
             note(format!("could not save the weekly recap history: {err}"));
         }
@@ -732,10 +746,23 @@ pub fn load() -> Store {
 /// also one of the moments the Monday recap may show up.
 pub fn observe(app: &AppHandle, payload: &Value) {
     if let Some(store) = app.try_state::<Store>() {
-        store.lock().observe(payload, now());
+        if store.lock().observe(payload, now()) {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(CHECKPOINT_AFTER).await;
+                let _ = tauri::async_runtime::spawn_blocking(move || flush(&app)).await;
+            });
+        }
     }
     if matches!(text(payload, "hook_event_name"), "SessionStart" | "UserPromptSubmit") {
         let _ = app.emit_to(WINDOW_LABEL, "recap-check", ());
+    }
+}
+
+/// Also called as Nubo quits, so the last seconds are kept.
+pub fn flush(app: &AppHandle) {
+    if let Some(store) = app.try_state::<Store>() {
+        store.lock().flush();
     }
 }
 
@@ -882,6 +909,25 @@ mod tests {
     }
 
     #[test]
+    fn work_events_are_written_together_and_a_finished_turn_at_once() {
+        let dir = scratch("checkpoint");
+        let file = dir.join("recap.json");
+        let mut r = Recap::load(file.clone(), T0);
+        assert!(r.observe(&event("UserPromptSubmit", "s", json!({})), T0), "the first one asks for a write");
+        for i in 1..50 {
+            assert!(!r.observe(&event("PreToolUse", "s", json!({"tool_name": "Bash"})), T0 + i), "the rest wait for it");
+        }
+        assert!(!file.exists());
+        r.flush();
+        assert_eq!(on_disk(&file)["active"].as_object().unwrap().len(), 1);
+        assert!(r.observe(&event("PreToolUse", "s", json!({"tool_name": "Bash"})), T0 + 60));
+        r.observe(&event("Stop", "s", json!({})), T0 + 61);
+        assert_eq!(on_disk(&file)["turns"][0]["commandsRun"], 50);
+        assert!(!r.dirty);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn unfinished_turns_survive_restart_and_finish_once_without_private_text() {
         let dir = scratch("resume-turn");
         let file = dir.join("recap.json");
@@ -891,6 +937,7 @@ mod tests {
         }));
         r.observe(&event("UserPromptSubmit", "private-session", json!({"prompt": "private prompt"})), T0);
         r.observe(&edit, T0 + 10);
+        r.flush();
         let stored = std::fs::read_to_string(&file).unwrap();
         for secret in ["private-session", "/private/file.rs", "sensitive text", "private prompt", "/home/me"] {
             assert!(!stored.contains(secret), "{secret} appeared in the saved history");
@@ -919,6 +966,7 @@ mod tests {
         let mut r = Recap::load(file.clone(), T0);
         r.observe(&event("UserPromptSubmit", "s", json!({})), T0);
         r.observe(&event("PreToolUse", "s", json!({"tool_name": "Bash"})), T0 + 30);
+        r.flush();
         drop(r);
         let restored = Recap::load(file.clone(), T0 + STALE_SECS + 60);
         assert!(restored.drafts.is_empty());

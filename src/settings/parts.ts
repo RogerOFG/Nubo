@@ -1,9 +1,10 @@
 // Small pieces every settings section draws with.
 
 import { h } from "../views/dom";
+import { labelledBy } from "../hub/ui";
 
-export function statusDot(ok: boolean): HTMLElement {
-  return h("i", { class: "dot", style: `background:${ok ? "#22c55e" : "#f4505e"}` });
+export function statusDot(ok: boolean, warn = false): HTMLElement {
+  return h("i", { class: "dot", style: `background:${!ok ? "#f4505e" : warn ? "#f5a524" : "#22c55e"}` });
 }
 
 export function renderDiff(text: string): HTMLElement {
@@ -29,6 +30,12 @@ export function settingsField(title: string, control: HTMLElement, detail?: stri
     h("div", { class: "general-field-copy" }, name, description),
     h("div", { class: "general-control" }, control, unit),
   );
+}
+
+/** A label and its control on one line, the control read out as the label. */
+export function labelledRow(label: string, control: HTMLElement): HTMLElement {
+  const name = h("label", { text: label });
+  return h("div", { class: "row" }, name, labelledBy(control, name));
 }
 
 export function settingsCard(title: string, ...children: HTMLElement[]): HTMLElement {

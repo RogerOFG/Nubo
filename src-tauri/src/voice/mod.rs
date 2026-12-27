@@ -204,11 +204,14 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             let reply = brain.respond(&app, &question);
             let answer = reply.as_ref().map(|r| r.text.clone()).unwrap_or_default();
             if answer.is_empty() {
-                let done = reply.is_some_and(|r| r.acted);
                 show(&app, Some(VoiceView {
                     phase: "speaking".into(),
                     heard: question,
-                    answer: if done { "✓".into() } else { crate::i18n::t("Nubo couldn't answer: check your Claude key in Notch → Chat.") },
+                    answer: match reply {
+                        Ok(r) if r.acted => "✓".into(),
+                        Ok(_) => crate::i18n::t("No response text."),
+                        Err(why) => why,
+                    },
                 }));
                 hide_at = Some(Instant::now() + Duration::from_secs(5));
                 continue;

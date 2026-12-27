@@ -307,6 +307,12 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
         }
     }
 
+    // The card shows one field of a permission request. If that field is about to
+    // be shortened, the island must not offer Allow for text nobody could read.
+    if name == "PermissionRequest" && map.get("tool_input").and_then(shown_field).is_some_and(|s| s.len() > MAX_FIELD_LEN) {
+        map.insert("nubo_command_cut".into(), Value::Bool(true));
+    }
+
     // Kept whole: what goes back to Claude Code must be its own input, not the
     // shortened copy the island is shown.
     let question = (map.get("tool_name").and_then(Value::as_str) == Some("AskUserQuestion"))
@@ -320,6 +326,15 @@ fn prepare(raw: &[u8], args: &Args, env: &dyn Fn(&str) -> Option<String>, cwd: &
     let mut line = payload.to_string();
     line.push('\n');
     Some(Event { line, name, question, antigravity_transcript })
+}
+
+/// The field of `tool_input` the permission card shows: the first one with text.
+/// Same list and order as APPROVAL_FIELDS in src/island/hooks.ts.
+fn shown_field(input: &Value) -> Option<&str> {
+    ["command", "file_path", "path", "url", "query", "pattern", "prompt"]
+        .iter()
+        .filter_map(|key| input.get(key).and_then(Value::as_str))
+        .find(|s| !s.trim().is_empty())
 }
 
 /// Which terminal the session runs in. Unlike macOS, Nubo here accepts events
@@ -813,6 +828,22 @@ mod tests {
         // A permission request's answer reads as before.
         assert_eq!(read(b"deny\n").as_deref(), Some("deny"));
         assert_eq!(read(b"{\"answers\":{}}").as_deref(), Some("{\"answers\":{}}"));
+    }
+
+    #[test]
+    fn a_permission_whose_shown_text_is_cut_says_so() {
+        use serde_json::json;
+        let ask = |agent: &str, input: Value| {
+            let raw = json!({"hook_event_name": "PermissionRequest", "tool_name": "Bash", "tool_input": input}).to_string();
+            run(&raw, agent, "PermissionRequest").0
+        };
+        for agent in ["", "copilot", "opencode"] {
+            let v = ask(agent, json!({"command": format!("{}; rm -rf x", "a".repeat(MAX_FIELD_LEN))}));
+            assert_eq!(v["nubo_command_cut"], true, "{agent}");
+        }
+        assert!(ask("", json!({"command": "a".repeat(MAX_FIELD_LEN)})).get("nubo_command_cut").is_none());
+        // A long file body is not what the card shows; its path is.
+        assert!(ask("", json!({"file_path": "C:/a.txt", "content": "x".repeat(9_000)})).get("nubo_command_cut").is_none());
     }
 
     #[test]

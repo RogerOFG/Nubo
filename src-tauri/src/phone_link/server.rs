@@ -38,6 +38,8 @@ use super::pairing::Identity;
 
 pub const PROTOCOL: u64 = 1;
 pub const MAX_LINE: usize = 64 * 1024;
+/// The first line, read before the code is checked.
+const MAX_HELLO: usize = 4 * 1024;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 /// An authenticated phone may be silent this long. A sleeping phone cannot ping every 20 s (its timers stop with the CPU), so a
 /// short limit here dropped it after 90 s and it only noticed on waking. Its alarm checks in every few minutes (Doze may stretch that
@@ -257,6 +259,10 @@ where
         }
         _ => return,
     };
+    // Nothing is known about who sent this: a real hello is a few hundred bytes.
+    if hello.len() > MAX_HELLO {
+        return;
+    }
     let Ok(hello) = serde_json::from_slice::<serde_json::Value>(&hello) else { return };
     if hello["type"] != "hello" {
         return;

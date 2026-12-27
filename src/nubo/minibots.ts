@@ -76,9 +76,12 @@ export function syncMiniBotStates(tasks: AgentTask[], outfitFor: (id: string) =>
   }
 }
 
-export function tickMiniBots(dt: number) {
+/** Moves and draws the mini Nubos inside `shown`; the others are not on screen. */
+export function tickMiniBots(dt: number, shown: Pick<Node, "contains"> | null) {
+  if (!shown) return;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   for (const mb of live.values()) {
+    if (!shown.contains(mb.canvas)) continue;
     const ctx = mb.canvas.getContext("2d");
     if (!ctx) continue;
     mb.engine.setDancing(mb.dancing?.() ?? false);

@@ -405,40 +405,39 @@ pub mod openwa {
     }
 }
 
-// ── GOWA's own releases (Install WhatsApp) ─────────────────────────────────────
+// ── The GOWA build Nubo installs (Install WhatsApp) ────────────────────────────
 
 pub mod release {
-    use super::*;
+    /// The version Nubo installs, with the size and SHA-256 of each of its zips. Fixed here on purpose: a file changed
+    /// later in GOWA's repository, checksums included, is refused. To move to a newer one, change the version, the
+    /// sizes and the sums together, taken from the files themselves.
+    pub const VERSION: &str = "10.9.0";
 
-    pub const LATEST_URL: &str = "https://api.github.com/repos/aldinokemal/go-whatsapp-web-multidevice/releases/latest";
-
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub struct Asset {
-        pub name: String,
-        pub url: String,
-        pub size: u64,
-        /// "sha256:<hex>" when GitHub gives it.
-        pub digest: Option<String>,
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Build {
+        pub os: &'static str,
+        pub arch: &'static str,
+        pub size: usize,
+        pub sha256: &'static str,
     }
 
-    /// `GET /releases/latest` → `{tag_name, assets: [{name, browser_download_url, size, digest?}]}`.
-    pub fn parse(data: &[u8]) -> Option<(String, Vec<Asset>)> {
-        let v: Value = serde_json::from_slice(data).ok()?;
-        let tag = v.get("tag_name")?.as_str()?;
-        let assets = v
-            .get("assets")?
-            .as_array()?
-            .iter()
-            .filter_map(|a| {
-                Some(Asset {
-                    name: a.get("name")?.as_str()?.to_string(),
-                    url: a.get("browser_download_url")?.as_str()?.to_string(),
-                    size: a.get("size").and_then(Value::as_u64).unwrap_or(0),
-                    digest: a.get("digest").and_then(Value::as_str).map(str::to_string),
-                })
-            })
-            .collect();
-        Some((tag.strip_prefix('v').unwrap_or(tag).to_string(), assets))
+    const BUILDS: [Build; 3] = [
+        Build { os: "windows", arch: "amd64", size: 16_345_599, sha256: "522f868ff0f782d7769edb4e41cb69fe78b8bf6d71a949e23aa7f5671631fab3" },
+        Build { os: "linux", arch: "amd64", size: 16_037_909, sha256: "b8b8e793d2bb0d7136b522aba80cc4a6259d848354c33c7c5e3bdb011011aff1" },
+        Build { os: "linux", arch: "arm64", size: 14_594_221, sha256: "25440b0a31dd4093d1f76162634c721894612d41138ac75221100a84dc4c20ca" },
+    ];
+
+    impl Build {
+        pub fn url(&self) -> String {
+            format!(
+                "https://github.com/aldinokemal/go-whatsapp-web-multidevice/releases/download/v{VERSION}/whatsapp_{VERSION}_{}_{}.zip",
+                self.os, self.arch
+            )
+        }
+    }
+
+    pub fn build(os: &str, arch: &str) -> Option<&'static Build> {
+        BUILDS.iter().find(|b| b.os == os && b.arch == arch)
     }
 
     /// GOWA's system names: "windows" or "linux"; "amd64" or "arm64".
@@ -450,23 +449,6 @@ pub mod release {
         if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" }
     }
 
-    /// The zip for this system (`whatsapp_<version>_<os>_<arch>.zip`, as GOWA's release workflow names
-    /// them) and its checksums file (`checksums-<os>.txt`, else a plain `checksums.txt`).
-    pub fn pick<'a>(assets: &'a [Asset], os: &str, arch: &str) -> Option<(&'a Asset, Option<&'a Asset>)> {
-        let suffix = format!("_{os}_{arch}.zip");
-        let zip = assets.iter().find(|a| a.name.starts_with("whatsapp_") && a.name.ends_with(&suffix))?;
-        let os_sums = match os {
-            "windows" => "checksums-windows.txt",
-            "linux" => "checksums-linux.txt",
-            _ => "checksums-macos.txt",
-        };
-        let sums = assets
-            .iter()
-            .find(|a| a.name == os_sums)
-            .or_else(|| assets.iter().find(|a| a.name == "checksums.txt"));
-        Some((zip, sums))
-    }
-
     /// The binary inside the zip: `<os>-<arch>` (`.exe` on Windows) as GOWA builds it, else a
     /// `whatsapp` / `whatsapp.exe` at any depth. Never a folder, never anything else.
     pub fn binary_entry<'a>(names: &'a [String], os: &str, arch: &str) -> Option<&'a String> {
@@ -474,18 +456,6 @@ pub mod release {
         let exe = if os == "windows" { ".exe" } else { "" };
         let wanted = [format!("{os}-{arch}{exe}"), format!("{os}-{arch}"), format!("whatsapp{exe}")];
         wanted.iter().find_map(|w| names.iter().find(|n| !n.ends_with('/') && base(n) == *w))
-    }
-
-    /// The SHA-256 (lowercase hex) of `asset` in a GoReleaser checksums file ("<hex>  <name>" per
-    /// line), else GitHub's own "sha256:<hex>" digest.
-    pub fn expected_sha256(asset: &Asset, checksums: Option<&str>) -> Option<String> {
-        for line in checksums.unwrap_or("").lines() {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() == 2 && parts[1] == asset.name && parts[0].len() == 64 && parts[0].bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Some(parts[0].to_ascii_lowercase());
-            }
-        }
-        asset.digest.as_deref().and_then(crate::update::parse_digest)
     }
 }
 
@@ -534,9 +504,9 @@ pub fn rfc3339_ms(s: Option<&str>) -> Option<i64> {
     }
     let offset_min = match rest {
         "Z" | "z" => 0,
-        o if o.len() == 6 && (o.starts_with('+') || o.starts_with('-')) && &o[3..4] == ":" => {
+        o if o.len() == 6 && (o.starts_with('+') || o.starts_with('-')) && o.as_bytes()[3] == b':' => {
             let sign = if o.starts_with('-') { -1 } else { 1 };
-            sign * (o[1..3].parse::<i64>().ok()? * 60 + o[4..6].parse::<i64>().ok()?)
+            sign * (o.get(1..3)?.parse::<i64>().ok()? * 60 + o.get(4..6)?.parse::<i64>().ok()?)
         }
         _ => return None,
     };
@@ -716,29 +686,20 @@ mod tests {
     }
 
     #[test]
-    fn gowa_release_for_this_system() {
-        let json = r#"{"tag_name":"v9.6.0","assets":[
-            {"name":"checksums-macos.txt","size":228,"browser_download_url":"https://github.com/a/b/releases/download/v9.6.0/checksums-macos.txt"},
-            {"name":"checksums-linux.txt","size":228,"browser_download_url":"https://github.com/a/b/releases/download/v9.6.0/checksums-linux.txt"},
-            {"name":"whatsapp_9.6.0_darwin_arm64.zip","size":13100000,"browser_download_url":"https://github.com/x"},
-            {"name":"whatsapp_9.6.0_linux_amd64.zip","size":13900000,"browser_download_url":"https://github.com/y"},
-            {"name":"whatsapp_9.6.0_linux_arm64.zip","size":1,"browser_download_url":"https://github.com/z"},
-            {"name":"whatsapp_9.6.0_windows_amd64.zip","size":14000000,"digest":"sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","browser_download_url":"https://github.com/w"}]}"#;
-        let (version, assets) = release::parse(json.as_bytes()).unwrap();
-        assert_eq!(version, "9.6.0");
-        let (zip, sums) = release::pick(&assets, "linux", "amd64").unwrap();
-        assert_eq!((zip.name.as_str(), sums.map(|s| s.name.as_str())), ("whatsapp_9.6.0_linux_amd64.zip", Some("checksums-linux.txt")));
-        let (zip, sums) = release::pick(&assets, "windows", "amd64").unwrap();
-        assert_eq!(zip.name, "whatsapp_9.6.0_windows_amd64.zip");
-        assert!(sums.is_none(), "no checksums-windows.txt nor checksums.txt here");
-        assert!(release::pick(&assets, "windows", "arm64").is_none());
-        let text = format!("{}  whatsapp_9.6.0_linux_amd64.zip\n{}  whatsapp_9.6.0_linux_arm64.zip\n", "1".repeat(64), "2".repeat(64));
-        let (zip, _) = release::pick(&assets, "linux", "arm64").unwrap();
-        assert_eq!(release::expected_sha256(zip, Some(&text)), Some("2".repeat(64)));
-        let (win, _) = release::pick(&assets, "windows", "amd64").unwrap();
-        assert_eq!(release::expected_sha256(win, None), Some("a".repeat(64)), "GitHub's digest");
-        let (lin, _) = release::pick(&assets, "linux", "amd64").unwrap();
-        assert_eq!(release::expected_sha256(lin, Some("nothing here")), None);
+    fn the_gowa_build_is_fixed_for_each_system() {
+        for (os, arch) in [("windows", "amd64"), ("linux", "amd64"), ("linux", "arm64")] {
+            let build = release::build(os, arch).unwrap();
+            assert_eq!(build.sha256.len(), 64);
+            assert!(build.sha256.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "lowercase hex");
+            let url = build.url();
+            assert!(url.ends_with(&format!("/v{0}/whatsapp_{0}_{os}_{arch}.zip", release::VERSION)), "{url}");
+            assert!(crate::update::allowed_url(&url) && !url.contains("latest"));
+        }
+        assert_eq!(release::build("windows", "arm64"), None);
+    }
+
+    #[test]
+    fn the_binary_is_found_in_the_zip() {
         let names: Vec<String> = ["README.md", "bin/", "bin/linux-amd64", "windows-amd64.exe"].map(String::from).to_vec();
         assert_eq!(release::binary_entry(&names, "linux", "amd64").map(String::as_str), Some("bin/linux-amd64"));
         assert_eq!(release::binary_entry(&names, "windows", "amd64").map(String::as_str), Some("windows-amd64.exe"));
@@ -754,6 +715,9 @@ mod tests {
         assert_eq!(rfc3339_ms(Some("2023-10-15T12:30:00.5+02:00")), Some(1_697_365_800_500));
         assert_eq!(rfc3339_ms(Some("2023-10-15T10:30:00.123456Z")), Some(1_697_365_800_123));
         assert_eq!(rfc3339_ms(Some("yesterday")), None);
+        for odd in ["2026-10-15T10:30:00+€12", "2026-10-15T10:30:00+1€2", "2026-10-15T10:30:00+é:12", "2026-10-15T10:30:0€"] {
+            assert_eq!(rfc3339_ms(Some(odd)), None, "{odd}");
+        }
         assert_eq!(rfc3339_ms(Some("2023-13-15T10:30:00Z")), None);
         assert_eq!(rfc3339_ms(None), None);
         assert_eq!(epoch_ms(Some(&serde_json::json!(1706868600))), Some(1_706_868_600_000));
@@ -767,27 +731,5 @@ mod tests {
         assert_eq!(base64(b""), "");
         assert_eq!(base64(b"f"), "Zg==");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
-    }
-
-    #[test]
-    fn gowas_real_release_names_on_linux_and_windows() {
-        // GOWA's release.yml (GoReleaser): whatsapp_<version>_<os>_<arch>.zip, one checksums.txt for
-        // Linux and Windows (checksums-macos.txt is the Mac's), and the binary named <os>-<arch>[.exe].
-        let json = r#"{"tag_name":"v9.0.1","assets":[
-            {"name":"checksums-macos.txt","size":228,"browser_download_url":"https://github.com/a/b/releases/download/v9.0.1/checksums-macos.txt"},
-            {"name":"checksums.txt","size":700,"browser_download_url":"https://github.com/a/b/releases/download/v9.0.1/checksums.txt"},
-            {"name":"whatsapp_9.0.1_linux_amd64.zip","size":13900000,"browser_download_url":"https://github.com/y"},
-            {"name":"whatsapp_9.0.1_linux_armv7.zip","size":13000000,"browser_download_url":"https://github.com/v"},
-            {"name":"whatsapp_9.0.1_windows_amd64.zip","size":14000000,"browser_download_url":"https://github.com/w"}]}"#;
-        let (_, assets) = release::parse(json.as_bytes()).unwrap();
-        for os in ["linux", "windows"] {
-            let (zip, sums) = release::pick(&assets, os, "amd64").unwrap();
-            assert_eq!(zip.name, format!("whatsapp_9.0.1_{os}_amd64.zip"));
-            assert_eq!(sums.map(|s| s.name.as_str()), Some("checksums.txt"));
-        }
-        let names = vec!["windows-amd64.exe".to_string()];
-        assert_eq!(release::binary_entry(&names, "windows", "amd64").map(String::as_str), Some("windows-amd64.exe"));
-        let names = vec!["linux-amd64".to_string()];
-        assert_eq!(release::binary_entry(&names, "linux", "amd64").map(String::as_str), Some("linux-amd64"));
     }
 }

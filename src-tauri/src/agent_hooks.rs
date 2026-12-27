@@ -14,11 +14,12 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
+use crate::agents::runs_program;
 
 /// Port of `nuboHooksPresent(inSettings:)` (ClaudeHookDetection.swift): true
 /// when a parsed `~/.claude/settings.json` routes Claude Code's SessionStart
-/// events to Nubo. The command text is what tells: Nubo's relay here is
-/// `nubo-hook`, the Mac's is `~/.claude/nubo/nb-hook` (or NotchBuddy in the
+/// events to Nubo. The relay's own name is what tells ("nubo" alone can be
+/// anybody's folder): Nubo's relay here is `nubo-hook`, the Mac's is `~/.claude/nubo/nb-hook` (or NotchBuddy in the
 /// App Store build), so a settings file shared between machines reads the same.
 pub fn claude_hooks_present(settings: &Value) -> bool {
     let Some(groups) = settings
@@ -33,7 +34,10 @@ pub fn claude_hooks_present(settings: &Value) -> bool {
             hooks.iter().any(|hook| {
                 hook.get("command")
                     .and_then(Value::as_str)
-                    .is_some_and(|c| c.contains("NotchBuddy") || c.contains("nubo"))
+                    .is_some_and(|c| {
+                        runs_program(c, "nubo-hook")
+                            || (runs_program(c, "nb-hook") && (c.contains("NotchBuddy") || c.contains("nubo")))
+                    })
             })
         })
     })
@@ -117,6 +121,16 @@ mod tests {
               {"type":"command","command":"$HOME/.vibe-island/bin/vibe-island-bridge"},
               {"type":"command","command":"python3 /Users/me/.claude/skills/harness/hook.py"}]}]}}"#
         )));
+    }
+
+    #[test]
+    fn a_folder_called_nubo_is_not_nubos_relay() {
+        for command in [
+            "node C:/dev/nubo/my-hook.js", "C:/nubo-hook/other.exe", "/opt/my-nubo-hook", "~/bin/nubo-hook-old x", "~/nubo/lint.sh",
+        ] {
+            let text = serde_json::json!({ "hooks": { "SessionStart": [{ "hooks": [{ "type": "command", "command": command }] }] } });
+            assert!(!claude_hooks_present(&text), "{command}");
+        }
     }
 
     #[test]

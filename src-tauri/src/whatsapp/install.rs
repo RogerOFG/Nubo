@@ -1,6 +1,6 @@
 // "Install WhatsApp": one click instead of GitHub, a zip and a command line (port of
-// WhatsAppGOWAInstaller.swift). Downloads GOWA's own latest build for this system from its GitHub
-// releases, checks its SHA-256 against the one GOWA publishes, puts the binary in Nubo's GOWA
+// WhatsAppGOWAInstaller.swift). Downloads the GOWA build Nubo was made for from GOWA's GitHub releases,
+// checks it against the SHA-256 written in Nubo (gateway.rs), puts the binary in Nubo's GOWA
 // folder (next to the WhatsApp session it keeps) and turns on "Start GOWA automatically".
 // The only network call is to GitHub, after the click; no message ever goes there.
 
@@ -10,11 +10,8 @@ use std::time::Duration;
 use serde::Serialize;
 
 use super::archive;
-use super::gateway::release::{self, Asset};
+use super::gateway::release::{self, Build};
 use super::process;
-
-/// GOWA's zips are about 15 MB; anything far bigger is not one.
-const MAX_ZIP: u64 = 150 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "step", rename_all = "camelCase")]
@@ -25,7 +22,7 @@ pub enum Step {
     Verifying,
     Installing,
     Done { version: String },
-    /// `reason`: noBuild | noChecksum | downloadFailed | badChecksum | unzipFailed.
+    /// `reason`: noBuild | downloadFailed | badChecksum | unzipFailed.
     Failed { reason: String },
 }
 
@@ -75,9 +72,9 @@ pub fn sha256(data: &[u8]) -> String {
     super::gateway::hex(ring::digest::digest(&ring::digest::SHA256, data).as_ref())
 }
 
-/// The zip as GOWA published it: exactly its size and its SHA-256, else nothing.
-pub fn verified(zip: Vec<u8>, asset: &Asset, expected: &str) -> Result<Vec<u8>, String> {
-    if (asset.size != 0 && zip.len() as u64 != asset.size) || sha256(&zip) != expected {
+/// The zip Nubo knows: exactly its size and its SHA-256, else nothing.
+pub fn verified(zip: Vec<u8>, build: &Build) -> Result<Vec<u8>, String> {
+    if zip.len() != build.size || sha256(&zip) != build.sha256 {
         return Err(fail("badChecksum"));
     }
     Ok(zip)
@@ -125,39 +122,23 @@ pub async fn run(progress: impl Fn(Step)) -> Result<String, String> {
     let (os, arch) = (release::this_os(), release::this_arch());
     let client = github_client(Duration::from_secs(600))?;
 
-    // 1. Which build: GOWA's latest release, the zip for this system.
-    let meta = get(&client, release::LATEST_URL, "application/vnd.github+json").await?;
-    let meta = crate::net::read_capped(meta, crate::net::MAX_BODY).await.map_err(|_| fail("downloadFailed"))?;
-    let (version, assets) = release::parse(&meta).ok_or_else(|| fail("noBuild"))?;
-    let (zip, sums) = release::pick(&assets, os, arch).ok_or_else(|| fail("noBuild"))?;
-    let checksums = match sums {
-        Some(sums) => {
-            let r = get(&client, &sums.url, "application/octet-stream").await?;
-            let body = crate::net::read_capped(r, 64 * 1024).await.map_err(|_| fail("downloadFailed"))?;
-            Some(String::from_utf8_lossy(&body).into_owned())
-        }
-        None => None,
-    };
-    let expected = release::expected_sha256(zip, checksums.as_deref()).ok_or_else(|| fail("noChecksum"))?;
-    if zip.size > MAX_ZIP {
-        return Err(fail("badChecksum"));
-    }
+    // 1. Which build: the version fixed in Nubo, for this system.
+    let build = release::build(os, arch).ok_or_else(|| fail("noBuild"))?;
 
     // 2. Download, kept in memory (never a half-written file on disk).
-    progress(Step::Downloading { megabytes: (zip.size / 1_000_000).max(1) });
-    let response = get(&client, &zip.url, "application/octet-stream").await?;
-    let limit = if zip.size > 0 { zip.size as usize } else { MAX_ZIP as usize };
-    let data = crate::net::read_capped(response, limit).await.map_err(|_| fail("downloadFailed"))?;
+    progress(Step::Downloading { megabytes: (build.size as u64 / 1_000_000).max(1) });
+    let response = get(&client, &build.url(), "application/octet-stream").await?;
+    let data = crate::net::read_capped(response, build.size).await.map_err(|_| fail("downloadFailed"))?;
 
-    // 3. Verify: exactly the file GOWA published.
+    // 3. Verify: exactly the file Nubo knows, whatever its release says today.
     progress(Step::Verifying);
-    let data = verified(data, zip, &expected)?;
+    let data = verified(data, build)?;
 
     // 4. Unzip, put the binary in place, make it runnable.
     progress(Step::Installing);
     let binary = binary_from(&data, os, arch)?;
     tauri::async_runtime::spawn_blocking(move || put_in_place(&binary)).await.map_err(|_| fail("unzipFailed"))??;
-    Ok(version)
+    Ok(release::VERSION.to_string())
 }
 
 #[cfg(test)]
@@ -165,13 +146,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_zip_must_be_the_one_gowa_published() {
-        let asset = Asset { name: "whatsapp_9.6.0_linux_amd64.zip".into(), url: "https://github.com/x".into(), size: 3, digest: None };
-        let good = sha256(b"abc");
-        assert_eq!(good, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-        assert_eq!(verified(b"abc".to_vec(), &asset, &good), Ok(b"abc".to_vec()));
-        assert_eq!(verified(b"abd".to_vec(), &asset, &good), Err("badChecksum".into()));
-        assert_eq!(verified(b"abcd".to_vec(), &asset, &sha256(b"abcd")), Err("badChecksum".into()), "not the published size");
+    fn the_zip_must_be_the_one_nubo_knows() {
+        let known = release::build("linux", "amd64").unwrap();
+        let build = Build { size: 3, sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", ..*known };
+        assert_eq!(verified(b"abc".to_vec(), &build), Ok(b"abc".to_vec()));
+        // Another file under the same name, even if its release published a sum to match it.
+        assert_eq!(verified(b"abd".to_vec(), &build), Err("badChecksum".into()));
+        assert_eq!(verified(b"abcd".to_vec(), &build), Err("badChecksum".into()), "not its size");
+        assert_eq!(verified(vec![0; known.size], known), Err("badChecksum".into()), "the size alone is not enough");
+    }
+
+    /// The real files, downloaded by hand into the folder NUBO_GOWA_ZIPS names. Run it when the version changes:
+    /// `cargo test -p nubo --lib the_real_gowa_zips -- --ignored`.
+    #[test]
+    #[ignore = "needs GOWA's zips in NUBO_GOWA_ZIPS"]
+    fn the_real_gowa_zips_are_the_ones_written_here() {
+        let dir = std::path::PathBuf::from(std::env::var("NUBO_GOWA_ZIPS").unwrap());
+        for (os, arch) in [("windows", "amd64"), ("linux", "amd64"), ("linux", "arm64")] {
+            let build = release::build(os, arch).unwrap();
+            let url = build.url();
+            let zip = std::fs::read(dir.join(url.rsplit('/').next().unwrap())).unwrap();
+            let zip = verified(zip, build).unwrap();
+            assert!(!binary_from(&zip, os, arch).unwrap().is_empty());
+        }
     }
 
     #[test]

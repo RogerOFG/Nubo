@@ -34,14 +34,14 @@
 .alarm-action:focus-visible,.alarm-dismiss:focus-visible,#compact-alarm:focus-visible { outline:2px solid #c3a4fb; outline-offset:2px; }
 #compact-alarm { position:absolute; z-index:4; top:50%; left:50px; right:54px; transform:translateY(-50%); height:24px;
   display:flex; gap:6px; align-items:center; justify-content:center; min-width:0; padding:2px 7px; border:1px solid #d89138a8;
-  border-radius:12px; background:linear-gradient(110deg,#392a181f,#68441930); color:#edb65f; font:600 10px var(--font);
+  border-radius:12px; background:linear-gradient(110deg,#392a181f,#68441930); color:#edb65f; font:600 11px var(--font);
   box-sizing:border-box; cursor:pointer; box-shadow:inset 0 1px 0 #ffc97415; animation:compact-alarm-glow 3s ease-in-out infinite; }
 #compact-alarm[hidden] { display:none; }
 #root[data-alarm="true"][data-mode="compact"] :is(#island-clock,#compact-plan,#island-lyric) { visibility:hidden; pointer-events:none; }
 #compact-alarm > svg { flex-shrink:0; animation:alarm-bell 2.8s ease-in-out infinite; transform-origin:50% 80%; }
 .compact-alarm-label { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#f2e6d2; }
 .compact-alarm-time { flex-shrink:0; font-variant-numeric:tabular-nums; border-radius:8px; padding:1px 5px; background:#b2762526; }
-.compact-alarm-count { font-size:8px; }
+.compact-alarm-count { font-size:10px; }
 .compact-alarm-count:empty { display:none; }
 .dock-lateral #compact-alarm { left:7px; right:7px !important; top:46px; height:62px; transform:none; flex-wrap:wrap; gap:3px; align-content:center; }
 .dock-lateral .compact-alarm-time { flex-basis:100%; text-align:center; margin:0 4px; font-size:13px; }
@@ -105,7 +105,7 @@
   display: none;
 }
 .compact-completion strong {
-  font: 600 10px var(--font);
+  font: 600 11px var(--font);
   flex-shrink: 0;
   white-space: nowrap;
 }
@@ -148,12 +148,15 @@
   background: linear-gradient(180deg, rgba(34, 197, 94, 0.22), rgba(14, 18, 22, 0.94));
   box-shadow: 0 6px 16px rgba(16, 185, 129, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.14);
   transition: transform 0.2s cubic-bezier(0.22, 1.3, 0.36, 1), border-color 0.2s ease, box-shadow 0.2s ease;
-  animation: completion-lateral-in 0.38s cubic-bezier(0.22, 1.25, 0.36, 1) both, completion-lateral-breathe 2.2s ease-in-out 0.38s infinite;
+  animation: completion-lateral-in 0.38s cubic-bezier(0.22, 1.25, 0.36, 1) backwards, completion-lateral-breathe 2.2s ease-in-out 0.38s infinite;
 }
 .dock-lateral .compact-completion.leaving {
   animation: completion-lateral-out 0.26s cubic-bezier(0.4, 0, 1, 1) forwards;
 }
-.dock-lateral .compact-completion:hover {
+/* Without the breathing, whose keyframes would win over these; the entrance stays
+   listed so that it doesn't play again when the pointer leaves. */
+.dock-lateral .compact-completion:hover:not(.leaving) {
+  animation: completion-lateral-in 0.38s cubic-bezier(0.22, 1.25, 0.36, 1) backwards;
   transform: translateX(-50%) scale(1.07);
   border-color: rgba(110, 231, 183, 0.85);
   box-shadow: 0 8px 20px rgba(16, 185, 129, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.2);
@@ -231,6 +234,7 @@
 @media (prefers-reduced-motion: reduce) {
   .compact-completion,
   .dock-lateral .compact-completion,
+  .dock-lateral .compact-completion:hover:not(.leaving),
   .completion-check,
   .completion-check svg path {
     animation: none;

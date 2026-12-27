@@ -92,6 +92,8 @@ windows = { version = "0.61", features = [
   "Win32_System_Pipes",
   "Win32_System_Power",
   "Win32_System_Registry",
+  # Whether the session is locked: the integrations rest meanwhile.
+  "Win32_System_RemoteDesktop",
   "Win32_System_SystemInformation",
   "Win32_System_Threading",
   "Win32_UI_Input_KeyboardAndMouse",
@@ -123,3 +125,7 @@ x11rb = { version = "0.13", default-features = false, features = ["xinput", "xte
 cpal = { version = "0.18", features = ["pulseaudio"] }
 # The clipboard for Flow dictation (X11, and Wayland's data-control protocol).
 arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
+
+[dev-dependencies]
+# The simulated clock of the approval tests (pipe.rs).
+tokio = { version = "1", features = ["test-util"] }

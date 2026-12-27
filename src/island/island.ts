@@ -5,7 +5,9 @@ import { Tutorial, type TutorialDestination } from "./tutorial";
 // The island: DOM shell, sizing animation, Nubo placement, mouse handling.
 // Mirrors IslandRootView.swift + IslandWindowController.swift.
 
-import { Tracked, Spring, clamp } from "../core/anim";
+import { Shimmer } from "./shimmer";
+import { Tracked, Spring, clamp, frameDue } from "../core/anim";
+import { announcer } from "../views/announce";
 import { currentLyrics, currentLyricWindow, lyricsEnabled, lyricsLoading, lyricsView, setLyricsBack, type LyricLine } from "../core/lyrics";
 import { Bridge, IS_TAURI, onDragDrop, type DragDropPayload } from "../core/bridge";
 import {
@@ -15,7 +17,7 @@ import {
   EXPANDED_CORNER, EXPANDED_W, NOTCH_W, PANEL_H, PANEL_W,
   ROUNDED_CORNER, VIEW_LAYOUTS, botGlowColor, botGlowOpacity, botPosition, chatPromptHeight,
   islandSize,
-  QUESTION_PICKER_H,
+  APPROVAL_LONG_H, longCommand, questionHeight,
   type BotEmoteName, type IslandMode, type IslandViewName,
 } from "../core/layout";
 import { dockAnchor, dockRect, lateralEdge, type DockFrame, type IslandEdge } from "../core/dock";
@@ -294,7 +296,7 @@ export class Island {
   /** The request has its answer: the card goes and the session carries on. */
   private closeApproval() {
     if (State.pendingApproval) Notices.acknowledgeRequest(State.pendingApproval.requestId);
-    const resumeRecap = State.endApproval();
+    const resume = State.endApproval();
     if (State.pendingApproval) {
       const view = State.pendingApproval.questions ? "question" : "approval";
       this.setView(view);
@@ -302,13 +304,12 @@ export class Island {
       Sound.play(view);
       return;
     }
-    if (resumeRecap) {
-      this.fsm.pinned = false;
-      this.setView("recap");
+    this.fsm.pinned = State.isPinned || this.holdingOpen;
+    if (resume) {
+      this.setView(resume);
       return;
     }
     if (this.restorePinnedLyrics()) return;
-    this.fsm.pinned = false;
     this.setView(State.defaultView());
   }
 
@@ -368,8 +369,7 @@ export class Island {
             const hosts = target.sessionId && task?.id !== CLAUDE_DESKTOP_ID && task?.id !== "agent_codex" && task?.id !== "agent_antigravity"
               ? await Bridge.sessionWindowChoices() : [];
             if (State.view !== view || State.focusId !== focus) return;
-            const byProject = projectWindows.candidates(projectKey, hosts ?? []);
-            const choices = byProject.length === 1 ? byProject : projectWindows.agentCandidates(task?.id, byProject);
+            const choices = projectWindows.agentFirst(task?.id, projectWindows.candidates(projectKey, hosts ?? []));
             if (choices.length && target.sessionId) {
               const single = await openSingleSessionChoice(choices, (id) => Bridge.selectSessionWindow(target.sessionId!, id));
               if (single !== null) {
@@ -448,13 +448,17 @@ export class Island {
         const req = State.pendingApproval;
         void Bridge.log(`decide ${d} req=${req?.requestId ?? "none"}`);
         if (!req) return;
+        // Only what is on screen can be decided: never a card behind another view.
+        if (State.mode !== "expanded" || State.view !== "approval") return;
+        // Nobody could read all of it here: only the terminal may allow it.
+        if (d === "allow" && req.commandCut) return;
         Sound.play(d === "deny" ? "blip" : "approve");
         void Bridge.approvalDecision(req.requestId, d);
         this.closeApproval();
       },
       answer: (answers) => {
         const req = State.pendingApproval;
-        if (!req) return;
+        if (!req || State.mode !== "expanded" || State.view !== "question") return;
         Sound.play("approve");
         void Bridge.approvalAnswer(req.requestId, answers);
         this.closeApproval();
@@ -587,10 +591,16 @@ export class Island {
     this.viewsEl = h("div", { id: "views" });
     for (const v of this.views.values()) this.viewsEl.append(v.el);
     this.contentEl = h("div", { id: "content" }, this.header.el, this.viewsEl);
+    this.views.get("question")?.el.classList.add("question-view");
     const measure = new ResizeObserver(() => this.syncPanelSize());
     measure.observe(this.header.el);
     for (const name of ["overview", "upload", "snippets"] as const) {
       for (const child of this.views.get(name)?.el.children ?? []) measure.observe(child);
+    }
+    // An alert card takes its final height a frame after its text is set.
+    for (const view of this.views.values()) {
+      if (!view.el.classList.contains("alert-card")) continue;
+      for (const child of view.el.children) measure.observe(child);
     }
 
     // The drop sequence draws the card, the bar and its own Nubo. It sits under
@@ -629,7 +639,7 @@ export class Island {
     this.greetingCanvas.style.width = `${EXPANDED_W}px`;
     this.greetingCanvas.style.height = "150px";
 
-    this.root.append(this.wakeStrip, this.islandEl);
+    this.root.append(this.wakeStrip, this.islandEl, announcer);
     this.applyGeometry();
   }
 
@@ -932,7 +942,7 @@ export class Island {
 
   /** An alert stopped waiting for an answer: let the island auto-close again. */
   dropPin() {
-    this.fsm.pinned = this.holdingOpen;
+    this.fsm.pinned = State.isPinned || this.holdingOpen;
     // The countdown the pin held back starts now, if the mouse is elsewhere.
     if (!this.wasInIsland) this.fsm.mouseLeft();
   }
@@ -1311,8 +1321,9 @@ export class Island {
     }
     let { w, h } = islandSize(State.mode, State.view, State.chatHistory.length);
     if (State.mode === "expanded" && State.view === "question" && (State.pendingApproval?.questions || State.focusTask?.inputQuestion)) {
-      h = QUESTION_PICKER_H;
+      h = questionHeight(this.questionBodyHeight());
     }
+    if (State.mode === "expanded" && State.view === "approval" && longCommand(State.pendingApproval)) h = APPROVAL_LONG_H;
     if (State.mode === "expanded" && State.view === "note" && State.sessionWindowPicker) h = 250;
     if (State.mode === "expanded" && (claudePillVisible() || codexPillVisible())) h += 12;
     if (State.mode === "compact") {
@@ -1328,6 +1339,14 @@ export class Island {
     }
     const r = State.mode === "expanded" ? EXPANDED_CORNER : ROUNDED_CORNER;
     return { w, h, r };
+  }
+
+  /** What the question card needs to show who asks, the question and every option. */
+  private questionBodyHeight(): number {
+    const stack = this.views.get("question")?.el.querySelector<HTMLElement>(".stack");
+    if (!stack) return 0;
+    const parts = Array.from(stack.children) as HTMLElement[];
+    return parts.reduce((total, part) => total + part.scrollHeight, 8 + 5 * (parts.length - 1));
   }
 
   private compactUsage(): boolean {
@@ -1385,7 +1404,9 @@ export class Island {
     const sideGrid = this.lateral && State.mode === "compact";
     this.miniGrid.style.left = `${sideGrid ? (w - gridW) / 2 : w - 16 - gridW}px`;
     const compactBodyHeight = hh;
-    const miniCenter = sideGrid ? hasPendingReminders() ? hh-22 : hh * (this.compactUsage() ? 0.55 : State.settings.showClock ? 0.78 : 0.73) : hh / 2;
+    // Under the completion notice whatever else is on: the plan gauge its place
+    // depends on is hidden meanwhile.
+    const miniCenter = sideGrid ? hasPendingReminders() ? hh-22 : this.completionChip ? hh - 32 : hh * (this.compactUsage() ? 0.55 : State.settings.showClock ? 0.78 : 0.73) : hh / 2;
     this.miniGrid.style.top = `${miniCenter - gridH / 2}px`;
     this.clockEl.style.height = `${compactBodyHeight}px`;
     this.lyricEl.style.height = `${compactBodyHeight}px`;
@@ -1434,6 +1455,7 @@ export class Island {
         if (State.view === "uploading") this.setView("upload");
         this.releaseDropPin();
       }
+      this.lyricMeasured = null;
       this.updateLyric();
       this.animateGeometry(false);
       if (this.collapsed) this.sendCollapsedSize(true);
@@ -1611,7 +1633,12 @@ export class Island {
       event.stopPropagation();
       void Bridge.centerIsland(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
     });
-    window.addEventListener("resize", () => this.ensureRunning());
+    window.addEventListener("resize", () => {
+      this.lyricMeasured = null;
+      this.ensureRunning();
+    });
+    // A font that arrives late changes how wide a line is.
+    document.fonts?.addEventListener?.("loadingdone", () => { this.lyricMeasured = null; });
     // Folded, the window is only the closed island (or the wake strip): the
     // pointer coming onto it is all there is to hear, and it wakes the island.
     const wake = () => {
@@ -1888,6 +1915,8 @@ export class Island {
   // ── Frame loop ──────────────────────────────────────────────────────────────
 
   ensureRunning() {
+    // Whatever asks for frames may be quick: back to the full pace at once.
+    this.calm = false;
     if (this.running || this.frameRecovery.waiting) return;
     this.running = true;
     this.lastFrame = performance.now();
@@ -1895,7 +1924,18 @@ export class Island {
   }
 
   private frameRecovery = new FrameRecovery();
+  /** When a frame was last drawn, kept while the loop sleeps. */
+  private lastDraw = -Infinity;
+  /** Only Nubo's slow loops keep the frames coming: half of them do. */
+  private calm = false;
   private frame = (nowMs: number) => {
+    // Every motion is stepped by elapsed time, so a fast monitor needs no more
+    // frames than a 60 Hz one: the extra ones pass undrawn.
+    if (!frameDue(nowMs, this.lastDraw, this.calm)) {
+      requestAnimationFrame(this.frame);
+      return;
+    }
+    this.lastDraw = nowMs;
     try {
       this.drawFrame(nowMs);
       this.frameRecovery.succeeded();
@@ -1909,7 +1949,7 @@ export class Island {
   };
 
   private drawFrame = (nowMs: number) => {
-    const dt = Math.min(0.05, (nowMs - this.lastFrame) / 1000);
+    const dt = clamp((nowMs - this.lastFrame) / 1000, 0, 0.05);
     this.lastFrame = nowMs;
 
     this.width.step(dt, nowMs);
@@ -1956,7 +1996,7 @@ export class Island {
     this.uploadCanvas.el.classList.toggle("on", uploadActive);
     this.viewsEl.classList.toggle("hidden-by-upload", uploadActive);
 
-    if (State.mode !== "hidden" && !State.paused) tickMiniBots(dt);
+    if (State.mode !== "hidden" && !State.paused) tickMiniBots(dt, this.shownMinis());
     // A ticker scroll that loses its frames freezes mid-way, rows overlapping.
     const viewAnimating = State.mode === "expanded" && !State.paused
       && this.views.get(State.view)?.tick?.(nowMs) === true;
@@ -1973,12 +2013,13 @@ export class Island {
       this.width.animating || this.height.animating || this.radius.animating;
     const botMoving = !this.botCx.settled || !this.botCy.settled || !this.botSize.settled;
     // Closed, only the folding — and Nubo reaching his place in the closed island.
+    const quick = settling || botMoving || greetingActive || UploadSeq.isActive || viewAnimating
+      || uploadActive || this.dockMoving || this.engine.lively;
     const busy = State.mode === "hidden"
       ? settling || (closedIsland(State.settings.closedIsland) === "nubo" &&
         (botMoving || nowMs < this.closedAwakeUntil))
-      : settling ||
-        !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
-        greetingActive || this.engine.busy || UploadSeq.isActive || viewAnimating;
+      : settling || botMoving || greetingActive || this.engine.busy || UploadSeq.isActive || viewAnimating;
+    this.calm = busy && !quick && !this.dirty;
 
     if (busy) {
       requestAnimationFrame(this.frame);
@@ -1987,6 +2028,12 @@ export class Island {
       Sound.idle();
     }
   };
+
+  /** Where the mini Nubos on screen are: the compact grid or the overview's pills. */
+  private shownMinis(): HTMLElement | null {
+    if (State.mode === "compact") return this.sideLyricsCompact() ? null : this.miniGrid;
+    return State.mode === "expanded" ? this.views.get(State.view)?.el ?? null : null;
+  }
 
   private updateBotTargets() {
     const shelfVisible = State.view === "upload" && (State.shelfFiles.length > 0 || State.shelfError);
@@ -2205,6 +2252,7 @@ export class Island {
 
   private holdingResponseAlert = false;
 
+  private shimmer = new Shimmer();
   private syncDom() {
     const expanded = State.mode === "expanded";
     const greetingActive = expanded && State.view === "greeting";
@@ -2221,6 +2269,10 @@ export class Island {
     // underneath, so only the header may keep taking clicks up here.
     this.contentEl.style.pointerEvents = live && !this.uploadActive ? "auto" : "none";
     this.header.el.style.pointerEvents = live ? "auto" : "none";
+    // Transparent is not gone: out of the keyboard's reach too, or Enter would
+    // press a button nobody can see.
+    this.contentEl.inert = !live;
+    this.viewsEl.inert = this.uploadActive;
     this.greetingCanvas.style.display = greetingActive ? "block" : "none";
 
     // Leaving the greeting, however it ends, lets its sound fade out.
@@ -2245,6 +2297,7 @@ export class Island {
     for (const [name, view] of this.views) {
       const on = name === State.view;
       view.el.classList.toggle("on", on);
+      view.el.inert = !on;
       // A view to the left of this one waits at the left, one to the right at
       // the right: changing tab pans from one to the other.
       const at = tabIndex(name);
@@ -2252,6 +2305,7 @@ export class Island {
       view.el.style.setProperty("--rel", String(rel));
       if (on) view.sync();
     }
+    this.shimmer.sync(expanded && !this.uploadActive ? this.views.get(State.view)?.el ?? null : null);
 
     // The chat and the launch card are the views with a text field, so they
     // are the only time the island is allowed to take keyboard focus.
@@ -2306,6 +2360,7 @@ export class Island {
     const showPlan = this.compactUsage();
     this.compactPlan.style.opacity = showPlan ? "1" : "0";
     this.compactPlan.style.pointerEvents = showPlan ? "auto" : "none";
+    this.compactPlan.inert = !showPlan;
     if (showPlan) {
       const others = State.otherTasks.slice(0, 4);
       this.compactPlan.style.right = others.length > 0 ? "55px" : "12px";
@@ -2345,12 +2400,18 @@ export class Island {
   private lyricW = 0;
   private lyricSwap?: number;
 
-  /** A width for `text`, in steps of 40 px so the island does not twitch at every word. */
+  /** The line last measured and its width; null when what it was measured with has changed. */
+  private lyricMeasured: { text: string; width: number } | null = null;
+
+  /** A width for `text`, in steps of 16 px so the island does not twitch at every word. */
   private lyricWidthFor(text: string): number {
     if (text === "" || text === "♪") return 0;
+    if (this.lyricMeasured?.text === text) return this.lyricMeasured.width;
     this.lyricProbe.textContent = text;
     const need = this.lyricProbe.getBoundingClientRect().width + 2 * this.lyricEl.offsetLeft + 28;
-    return clamp(Math.ceil(need / 16) * 16, 168, 600);
+    const width = clamp(Math.ceil(need / 16) * 16, 168, 600);
+    this.lyricMeasured = { text, width };
+    return width;
   }
 
   private readonly compactLyricLabel = new CompactLyricLabel();
@@ -2404,13 +2465,15 @@ export class Island {
   private updateLyric() {
     const mode = this.compactLyrics();
     const side = this.sideLyricsCompact();
-    this.sideLyricsEl.hidden = !side;
+    if (this.sideLyricsEl.hidden === side) this.sideLyricsEl.hidden = !side;
     if (side) this.paintSideLyrics();
     else this.sideLyricLabel.setLabel(this.sideLyricFallback, "");
     const current = mode ? (currentLyricWindow()?.current ?? "") : "";
     const label = mode ? (current !== "" ? current : "♪") : "";
-    this.lyricShown = mode;
-    this.lyricEl.style.opacity = mode ? "1" : "0";
+    if (this.lyricShown !== mode) {
+      this.lyricShown = mode;
+      this.lyricEl.style.opacity = mode ? "1" : "0";
+    }
     if (label !== this.lyricTarget) {
       this.lyricTarget = label;
       const span = this.lyricSpan;

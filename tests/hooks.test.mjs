@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { calls, emit, sent } from "./tauri.mjs";
 import { registerHookHandlers, restoreAlertFocus } from "../src/island/hooks.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
+import { Sessions } from "../src/island/sessions.ts";
 import { Bridge } from "../src/core/bridge.ts";
 import { Sound } from "../src/core/sound.ts";
 import { setLanguage } from "../src/i18n/i18n.ts";
@@ -86,6 +87,8 @@ beforeEach(() => {
 // before the reset clears them all; otherwise the next test would cancel a timer
 // that belongs to a mock clock that no longer exists.
 afterEach(() => {
+  // The sessions of one test, and their long timers, are not the next one's.
+  Sessions.clear();
   mock.timers.runAll();
   mock.timers.reset();
 });

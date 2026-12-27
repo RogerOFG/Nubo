@@ -34,7 +34,6 @@
       <a class="brand" href="./" aria-label="Nubo inicio">
         <img src="assets/icons/32x32.png" alt="Logotipo de Nubo" width="28" height="28">
         <span>Nubo</span>
-        <span class="brand-version">v0.5.14</span>
       </a>
 
       <nav class="nav-links" aria-label="Navegación principal">
@@ -123,7 +122,7 @@
           <p>
             Las versiones publicadas en GitHub pueden no incluir firma digital comercial, por lo que Windows SmartScreen podría mostrar un aviso de editor desconocido según la configuración de tu equipo. Antes de ejecutar el instalador, compara su resumen SHA-256 con el digest publicado junto al archivo en la página del lanzamiento en GitHub:
           </p>
-          <pre class="code-block"><code>Get-FileHash .\Nubo-Windows-0.5.14-setup.exe -Algorithm SHA256</code></pre>
+          <pre class="code-block"><code>Get-FileHash .\Nubo-Windows*-setup.exe -Algorithm SHA256</code></pre>
           <p style="margin-top: 10px;">
             El resumen SHA-256 verifica que los bytes descargados coinciden exactamente con el archivo publicado en GitHub Releases (no autentica un certificado de editor de Windows).
           </p>

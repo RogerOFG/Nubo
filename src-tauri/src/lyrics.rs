@@ -4,6 +4,7 @@
 // when Settings → Spotify lyrics is on (the page never calls this otherwise).
 // src/core/lyrics.ts parses the timed document and keeps it per track.
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use reqwest::Url;
@@ -19,6 +20,30 @@ const OTHER_ALBUM_TOLERANCE: f64 = 2.0;
 
 const APP_AGENT: &str = concat!("Nubo-Windows/", env!("CARGO_PKG_VERSION"), " (https://github.com/RogerOFG/Nubo)");
 
+/// A service that could not be asked, or did not answer properly. Not the same as one that has no lyrics for the track:
+/// only that answer is worth remembering.
+#[derive(Debug, PartialEq)]
+struct Unanswered;
+
+type Answer<T> = Result<Option<T>, Unanswered>;
+
+/// One client for every query, so a connection already open is used again.
+static HTTP: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| http(APP_AGENT));
+
+/// LRC.RED asks for a contact in the agent, so it has a client of its own. None in the builds without one.
+static LRC_RED: LazyLock<Option<reqwest::Client>> = LazyLock::new(|| {
+    let contact = option_env!("NUBO_LRC_RED_CONTACT").map(str::to_owned)
+        .or_else(|| std::env::var("NUBO_LRC_RED_CONTACT").ok())?;
+    let contact = contact.trim();
+    if !contact.contains('@') || contact.chars().any(char::is_whitespace) || !contact.is_ascii() {
+        return None;
+    }
+    http(&format!(
+        "Nubo-Windows/{} (https://github.com/RogerOFG/Nubo; {contact})",
+        env!("CARGO_PKG_VERSION")
+    ))
+});
+
 fn http(agent: &str) -> Option<reqwest::Client> {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
@@ -28,17 +53,23 @@ fn http(agent: &str) -> Option<reqwest::Client> {
         .ok()
 }
 
-async fn get_json(client: &reqwest::Client, url: Url) -> Option<Value> {
-    let bytes = get_bytes(client, url).await?;
-    serde_json::from_slice(&bytes).ok()
+async fn get_json(client: &reqwest::Client, url: Url) -> Answer<Value> {
+    match get_bytes(client, url).await? {
+        Some(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| Unanswered),
+        None => Ok(None),
+    }
 }
 
-async fn get_bytes(client: &reqwest::Client, url: Url) -> Option<Vec<u8>> {
-    let response = client.get(url).send().await.ok()?;
-    if !response.status().is_success() {
-        return None;
+/// The body, or None when the service says it has nothing there (404).
+async fn get_bytes(client: &reqwest::Client, url: Url) -> Answer<Vec<u8>> {
+    let response = client.get(url).send().await.map_err(|_| Unanswered)?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
     }
-    crate::net::read_capped(response, LIMIT).await.ok()
+    if !response.status().is_success() {
+        return Err(Unanswered);
+    }
+    crate::net::read_capped(response, LIMIT).await.map(Some).map_err(|_| Unanswered)
 }
 
 fn synced(v: &Value) -> Option<&str> {
@@ -77,17 +108,13 @@ fn best_lyrics(records: &[Value], title: &str, artist: &str, album: &str, durati
     Some(record.to_string())
 }
 
-/// The track's synced lyrics (raw LRC), or None when LRCLIB has none.
+/// The track's synced lyrics (raw LRC), or None when LRCLIB answered that it has none.
 ///
 /// First the signature lookup, then a search ranked by album and duration.
-async fn fetch_lrclib(title: &str, artist: &str, album: &str, duration: f64) -> Option<String> {
-    let title = title.trim();
-    if title.is_empty() {
-        return None;
-    }
-    let client = http(APP_AGENT)?;
-
-    let mut get = Url::parse("https://lrclib.net/api/get").ok()?;
+async fn fetch_lrclib(
+    client: &reqwest::Client, base: &str, title: &str, artist: &str, album: &str, duration: f64,
+) -> Answer<String> {
+    let mut get = Url::parse(&format!("{base}/api/get")).map_err(|_| Unanswered)?;
     {
         let mut q = get.query_pairs_mut();
         q.append_pair("track_name", title);
@@ -99,28 +126,34 @@ async fn fetch_lrclib(title: &str, artist: &str, album: &str, duration: f64) -> 
             q.append_pair("duration", &(duration.round() as i64).to_string());
         }
     }
-    let exact = get_json(&client, get).await;
+    let asked = get_json(client, get).await;
+    let failed = asked.is_err();
+    let exact = asked.unwrap_or_default();
     let matched = exact.as_ref().and_then(|record| {
         best_lyrics(std::slice::from_ref(record), title, artist, album, duration)
     });
     if matched.is_some() && exact.as_ref().is_some_and(|record| {
         album.trim().is_empty() || same_tag(record, "albumName", album)
     }) {
-        return matched;
+        return Ok(matched);
     }
 
-    let mut search = Url::parse("https://lrclib.net/api/search").ok()?;
+    let mut search = Url::parse(&format!("{base}/api/search")).map_err(|_| Unanswered)?;
     {
         let mut q = search.query_pairs_mut();
         q.append_pair("track_name", title);
         q.append_pair("artist_name", artist.trim());
     }
-    let mut results = match get_json(&client, search).await {
-        Some(Value::Array(results)) => results,
-        _ => Vec::new(),
+    let (mut results, failed) = match get_json(client, search).await {
+        Ok(Some(Value::Array(results))) => (results, failed),
+        Ok(None) => (Vec::new(), failed),
+        _ => (Vec::new(), true),
     };
     results.extend(exact);
-    best_lyrics(&results, title, artist, album, duration)
+    match best_lyrics(&results, title, artist, album, duration) {
+        None if failed => Err(Unanswered),
+        found => Ok(found),
+    }
 }
 
 #[derive(Deserialize)]
@@ -179,8 +212,10 @@ fn unison_result(data: &Value) -> Option<TimedLyrics> {
     })
 }
 
-async fn fetch_unison(title: &str, artist: &str, album: &str, duration: f64) -> Option<TimedLyrics> {
-    let mut url = Url::parse("https://unison.betterlyrics.org/lyrics").ok()?;
+async fn fetch_unison(
+    client: &reqwest::Client, title: &str, artist: &str, album: &str, duration: f64,
+) -> Answer<TimedLyrics> {
+    let mut url = Url::parse("https://unison.betterlyrics.org/lyrics").map_err(|_| Unanswered)?;
     {
         let mut q = url.query_pairs_mut();
         q.append_pair("song", title).append_pair("artist", artist);
@@ -191,29 +226,27 @@ async fn fetch_unison(title: &str, artist: &str, album: &str, duration: f64) -> 
             q.append_pair("duration", &duration.round().to_string());
         }
     }
-    let client = http(APP_AGENT)?;
-    let result = get_json(&client, url).await?;
-    let data = result.get("data")?;
-    if !same_tag(data, "song", title) {
-        return None;
-    }
-    unison_result(data)
+    let result = get_json(client, url).await?;
+    Ok(result.as_ref().and_then(|r| r.get("data")).filter(|data| same_tag(data, "song", title)).and_then(unison_result))
 }
 
-async fn fetch_lrc_red(title: &str, artist: &str, album: &str, duration: f64) -> Option<TimedLyrics> {
-    let contact = option_env!("NUBO_LRC_RED_CONTACT").map(str::to_owned)
-        .or_else(|| std::env::var("NUBO_LRC_RED_CONTACT").ok())?;
-    let contact = contact.trim();
-    if !contact.contains('@') || contact.chars().any(char::is_whitespace) || !contact.is_ascii() {
-        return None;
-    }
-    let client = http(&format!(
-        "Nubo-Windows/{} (https://github.com/RogerOFG/Nubo; {contact})",
-        env!("CARGO_PKG_VERSION")
-    ))?;
-    let mut search = Url::parse("https://lrc.red/search.json").ok()?;
+async fn fetch_lrc_red(
+    client: &reqwest::Client, title: &str, artist: &str, album: &str, duration: f64,
+) -> Answer<TimedLyrics> {
+    let mut search = Url::parse("https://lrc.red/search.json").map_err(|_| Unanswered)?;
     search.query_pairs_mut().append_pair("q", &format!("{title} {artist}"));
-    let result = get_json(&client, search).await?;
+    let Some(result) = get_json(client, search).await? else { return Ok(None) };
+    let Some(isrc) = lrc_red_match(&result, title, artist, album, duration) else { return Ok(None) };
+    let source = format!("https://lrc.red/s/{isrc}");
+    let url = Url::parse(&format!("{source}.ttml")).map_err(|_| Unanswered)?;
+    let Some(bytes) = get_bytes(client, url).await? else { return Ok(None) };
+    Ok(Some(TimedLyrics {
+        format: "ttml", text: String::from_utf8(bytes).map_err(|_| Unanswered)?,
+        credits: vec![LyricCredit { name: "LRC.RED".into(), url: source }],
+    }))
+}
+
+fn lrc_red_match<'a>(result: &'a Value, title: &str, artist: &str, album: &str, duration: f64) -> Option<&'a str> {
     let (_, _, isrc) = result.get("hits")?.as_array()?.iter().filter_map(|hit| {
         if !same_tag(hit, "title", title) || !same_tag(hit, "artist", artist) {
             return None;
@@ -236,38 +269,89 @@ async fn fetch_lrc_red(title: &str, artist: &str, album: &str, duration: f64) ->
         };
         Some((!same_album, delta, isrc))
     }).min_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)))?;
-    let source = format!("https://lrc.red/s/{isrc}");
-    let url = Url::parse(&format!("{source}.ttml")).ok()?;
-    let text = String::from_utf8(get_bytes(&client, url).await?).ok()?;
-    Some(TimedLyrics {
-        format: "ttml", text,
-        credits: vec![LyricCredit { name: "LRC.RED".into(), url: source }],
-    })
+    Some(isrc)
 }
 
 /// Fetches a single provider so the island can stop on track changes and skip
-/// documents that have no usable line times.
+/// documents that have no usable line times. An error is a service that could not
+/// say; null is one that has nothing for the track.
 #[tauri::command]
 pub async fn spotify_lyrics(
     provider: LyricProvider, title: String, artist: String, album: String, duration: f64,
-) -> Option<TimedLyrics> {
+) -> Result<Option<TimedLyrics>, String> {
     let (title, artist, album) = (title.trim(), artist.trim(), album.trim());
     if title.is_empty() || artist.is_empty() {
-        return None;
+        return Ok(None);
     }
+    let client = match provider {
+        LyricProvider::LrcRed => match LRC_RED.as_ref() {
+            Some(client) => client,
+            None => return Ok(None),
+        },
+        _ => HTTP.as_ref().ok_or("no HTTP client")?,
+    };
     match provider {
-        LyricProvider::Lrclib => Some(TimedLyrics {
-            format: "lrc", text: fetch_lrclib(title, artist, album, duration).await?, credits: vec![],
-        }),
-        LyricProvider::LrcRed => fetch_lrc_red(title, artist, album, duration).await,
-        LyricProvider::Unison => fetch_unison(title, artist, album, duration).await,
-    }
+        LyricProvider::Lrclib => fetch_lrclib(client, "https://lrclib.net", title, artist, album, duration).await
+            .map(|found| found.map(|text| TimedLyrics { format: "lrc", text, credits: vec![] })),
+        LyricProvider::LrcRed => fetch_lrc_red(client, title, artist, album, duration).await,
+        LyricProvider::Unison => fetch_unison(client, title, artist, album, duration).await,
+    }.map_err(|_| "no answer".into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::io::{Read, Write};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// A local server that gives each request the status and body `answer` picks by its path, keeping connections open.
+    /// Returns its address and the count of connections.
+    fn server(answer: fn(&str) -> (u16, &'static str)) -> (String, Arc<AtomicUsize>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (address, count) = (format!("http://{}", listener.local_addr().unwrap()), Arc::new(AtomicUsize::new(0)));
+        let opened = Arc::clone(&count);
+        std::thread::spawn(move || for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            opened.fetch_add(1, Ordering::SeqCst);
+            std::thread::spawn(move || {
+                let (mut text, mut chunk) = (String::new(), [0u8; 4096]);
+                while let Ok(n @ 1..) = stream.read(&mut chunk) {
+                    text.push_str(&String::from_utf8_lossy(&chunk[..n]));
+                    if !text.contains("\r\n\r\n") { continue; }
+                    let (status, body) = answer(text.split(' ').nth(1).unwrap_or(""));
+                    text.clear();
+                    let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+                }
+            });
+        });
+        (address, count)
+    }
+
+    fn ask(answer: fn(&str) -> (u16, &'static str)) -> (Answer<String>, usize) {
+        let (base, connections) = server(answer);
+        let client = http("test").unwrap();
+        let found = tauri::async_runtime::block_on(fetch_lrclib(&client, &base, "Song", "Artist", "Album", 100.0));
+        (found, connections.load(Ordering::SeqCst))
+    }
+
+    #[test]
+    fn no_lyrics_is_not_the_same_as_no_answer() {
+        let (found, connections) = ask(|path| if path.starts_with("/api/get") { (404, "{}") } else { (200, "[]") });
+        assert_eq!(found, Ok(None), "it was asked and has none");
+        assert_eq!(connections, 1, "the second query goes over the connection of the first");
+        assert_eq!(ask(|_| (503, "")).0, Err(Unanswered));
+        assert_eq!(ask(|path| if path.starts_with("/api/get") { (404, "{}") } else { (429, "") }).0, Err(Unanswered));
+        assert_eq!(ask(|path| if path.starts_with("/api/get") { (500, "") } else { (200, "[]") }).0, Err(Unanswered));
+        assert_eq!(ask(|_| (200, "not json")).0, Err(Unanswered));
+        assert_eq!(
+            ask(|path| if path.starts_with("/api/get") { (500, "") } else {
+                (200, r#"[{"trackName":"Song","artistName":"Artist","albumName":"Album","duration":100,"syncedLyrics":"[00:01] Hi"}]"#)
+            }).0,
+            Ok(Some("[00:01] Hi".into())), "found all the same",
+        );
+    }
 
     #[test]
     fn only_non_empty_synced_lyrics_count() {

@@ -242,6 +242,31 @@ Reply ONLY with JSON, no code block, in this exact shape:\n\
 {\"title\": \"a short title, 6 words at most\", \"summary\": \"2 to 4 sentences: what was decided and why\", \
 \"key_points\": [\"up to 6 short points\"], \"todos\": [{\"text\": \"the task\", \"owner\": \"the person's name as written in the transcript, or null\", \"due\": \"the deadline as said, or null\"}]}";
 
+/// The same shape, for the models that can be held to it.
+pub fn summary_schema() -> Value {
+    let text = || serde_json::json!({ "type": "string" });
+    let maybe = || serde_json::json!({ "type": ["string", "null"] });
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "title": text(),
+            "summary": text(),
+            "key_points": { "type": "array", "items": text() },
+            "todos": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": { "text": text(), "owner": maybe(), "due": maybe() },
+                    "required": ["text", "owner", "due"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        "required": ["title", "summary", "key_points", "todos"],
+        "additionalProperties": false
+    })
+}
+
 /// Reads the model's JSON answer, even wrapped in a code block or with text
 /// around it. None when there is no JSON in it.
 pub fn parse_summary(reply: &str) -> Option<Summary> {
@@ -377,6 +402,7 @@ mod tests {
         assert_eq!(s.todos[0].owner, None);
         assert_eq!(s.todos[0].due.as_deref(), Some("vendredi"));
         assert!(parse_summary("no json here").is_none());
+        assert!(parse_summary("{\"title\":\"a\",\"summary\":\"cut in the mid").is_none());
         assert!(parse_summary("{\"summary\":\"\"}").is_none());
     }
 }

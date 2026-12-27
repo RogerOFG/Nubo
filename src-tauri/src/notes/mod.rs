@@ -62,6 +62,9 @@ pub struct Note {
     pub todos: Vec<Todo>,
     #[serde(default)]
     pub error: Option<String>,
+    /// Why the last summary could not be written, or what it leaves out.
+    #[serde(default)]
+    pub summary_notice: Option<String>,
     /// The start written out in local time ("2026-10-14 22:31"), for the Markdown.
     #[serde(default)]
     pub start_local: String,
@@ -307,6 +310,7 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>) -> Result<String, String
         key_points: Vec::new(),
         todos: Vec::new(),
         error: None,
+        summary_notice: None,
         start_local: stamp,
     };
     let dir = note_dir(&id);
@@ -574,6 +578,34 @@ fn plain_transcript(note: &Note) -> String {
         .join("\n")
 }
 
+/// The most of a transcript that is sent, in bytes.
+const MAX_TRANSCRIPT: usize = 400_000;
+
+/// What a model answered, put in the note: its summary, or why there is none. What
+/// the note already had stays when the new one failed.
+fn take_summary(n: &mut Note, reply: Result<String, String>, cut: bool) {
+    let parsed = reply.and_then(|text| match builder::parse_summary(&text) {
+        Some(parsed) => Ok(parsed),
+        // Plain sentences are still a summary; broken JSON is not.
+        None if !text.contains('{') && !text.trim().is_empty() => {
+            Ok(builder::Summary { title: None, summary: text.trim().to_string(), key_points: Vec::new(), todos: Vec::new() })
+        }
+        None => Err(t("Unexpected API response.")),
+    });
+    match parsed {
+        Ok(parsed) => {
+            if let Some(title) = parsed.title.filter(|_| !n.title_edited) {
+                n.title = title;
+            }
+            n.summary = Some(parsed.summary);
+            n.key_points = parsed.key_points;
+            n.todos = parsed.todos;
+            n.summary_notice = cut.then(|| t("This call is very long: the summary covers only its beginning."));
+        }
+        Err(error) => n.summary_notice = Some(tf("The summary could not be written: {error}", &[("error", &error)])),
+    }
+}
+
 /// Writes (or writes again) the summary, key points and to-dos of a note.
 fn summarize(app: &AppHandle, id: &str) {
     let Some(taker) = get(app) else { return };
@@ -589,38 +621,42 @@ fn summarize(app: &AppHandle, id: &str) {
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| crate::claude::DEFAULT_MODEL.to_string());
     let mut transcript = plain_transcript(&note);
-    if transcript.len() > 400_000 {
-        let mut cut = 400_000;
-        while !transcript.is_char_boundary(cut) {
-            cut -= 1;
+    let cut = transcript.len() > MAX_TRANSCRIPT;
+    if cut {
+        let mut end = MAX_TRANSCRIPT;
+        while !transcript.is_char_boundary(end) {
+            end -= 1;
         }
-        transcript.truncate(cut);
+        transcript.truncate(end);
     }
     let user = format!("<transcript>\n{transcript}\n</transcript>");
     let reply = tauri::async_runtime::block_on(async {
-        match crate::claude::complete(&model, builder::SUMMARY_INSTRUCTIONS, &user, 2048, Duration::from_secs(120)).await {
-            Ok(text) => Some(text),
-            Err(_) => crate::claude::complete(crate::flow::cleanup::MODEL, builder::SUMMARY_INSTRUCTIONS, &user, 2048, Duration::from_secs(120))
-                .await
-                .ok(),
-        }
-    });
-    taker.working.lock().unwrap().retain(|w| w != id);
-    let Some(reply) = reply else {
-        let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", id);
-        return;
-    };
-    taker.change(app, id, |n| match builder::parse_summary(&reply) {
-        Some(parsed) => {
-            if let Some(title) = parsed.title.filter(|_| !n.title_edited) {
-                n.title = title;
+        let schema = builder::summary_schema();
+        // Some models think before they write, within the same limit.
+        let ask = |model: String| {
+            let (user, schema) = (&user, &schema);
+            async move {
+                crate::claude::complete_as(&model, builder::SUMMARY_INSTRUCTIONS, user, 16_000, Duration::from_secs(180), Some(schema)).await
             }
-            n.summary = Some(parsed.summary);
-            n.key_points = parsed.key_points;
-            n.todos = parsed.todos;
+        };
+        match ask(model.clone()).await {
+            // Only when this model is the problem: a refused key, or a request that is
+            // refused as it is, would send the whole call again for nothing.
+            Err(failure) if failure.another_model_may_answer() && model != crate::flow::cleanup::MODEL => {
+                crate::log::line(format!("notes: {}; the light model instead", failure.message));
+                ask(crate::flow::cleanup::MODEL.to_string()).await
+            }
+            reply => reply,
         }
-        None => n.summary = Some(reply.trim().to_string()),
     });
+    let reply = reply.map_err(String::from);
+    let failed = reply.is_err();
+    taker.working.lock().unwrap().retain(|w| w != id);
+    taker.change(app, id, |n| take_summary(n, reply, cut));
+    if let Some(notice) = taker.note(id).filter(|_| failed).and_then(|n| n.summary_notice) {
+        crate::log::line("notes: no summary");
+        pill::announce(app, "error", "#FF6B6B", notice, None, 10);
+    }
 }
 
 /// The note as Markdown: title, date, summary, key points, to-dos, then the transcript.
@@ -819,6 +855,34 @@ pub async fn notes_export(window: tauri::WebviewWindow, taker: State<'_, Arc<Not
         std::fs::write(&path, markdown(&note)).map_err(|e| e.to_string())?;
         crate::platform::reveal_folder(&dir.to_string_lossy());
         Ok(Some(path.to_string_lossy().to_string()))
+    }
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_summary_says_why_and_keeps_what_the_note_had() {
+        // A note written before the notice existed still loads.
+        let mut n: Note = serde_json::from_str(r#"{"id":"a","title":"Call","start":0,"status":"ready"}"#).unwrap();
+        assert_eq!(n.summary_notice, None);
+
+        take_summary(&mut n, Err("Claude API 401: invalid key".into()), false);
+        assert_eq!(n.summary, None);
+        assert!(n.summary_notice.as_deref().unwrap().contains("401"));
+
+        take_summary(&mut n, Ok(r#"{"title":"Launch","summary":"We ship.","key_points":["a"],"todos":[]}"#.into()), false);
+        assert_eq!((n.title.as_str(), n.summary.as_deref(), &n.summary_notice), ("Launch", Some("We ship."), &None));
+
+        // JSON cut half-way is never shown as the summary.
+        take_summary(&mut n, Ok(r#"{"title":"Launch","summary":"We sh"#.into()), false);
+        assert_eq!(n.summary.as_deref(), Some("We ship."));
+        assert!(n.summary_notice.is_some());
+
+        take_summary(&mut n, Ok("They agreed to ship.".into()), true);
+        assert_eq!(n.summary.as_deref(), Some("They agreed to ship."));
+        assert!(n.summary_notice.as_deref().unwrap().contains("only its beginning"));
     }
 }
 

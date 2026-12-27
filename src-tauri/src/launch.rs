@@ -153,21 +153,41 @@ pub fn windows_prompt(prompt: &str) -> String {
     clean_prompt(prompt).replace('"', "'")
 }
 
+/// cmd.exe looks for a program in the current folder before %PATH%, and that
+/// folder is the project: a `claude.cmd` or `node.exe` in a cloned repository
+/// would run instead of the installed one. This variable turns that off.
+#[cfg_attr(not(windows), allow(dead_code))]
+const NO_CURRENT_DIR: &str = "NoDefaultCurrentDirectoryInExePath";
+
 /// What PowerShell runs. With a prompt: read the file into NUBO_PROMPT,
 /// delete it, start Claude Code with it. `Get-Command -CommandType
 /// Application` takes claude.exe or claude.cmd, never npm's claude.ps1, which
 /// the default execution policy refuses to run. No double quote and nothing
 /// but the file's path, which is ours, is spelled out.
+///
+/// PowerShell quotes an argument only when it holds a space, and cmd.exe reads
+/// a .cmd's command line again: `https://x/?a=1&calc` would run `calc`. So a
+/// .cmd is started by a cmd.exe line of our own, which names the prompt as a
+/// quoted variable. cmd.exe expands it once, inside the quotes, so `&`, `|`,
+/// `%` and `!` in it stay text. The quote and percent signs are built from
+/// their codes: wt.exe would otherwise read them on the way. A trailing
+/// backslash is doubled, or it would escape the closing quote.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn powershell_script(prompt_file: Option<&str>) -> String {
-    let claude = "& (Get-Command claude -CommandType Application -TotalCount 1)";
+    let claude = "(Get-Command claude -CommandType Application -TotalCount 1)";
     match prompt_file {
-        None => claude.to_string(),
+        None => format!("$env:{NO_CURRENT_DIR} = '1'; & {claude}"),
         Some(file) => {
             let f = ps_quote(file);
             format!(
-                "$env:NUBO_PROMPT = Get-Content -LiteralPath {f} -Raw -Encoding UTF8; \
-                 Remove-Item -LiteralPath {f}; {claude} $env:NUBO_PROMPT"
+                "$env:{NO_CURRENT_DIR} = '1'; $env:NUBO_PROMPT = Get-Content -LiteralPath {f} -Raw -Encoding UTF8; \
+                 Remove-Item -LiteralPath {f}; $env:NUBO_CLAUDE = {claude}.Source; \
+                 if ($env:NUBO_CLAUDE -match '\\.(cmd|bat)$') {{ \
+                 $env:NUBO_PROMPT = $env:NUBO_PROMPT -replace '(\\\\+)$', '$1$1'; \
+                 $q = [string][char]34; $p = [string][char]37; \
+                 & $env:ComSpec /d /v:off /s /c \
+                 ($q + $q + $p + 'NUBO_CLAUDE' + $p + $q + ' ' + $q + $p + 'NUBO_PROMPT' + $p + $q + $q) \
+                 }} else {{ & $env:NUBO_CLAUDE $env:NUBO_PROMPT }}"
             )
         }
     }
@@ -192,20 +212,19 @@ pub fn terminal_choice(raw: &str) -> &'static str {
     }
 }
 
-/// The batch file CMD runs (and Warp, through `cmd /C`): the prompt is read
-/// from our file into NUBO_PROMPT, the file is deleted, Claude Code starts
-/// with the variable. The prompt is on one line (`clean_prompt`) and no double
-/// quote is in it (`windows_prompt`); delayed expansion keeps `&`, `|` and `%`
-/// in it from being read as commands. Only our own file's path is spelled out.
+/// The batch file CMD runs (and Warp, through `cmd /C`). A prompt goes through
+/// `powershell_script`: a batch file cannot hand npm's claude.cmd a text with
+/// `&`, `!` or `%` in it unchanged, and `set /p` cuts it at 1,023 characters.
+/// That script holds no double quote, so it stays one quoted argument; only a
+/// `%` in our own file's path has to be doubled. `setlocal` ends with the file,
+/// so the console left open behaves as usual.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn cmd_script(prompt_file: Option<&str>) -> String {
-    match prompt_file {
-        None => "@echo off\r\nclaude\r\n".to_string(),
-        Some(f) => format!(
-            "@echo off\r\nsetlocal EnableDelayedExpansion\r\nset \"NUBO_PROMPT=\"\r\n\
-             set /p NUBO_PROMPT=<\"{f}\"\r\ndel \"{f}\" >nul 2>&1\r\nclaude \"!NUBO_PROMPT!\"\r\n"
-        ),
-    }
+    format!(
+        "@echo off\r\nsetlocal DisableDelayedExpansion\r\n\
+         \"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoLogo -NoProfile -Command \"{}\"\r\n",
+        powershell_script(prompt_file).replace('%', "%%")
+    )
 }
 
 /// A console of its own running `batch` in `folder`, and staying open after it.
@@ -598,16 +617,97 @@ mod tests {
 
     #[test]
     fn powershell_reads_the_prompt_from_our_file() {
-        assert_eq!(powershell_script(None), "& (Get-Command claude -CommandType Application -TotalCount 1)");
+        assert_eq!(
+            powershell_script(None),
+            "$env:NoDefaultCurrentDirectoryInExePath = '1'; & (Get-Command claude -CommandType Application -TotalCount 1)"
+        );
         let script = powershell_script(Some(r"C:\Temp\nubo-prompt-ab.txt"));
         assert_eq!(
             script,
-            "$env:NUBO_PROMPT = Get-Content -LiteralPath 'C:\\Temp\\nubo-prompt-ab.txt' -Raw -Encoding UTF8; \
+            "$env:NoDefaultCurrentDirectoryInExePath = '1'; $env:NUBO_PROMPT = Get-Content -LiteralPath 'C:\\Temp\\nubo-prompt-ab.txt' -Raw -Encoding UTF8; \
              Remove-Item -LiteralPath 'C:\\Temp\\nubo-prompt-ab.txt'; \
-             & (Get-Command claude -CommandType Application -TotalCount 1) $env:NUBO_PROMPT"
+             $env:NUBO_CLAUDE = (Get-Command claude -CommandType Application -TotalCount 1).Source; \
+             if ($env:NUBO_CLAUDE -match '\\.(cmd|bat)$') { \
+             $env:NUBO_PROMPT = $env:NUBO_PROMPT -replace '(\\\\+)$', '$1$1'; \
+             $q = [string][char]34; $p = [string][char]37; \
+             & $env:ComSpec /d /v:off /s /c \
+             ($q + $q + $p + 'NUBO_CLAUDE' + $p + $q + ' ' + $q + $p + 'NUBO_PROMPT' + $p + $q + $q) \
+             } else { & $env:NUBO_CLAUDE $env:NUBO_PROMPT }"
         );
         // wt.exe re-joins its arguments in quotes: none may be inside.
         assert!(!script.contains('"'));
+    }
+
+    /// The real script, PowerShell and cmd.exe, with a shim like npm's that prints
+    /// its arguments instead of starting Claude Code.
+    #[cfg(windows)]
+    #[test]
+    fn a_prompt_reaches_an_npm_shim_as_one_argument_and_runs_nothing() {
+        // npm's own claude.cmd, whose first lines matter to how %* is read. (It cannot
+        // live in a folder with an & in its name, whoever starts it.)
+        const SHIM: &str = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n\
+            CALL :find_dp0\r\n\r\nIF EXIST \"%dp0%\\node.exe\" (\r\n  SET \"_prog=%dp0%\\node.exe\"\r\n) ELSE (\r\n  \
+            SET \"_prog=node\"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\n\
+            endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\args.js\" %*\r\n";
+        if platform::find_on_path("node").is_none() {
+            eprintln!("skipped: node is not on PATH");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("nubo shim (x) {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("args.js"), "console.log('ARGS=' + JSON.stringify(process.argv.slice(2)))").unwrap();
+        std::fs::write(dir.join("claude.cmd"), SHIM).unwrap();
+        // The project the session opens in brings a claude and a node of its own.
+        let project = dir.join("cloned repo");
+        std::fs::create_dir_all(&project).unwrap();
+        for planted in ["claude.cmd", "node.cmd", "powershell.cmd"] {
+            std::fs::write(project.join(planted), "@echo PLANTED\r\n").unwrap();
+        }
+        let mut path = std::ffi::OsString::from(&dir);
+        path.push(";");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
+        let long = "palabra ".repeat(300).trim_end().to_string();
+        let prompts = [
+            long.as_str(), "", "https://example.com/?a=1&echo.INJECTED", "x|echo.INJECTED", "a&b c|d", "%NUBO_SHIM_SECRET%",
+            "say %NUBO_SHIM_SECRET% & !NUBO_SHIM_SECRET!", "wow!", "a^b", "a>out.txt", "look in C:\\code\\", "C:\\code\\", "it's (ok); go", "ñandú",
+        ];
+        // At once: each one starts a PowerShell.
+        std::thread::scope(|scope| {
+            for (i, prompt) in prompts.iter().enumerate() {
+                let (dir, path, project) = (&dir, &path, &project);
+                scope.spawn(move || {
+                    // An empty prompt starts Claude Code alone, with no file.
+                    let want = if prompt.is_empty() { "ARGS=[]".to_string() } else {
+                        format!("ARGS={}", serde_json::to_string(&[prompt]).unwrap())
+                    };
+                    for terminal in ["powershell", "cmd"] {
+                        let file = dir.join(format!("p{i} 100% {terminal}.txt"));
+                        std::fs::write(&file, windows_prompt(prompt)).unwrap();
+                        let name = file.to_string_lossy().to_string();
+                        let given = (!prompt.is_empty()).then_some(name.as_str());
+                        let mut run = if terminal == "cmd" {
+                            let batch = dir.join(format!("run{i}.cmd"));
+                            std::fs::write(&batch, cmd_script(given)).unwrap();
+                            let mut run = Command::new("cmd.exe");
+                            run.arg("/C").arg(&batch);
+                            run
+                        } else {
+                            let mut run = Command::new("powershell.exe");
+                            run.args(["-NoLogo", "-NoProfile", "-Command", &powershell_script(given)]);
+                            run
+                        };
+                        let out = run.current_dir(project).env("PATH", path).env("NUBO_SHIM_SECRET", "LEAKED").output().unwrap();
+                        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                        // PowerShell passes node's UTF-8 through untouched when its output is a pipe.
+                        assert_eq!(text, want, "{terminal}: {prompt} / {}", String::from_utf8_lossy(&out.stderr));
+                        assert!(prompt.is_empty() || !file.exists(), "the prompt file is deleted");
+                    }
+                });
+            }
+        });
+        assert!(!dir.join("out.txt").exists() && !project.join("out.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -638,13 +738,16 @@ mod tests {
     }
 
     #[test]
-    fn cmd_reads_the_prompt_from_our_file_with_delayed_expansion() {
-        assert_eq!(cmd_script(None), "@echo off\r\nclaude\r\n");
-        let script = cmd_script(Some(r"C:\Temp\nubo-prompt-ab.txt"));
-        assert!(script.contains("setlocal EnableDelayedExpansion"));
-        assert!(script.contains(r#"set /p NUBO_PROMPT=<"C:\Temp\nubo-prompt-ab.txt""#));
-        assert!(script.contains(r#"del "C:\Temp\nubo-prompt-ab.txt""#));
-        assert!(script.trim_end().ends_with(r#"claude "!NUBO_PROMPT!""#));
+    fn cmd_hands_the_prompt_to_the_powershell_script() {
+        let bare = cmd_script(None);
+        assert!(bare.contains(r#""%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo"#));
+        assert!(bare.contains("NoDefaultCurrentDirectoryInExePath"));
+        let file = r"C:\Temp\100%\nubo-prompt-ab.txt";
+        let script = cmd_script(Some(file));
+        assert!(!script.contains("EnableDelayedExpansion"));
+        // By its full path: cmd.exe would otherwise look in the project first.
+        assert!(script.contains(r#""%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo"#));
+        assert!(script.trim_end().ends_with(&format!("-Command \"{}\"", powershell_script(Some(file)).replace('%', "%%"))));
         let spawn = cmd_spawn(r"C:\Temp\x.cmd", r"C:\code");
         assert_eq!(spawn.program, "cmd.exe");
         assert_eq!(spawn.args, s(&["/K", r"C:\Temp\x.cmd"]));

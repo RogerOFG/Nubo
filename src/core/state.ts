@@ -54,6 +54,8 @@ export interface ApprovalInfo {
   pillId: string;
   tool: string;
   command: string;
+  /** The relay shortened `command`: it can be denied here, never allowed. */
+  commandCut?: boolean;
   /** Set when Claude Code is asking a question rather than for a permission. */
   questions?: AskedQuestion[];
 }
@@ -225,6 +227,9 @@ export const DEFAULT_SETTINGS: Settings = {
   launchTerminal: "",
 };
 
+/** Cards that wait for the user: a request comes up over them, then they are back. */
+const RESUMED_VIEWS: ReadonlySet<IslandViewName> = new Set(["recap", "update", "whatsNew", "tutorial"]);
+
 type Listener = () => void;
 
 /** Live diffs kept per pill (oldest dropped first) — same cap as macOS. */
@@ -270,7 +275,10 @@ class AppState {
   approvalQueue: ApprovalInfo[] = [];
   /** The pill that was in front when the card came up; it comes back after. */
   focusBeforeApproval: string | null = null;
-  private resumeRecap = false;
+  /** The card the request came up over, shown again once it is answered. */
+  private resume: { view: IslandViewName; picker: AppState["sessionWindowPicker"] } | null = null;
+  /** Whether the island was pinned before the request pinned it; null when none is up. */
+  private pinnedBefore: boolean | null = null;
 
   integrations: Record<string, IntegrationInfo> = {};
 
@@ -404,7 +412,11 @@ class AppState {
    * the pill that was there is remembered (HookServer.focusBeforeApproval).
    */
   beginApproval(info: ApprovalInfo) {
-    if (!this.pendingApproval && this.mode === "expanded" && this.view === "recap") this.resumeRecap = true;
+    const open = this.mode === "expanded";
+    if (!this.pendingApproval && open && (RESUMED_VIEWS.has(this.view) || (this.view === "note" && this.sessionWindowPicker))) {
+      this.resume = { view: this.view, picker: this.sessionWindowPicker };
+    }
+    this.pinnedBefore ??= open && this.isPinned;
     this.pendingApproval = info;
     this.isPinned = true;
     if (this.focusBeforeApproval == null) this.focusBeforeApproval = this.focusId;
@@ -414,13 +426,14 @@ class AppState {
   /**
    * The card has its answer, or is withdrawn: the session carries on, and the
    * pill you were on comes back — unless you moved to another one meanwhile.
+   * Returns the card to show again, if the request came up over one that waits.
    */
-  endApproval() {
+  endApproval(): IslandViewName | null {
     const req = this.pendingApproval;
-    if (!req) return false;
-    const restore = this.resumeRecap && this.mode === "expanded" &&
-      (this.view === "approval" || this.view === "question" || this.view === "recap");
-    this.resumeRecap = restore && this.approvalQueue.length > 0;
+    if (!req) return null;
+    const resume = this.mode === "expanded" &&
+      (this.view === "approval" || this.view === "question" || this.view === this.resume?.view) ? this.resume : null;
+    this.resume = this.approvalQueue.length > 0 ? resume : null;
     this.batch(() => {
       this.pendingApproval = null;
       this.isPinned = false;
@@ -435,6 +448,9 @@ class AppState {
         return;
       }
 
+      // A pin of the user's own outlives the request, on an island still open.
+      this.isPinned = this.pinnedBefore === true && this.mode === "expanded";
+      this.pinnedBefore = null;
       const previous = this.focusBeforeApproval;
       this.focusBeforeApproval = null;
       if (previous && this.focusId === req.pillId && this.tasks.some((t) => t.id === previous)) {
@@ -442,7 +458,9 @@ class AppState {
       }
       this.notify();
     });
-    return restore && !this.pendingApproval;
+    if (!resume || this.pendingApproval) return null;
+    if (resume.view === "note") this.sessionWindowPicker = resume.picker;
+    return resume.view;
   }
 
   updateTask(id: string, state: BotStateName) {

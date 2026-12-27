@@ -17,7 +17,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
-use crate::chat::{self, Chat, ChatContext, ChatReply, ModelInfo};
+use crate::chat::{self, Chat, ChatContext, ChatReply, Cut, FileGap, ModelInfo, Question};
 use crate::island::WINDOW_LABEL;
 use crate::settings::Settings;
 use crate::i18n::{t, tf};
@@ -247,6 +247,18 @@ fn read_prefix(path: &str, limit: usize) -> Option<String> {
     }
 }
 
+/// What is missing in `text`, the user's message, of the file it is about.
+fn file_gap<'a>(first: bool, context: Option<&'a ChatContext>, text: &str) -> Option<(&'a str, FileGap)> {
+    let Some(ChatContext::File { name, .. }) = context.filter(|_| first) else { return None };
+    match text.strip_prefix(&format!("File: {name}\nFile contents:\n")) {
+        None => Some((name, FileGap::Unread)),
+        Some(body) => {
+            let mark = body.char_indices().nth(MAX_INLINE_CHARS).map(|(at, _)| &body[at..]);
+            mark.is_some_and(|rest| rest.starts_with("\n[truncated]")).then_some((name, FileGap::Partly))
+        }
+    }
+}
+
 fn user_text(first: bool, context: Option<&ChatContext>, query: &str) -> String {
     match context.filter(|_| first) {
         Some(ChatContext::File { name, path }) => format!("{}\n\n{query}", file_note(name, path)),
@@ -270,7 +282,7 @@ pub async fn send(
     chat: &Chat,
     server: &Server,
     model: &str,
-    query: String,
+    query: Question,
     context: Option<ChatContext>,
 ) -> Result<ChatReply, String> {
     send_with(chat, server, model, query, context, |visible| {
@@ -284,7 +296,7 @@ pub async fn send_with(
     chat: &Chat,
     server: &Server,
     model: &str,
-    query: String,
+    query: Question,
     context: Option<ChatContext>,
     on_delta: impl FnMut(String),
 ) -> Result<ChatReply, String> {
@@ -292,20 +304,28 @@ pub async fn send_with(
     if model.is_empty() {
         return Err(t("Pick a model above the chat box first."));
     }
-    let turn = chat.begin(server.id);
+    let mut turn = chat.begin(server.id);
+    turn.mail |= query.mail.is_some();
     let first = turn.first;
-    let (user, plain) = tauri::async_runtime::spawn_blocking(move || {
-        let user = json!({ "role": "user", "content": user_text(first, context.as_ref(), &query) });
-        (user, chat::plain_question(first, context.as_ref(), &query))
+    let (user, file, plain, query) = tauri::async_runtime::spawn_blocking(move || {
+        let text = user_text(first, context.as_ref(), &query.sent());
+        let file = file_gap(first, context.as_ref(), &text).map(|(name, gap)| (name.to_string(), gap));
+        let plain = chat::plain_question(first, context.as_ref(), &query.kept());
+        (json!({ "role": "user", "content": text }), file, plain, query)
     }).await.map_err(|error| error.to_string())?;
     let body = request_body(model, &chat::system_prompt(false), &turn.history, &user);
 
-    let answer = stream(&base, server.key.as_deref(), model, &body, on_delta).await?;
+    let (answer, cut) = stream(&base, server.key.as_deref(), model, &body, on_delta).await?;
     if answer.is_empty() {
-        return Err(t("No response text."));
+        return Err(match cut {
+            Some(Cut::Length) => t("The answer reached its length limit before any text. Ask for something shorter."),
+            Some(cut) => cut.notice(),
+            None => t("No response text."),
+        });
     }
-    chat.commit(&turn, user, json!({ "role": "assistant", "content": answer }), &plain, &answer);
-    Ok(ChatReply { text: answer })
+    chat.commit_question(&turn, &query, user, json!({ "role": "assistant", "content": answer }), &plain, &answer);
+    let file = file.as_ref().map(|(name, gap)| (name.as_str(), *gap));
+    Ok(ChatReply { text: answer, notice: chat::notice_with(file, cut.as_ref()) })
 }
 
 // ── Streaming ─────────────────────────────────────────────────────────────────
@@ -323,6 +343,21 @@ fn parse_sse_line(line: &str) -> Option<Result<String, String>> {
         return Some(Err(msg.to_string()));
     }
     json.pointer("/choices/0/delta/content")?.as_str().map(|s| Ok(s.to_string()))
+}
+
+/// Whether an event line ends the answer: `Some(None)` for a normal end (`[DONE]`, or
+/// a finish reason: some servers send only that), `Some(Some(…))` when it was cut.
+fn end_of_answer(line: &str) -> Option<Option<Cut>> {
+    let payload = line.strip_prefix("data:")?.trim_start();
+    if payload == "[DONE]" {
+        return Some(None);
+    }
+    let json: Value = serde_json::from_str(payload).ok()?;
+    match json.pointer("/choices/0/finish_reason")?.as_str()? {
+        "length" => Some(Some(Cut::Length)),
+        "content_filter" => Some(Some(Cut::Filter)),
+        _ => Some(None),
+    }
 }
 
 /// Removes finished `<think>…</think>` blocks (reasoning models such as DeepSeek-R1).
@@ -350,14 +385,15 @@ fn progressive_filter(text: &str) -> String {
 
 /// Posts the request and reads the event stream. `on_delta` gets the visible
 /// text at most 15 times a second, and once more at the end; the result is the
-/// whole answer without its thinking.
+/// answer without its thinking, and why it is not whole. What had arrived when
+/// the server failed is kept.
 async fn stream(
     base: &Url,
     key: Option<&str>,
     model: &str,
     body: &Value,
     mut on_delta: impl FnMut(String),
-) -> Result<String, String> {
+) -> Result<(String, Option<Cut>), String> {
     let mut reply = net::client(base, Duration::from_secs(300))?
         .post(net::join(base, "v1/chat/completions"))
         .header("Authorization", bearer(key))
@@ -379,15 +415,33 @@ async fn stream(
     let mut accumulated = String::new();
     let mut pending = Vec::<u8>::new();
     let mut last = Instant::now().checked_sub(DELTA_INTERVAL).unwrap_or_else(Instant::now);
-    while let Some(chunk) = reply.chunk().await.map_err(|_| unreachable(base))? {
+    let mut end: Option<Option<Cut>> = None;
+    let mut failed: Option<Cut> = None;
+    'answer: loop {
+        let chunk = match reply.chunk().await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) => break,
+            // The answer was over: only the connection's own end is missing.
+            Err(_) if end.is_some() => break,
+            Err(_) if progressive_filter(&accumulated).is_empty() => return Err(unreachable(base)),
+            Err(_) => {
+                failed = Some(Cut::Connection);
+                break;
+            }
+        };
         pending.extend_from_slice(&chunk);
         // Whole lines only: a chunk may end in the middle of one, or of a character.
-        while let Some(end) = pending.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = pending.drain(..=end).collect();
+        while let Some(newline) = pending.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = pending.drain(..=newline).collect();
             let line = String::from_utf8_lossy(&line);
+            end = end.or_else(|| end_of_answer(line.trim_end()));
             match parse_sse_line(line.trim_end()) {
                 Some(Ok(delta)) => accumulated.push_str(&delta),
-                Some(Err(message)) => return Err(message),
+                Some(Err(message)) if progressive_filter(&accumulated).is_empty() => return Err(message),
+                Some(Err(message)) => {
+                    failed = Some(Cut::Server(message));
+                    break 'answer;
+                }
                 None => {}
             }
         }
@@ -400,12 +454,18 @@ async fn stream(
         }
     }
     // A last line without its newline.
-    if let Some(Ok(delta)) = parse_sse_line(String::from_utf8_lossy(&pending).trim_end()) {
+    let line = String::from_utf8_lossy(&pending);
+    end = end.or_else(|| end_of_answer(line.trim_end()));
+    if let (None, Some(Ok(delta))) = (&failed, parse_sse_line(line.trim_end())) {
         accumulated.push_str(&delta);
     }
+    // A stream that just stops, without saying it is over, was cut.
+    let cut = failed.or(end.unwrap_or(Some(Cut::Connection)));
     // The last state always goes out, whatever the throttle skipped.
     on_delta(progressive_filter(&accumulated));
-    Ok(filter_thinking_blocks(&accumulated))
+    // Cut while thinking: the open block is not an answer.
+    let answer = if cut.is_some() { progressive_filter(&accumulated) } else { filter_thinking_blocks(&accumulated) };
+    Ok((answer, cut))
 }
 
 #[cfg(test)]
@@ -520,10 +580,32 @@ mod tests {
         body.push_str("data: [DONE]\n\n");
         let u = serve_once("200 OK", "Content-Type: text/event-stream\r\n", body.into_bytes());
         let mut seen = Vec::new();
-        let answer = block_on(stream(&url(&u), None, "m", &json!({}), |v| seen.push(v))).unwrap();
+        let (answer, cut) = block_on(stream(&url(&u), None, "m", &json!({}), |v| seen.push(v))).unwrap();
+        assert_eq!(cut, None);
         assert_eq!(answer, "## Answer\n\n- **item 1**\n```python\nprint('hello')\n```");
         assert_eq!(seen.last().unwrap(), &answer);
         assert!(seen.iter().all(|v| !v.contains("step") && !v.contains("internal")));
+    }
+
+    #[test]
+    fn what_arrived_before_a_failure_is_kept_and_marked() {
+        let run = |headers: &str, body: &str| {
+            let u = serve_once("200 OK", headers, body.as_bytes().to_vec());
+            block_on(stream(&url(&u), None, "m", &json!({}), |_| {}))
+        };
+        let half = "data: {\"choices\":[{\"delta\":{\"content\":\"Half an\"}}]}\n\n";
+        // The stream stops without saying it is over, or the connection breaks.
+        assert_eq!(run("", half).unwrap(), ("Half an".into(), Some(Cut::Connection)));
+        assert_eq!(run("Content-Length: 9999\r\n", half).unwrap(), ("Half an".into(), Some(Cut::Connection)));
+        let error = format!("{half}data: {{\"error\":{{\"message\":\"crashed\"}}}}\n\n");
+        assert_eq!(run("", &error).unwrap(), ("Half an".into(), Some(Cut::Server("crashed".into()))));
+        // Its length limit, even with [DONE] after it; and a normal end without [DONE].
+        let ended = |reason: &str| format!("{half}data: {{\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"{reason}\"}}]}}\n\n");
+        assert_eq!(run("", &format!("{}data: [DONE]\n\n", ended("length"))).unwrap().1, Some(Cut::Length));
+        assert_eq!(run("", &ended("stop")).unwrap(), ("Half an".into(), None));
+        // Cut in the middle of its reasoning: there is no answer to show.
+        let thinking = "data: {\"choices\":[{\"delta\":{\"content\":\"<think>so\"},\"finish_reason\":\"length\"}]}\n\n";
+        assert_eq!(run("", thinking).unwrap(), (String::new(), Some(Cut::Length)));
     }
 
     #[test]
@@ -555,6 +637,14 @@ mod tests {
         let body = note.strip_prefix("File: notes.txt\nFile contents:\n").expect("inline text");
         let body = body.strip_suffix("\n[truncated]").expect("marked as cut");
         assert_eq!(body.chars().count(), MAX_INLINE_CHARS);
+
+        let ctx = ChatContext::File { name: "notes.txt".into(), path: txt.to_string_lossy().into() };
+        let gap = |ctx: &ChatContext| file_gap(true, Some(ctx), &user_text(true, Some(ctx), "q")).map(|(_, gap)| gap);
+        assert_eq!(gap(&ctx), Some(FileGap::Partly));
+        std::fs::write(&txt, "short").unwrap();
+        assert_eq!(gap(&ctx), None);
+        assert_eq!(gap(&ChatContext::File { name: "gone.pdf".into(), path: "/no/such".into() }), Some(FileGap::Unread));
+        assert_eq!(file_gap(false, Some(&ctx), "q"), None);
 
         let small = dir.join("small.md");
         std::fs::write(&small, "# hi").unwrap();

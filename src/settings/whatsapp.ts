@@ -9,6 +9,8 @@ import {
   showsLinkState, testResultLabel, webhookLine, type WaSettingsView,
 } from "../core/whatsapp";
 import { h } from "../views/dom";
+import { reportSave } from "../hub/save";
+import { labelledRow } from "./parts";
 import { t } from "../i18n/i18n";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
@@ -21,6 +23,8 @@ export interface WhatsAppSettingsHost {
   setPill(on: boolean): void;
   /** How many pills may be active. */
   maxPills: number;
+  /** What to undo when the page is left. */
+  onLeave(undo: () => void): void;
 }
 
 const hintStyle = (color: string) => `color:${color}`;
@@ -81,18 +85,26 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
 
   async function setOptions(change: Partial<{ enabled: boolean; muteGroups: boolean; markReadOnOpen: boolean }>) {
     const p = view?.prefs;
-    if (!p) return;
+    if (!p) return false;
     const next = { enabled: p.enabled, muteGroups: p.muteGroups, markReadOnOpen: p.markReadOnOpen, ...change };
     try {
       await Bridge.whatsappSetOptions(next.enabled, next.muteGroups, next.markReadOnOpen);
-    } catch {
-      // The next report puts the switches back as they are.
+      reportSave(null);
+      return true;
+    } catch (error) {
+      // Nothing changed, so no report is coming: back to what is saved.
+      reportSave(error);
+      draw();
+      return false;
     }
   }
 
   /** WhatsAppController.setEnabled: on also makes room for its pill when a slot is free. */
   async function setEnabled(on: boolean) {
-    await setOptions({ enabled: on });
+    if (!(await setOptions({ enabled: on }))) {
+      if (!view) switchState(enableSwitch, false);
+      return;
+    }
     host.setPill(on);
     draw();
   }
@@ -173,7 +185,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     switchState(autoStartSwitch, autoStart);
     autoStartBlock.replaceChildren();
     if (kind === "gowa") {
-      autoStartBlock.append(h("div", { class: "row" }, h("label", { text: t("Start GOWA automatically") }), autoStartSwitch));
+      autoStartBlock.append(labelledRow(t("Start GOWA automatically"), autoStartSwitch));
       if (autoStart) {
         autoStartHint.textContent = t("Nubo runs it on this computer only (127.0.0.1, the URL’s port), without downloading media, and stops it when Nubo quits. Its WhatsApp session stays in {path}.", { path: v.gowaDir });
         autoStartBlock.append(h("div", { class: "row" }, h("label", { text: "" }), pathInput), autoStartHint);
@@ -273,11 +285,11 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
   }
 
   advanced.append(
-    h("div", { class: "row" }, h("label", { text: t("Gateway") }), gatewaySelect),
+    labelledRow(t("Gateway"), gatewaySelect),
     h("div", { class: "row" }, h("label", { text: "" }), urlInput),
     h("div", { class: "row" }, h("label", { text: "" }), credentialInput, credentialRemove),
     autoStartBlock,
-    h("div", { class: "row" }, h("label", { text: t("Nubo’s webhook port") }), portInput),
+    labelledRow(t("Nubo’s webhook port"), portInput),
     h("div", { class: "row" }, saveBtn, testBtn),
     testNote,
     saveNote,
@@ -285,8 +297,8 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
 
   body.append(
     dynamic,
-    h("div", { class: "row" }, h("label", { text: t("Mute groups (unless I’m mentioned)") }), muteSwitch),
-    h("div", { class: "row" }, h("label", { text: t("Mark as read when I open a conversation") }), readSwitch),
+    labelledRow(t("Mute groups (unless I’m mentioned)"), muteSwitch),
+    labelledRow(t("Mark as read when I open a conversation"), readSwitch),
     h("div", { class: "hint", text: t("Off: marked read only when you reply. Never when a message just arrives.") }),
     h("div", { class: "subhead", text: t("Ignored chats") }),
     ignoredList,
@@ -301,7 +313,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     {},
     h("h2", {}, h("i", { class: "dot", style: `background:${WHATSAPP_GREEN}` }), h("span", { text: t("WhatsApp (experimental)") })),
     h("div", { class: "hint", style: hintStyle("#F5B83D"), text: t("Unofficial integration: it goes through a gateway you run on this computer. Use it on your own account only. WhatsApp may restrict accounts that abuse it.") }),
-    h("div", { class: "row" }, h("label", { text: t("Show my WhatsApp messages") }), enableSwitch),
+    labelledRow(t("Show my WhatsApp messages"), enableSwitch),
     body,
   );
   body.style.display = "none";
@@ -313,16 +325,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     draw();
   };
   void Bridge.whatsappSettings().then(apply);
-  let off: (() => void) | null = null;
-  void onEvent<WaSettingsView>("whatsapp-settings", (v) => {
-    // A section drawn again (another page, a language change) leaves this one behind.
-    if (!section.isConnected && view) {
-      off?.();
-      return;
-    }
-    apply(v);
-  }).then((unlisten) => {
-    off = unlisten;
-  });
+  // A section drawn again (another page, a language change) leaves this one behind.
+  void onEvent<WaSettingsView>("whatsapp-settings", apply).then(host.onLeave);
   return section;
 }

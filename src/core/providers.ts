@@ -20,14 +20,14 @@ export interface ProviderDef {
   /** Settings field holding a model server's address. */
   urlField: "ollamaUrl" | "lmstudioUrl" | "customUrl" | null;
   defaultModel: string;
-  /** When the saved model is not offered, the first one containing this is picked. */
+  /** When neither the saved model nor the default is offered, the first one containing this is picked. */
   prefer: string | null;
 }
 
 export const PROVIDERS: readonly ProviderDef[] = [
   { id: "anthropic", name: "Anthropic", accent: "#E07950", key: "anthropic-api-key", urlField: null, defaultModel: "claude-opus-5", prefer: "opus" },
-  { id: "google", name: "Google", accent: "#4285F4", key: "google-api-key", urlField: null, defaultModel: "gemini-2.0-flash", prefer: "flash" },
-  { id: "openai", name: "OpenAI", accent: "#10A37F", key: "openai-api-key", urlField: null, defaultModel: "gpt-4o", prefer: "mini" },
+  { id: "google", name: "Google", accent: "#4285F4", key: "google-api-key", urlField: null, defaultModel: "gemini-3.6-flash", prefer: "flash" },
+  { id: "openai", name: "OpenAI", accent: "#10A37F", key: "openai-api-key", urlField: null, defaultModel: "gpt-6-luna", prefer: "mini" },
   { id: "openrouter", name: "OpenRouter", accent: "#6467F2", key: "openrouter-api-key", urlField: null, defaultModel: "openrouter/auto", prefer: null },
   { id: "ollama", name: "Ollama", accent: "#FACC15", key: null, urlField: "ollamaUrl", defaultModel: "", prefer: null },
   { id: "lmstudio", name: "LM Studio", accent: "#A3E635", key: null, urlField: "lmstudioUrl", defaultModel: "", prefer: null },
@@ -79,9 +79,9 @@ export function visibleProviders(settings: Settings, subscribed: ReadonlySet<str
 export function pickModel(provider: ProviderDef, offered: string[], current: string): string | null {
   if (offered.length === 0) return null;
   if (offered.includes(current)) return current;
+  if (offered.includes(provider.defaultModel)) return provider.defaultModel;
   const preferred = provider.prefer ? offered.find((id) => id.includes(provider.prefer!)) : undefined;
-  if (preferred) return preferred;
-  return offered.includes(provider.defaultModel) ? provider.defaultModel : offered[0];
+  return preferred ?? offered[0];
 }
 
 // ── Where an address points ───────────────────────────────────────────────────

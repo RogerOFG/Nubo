@@ -25,3 +25,21 @@ test("delivery opens the alarm card and snoozing creates a separate unread occur
     assert.deepEqual(views,["alarm","alarm"]);
   }finally{mock.timers.reset();Todos.tasks=[];Todos.notes=[];Todos.loaded=false;}
 });
+test("a reminder whose mark could not be saved says so in the list, not over the alarm",async context=>{
+  mock.timers.enable({apis:["Date","setTimeout"],now:new Date(2026,11,9,19,30)});
+  try{
+    Todos.tasks=[];Todos.notes=[];Todos.loaded=false;State.paused=false;State.pendingApproval=null;State.mode="compact";State.view="overview";
+    let works=false;
+    const task={id:"unsaved",title:"Call",time:"19:30",daily:false,doneDay:"",notifiedDay:""};
+    context.mock.method(Bridge,"todoLoad",async()=>({tasks:[task],notes:[]}));
+    context.mock.method(Bridge,"todoSave",async data=>works?data:null);
+    const views=[];registerTodoReminders({alert:view=>views.push(view),reveal(){}});
+    await new Promise(resolve=>setImmediate(resolve));
+    const notice=()=>Notices.items.find(item=>item.key==="todo/unsaved");
+    assert.equal(notice().title,"Couldn't save");assert.equal(notice().important,false);
+    assert.deepEqual([...new Set(views)],["alarm"]);
+    works=true;assert.equal(await respondToAlarm("unsaved",5),true);
+    mock.timers.tick(5*60000);await new Promise(resolve=>setImmediate(resolve));
+    assert.equal(notice(),undefined,"gone once it is saved");
+  }finally{mock.timers.reset();Todos.tasks=[];Todos.notes=[];Todos.loaded=false;}
+});

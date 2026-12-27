@@ -757,6 +757,7 @@ mod tests {
                     pill_id: "integration_claude".into(),
                     tool: "Bash".into(),
                     command: "npm run build".into(),
+                    truncated: false,
                 }),
                 server::now_ms(),
             );
@@ -1053,6 +1054,7 @@ mod tests {
                     pill_id: "integration_claude".into(),
                     tool: "Bash".into(),
                     command: "echo end-to-end".into(),
+                    truncated: false,
                 }),
                 server::now_ms(),
             );

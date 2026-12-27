@@ -39,10 +39,6 @@ const TIMEOUT: Duration = Duration::from_secs(40);
 const KEEP: usize = 12;
 const MAX_SHOWN: usize = 60;
 
-/// Set around a chat turn sent with the Mail switch on: chat::system_prompt adds the
-/// mail instructions while it is.
-pub static MAIL_TURN: AtomicBool = AtomicBool::new(false);
-
 static BUSY: AtomicBool = AtomicBool::new(false);
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -325,14 +321,16 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
         }
         "junk" => perform(&Action::Junk, &message, Reason::Manual).await?,
         "ignore" => {
-            rt().store.add_banned(&message.address);
+            let saved = rt().store.add_banned(&message.address);
             perform(&Action::Junk, &message, Reason::Manual).await?;
+            saved?;
         }
         "vip" => {
-            rt().store.add_vip(&message.address);
+            let saved = rt().store.add_vip(&message.address);
             if !message.flagged {
                 perform(&Action::Important, &message, Reason::Manual).await?;
             }
+            saved?;
         }
         other => return Err(format!("unknown action {other}")),
     }
@@ -377,9 +375,11 @@ pub fn mail_triage() -> TriageView {
 }
 
 #[tauri::command]
-pub async fn mail_triage_set(app: AppHandle, settings: Settings) {
-    rt().store.set_settings(settings, now_ms());
-    poll(&app).await;
+pub fn mail_triage_set(app: AppHandle, settings: Settings) -> Result<(), String> {
+    rt().store.set_settings(settings, now_ms())?;
+    // Reading Outlook can take a while: the page only waits for the save.
+    tauri::async_runtime::spawn(async move { poll(&app).await });
+    Ok(())
 }
 
 #[tauri::command]
@@ -401,13 +401,13 @@ pub async fn mail_undo(app: AppHandle, id: String) -> Result<(), String> {
 
 // ── The chat's Mail switch ───────────────────────────────────────────────────
 
-/// The user's request with the latest messages under it, for the AI.
-pub async fn decorate(query: &str) -> String {
+/// The latest messages, for the AI: they go under the user's request (chat::Question).
+pub async fn latest(query: &str) -> String {
     if !cfg!(windows) {
-        return format!("{query}\n\n<mail>Outlook is only reached on Windows: say so.</mail>");
+        return format!("\n\n<mail>Outlook is only reached on Windows: say so.</mail>");
     }
     if !outlook_open() {
-        return format!("{query}\n\n<mail>Outlook is closed: ask the user to open the classic Outlook, then to ask again.</mail>");
+        return format!("\n\n<mail>Outlook is closed: ask the user to open the classic Outlook, then to ask again.</mail>");
     }
     if let Ok(v) = outlook::run(outlook::accounts_script(), TIMEOUT).await {
         let accounts: Vec<(String, String)> = v["accounts"]
@@ -422,7 +422,7 @@ pub async fn decorate(query: &str) -> String {
     }
     let mut list = match outlook::run(outlook::list_script(20), TIMEOUT).await {
         Ok(v) => serde_json::from_value::<outlook::Listing>(v).unwrap_or_default().messages,
-        Err(e) => return format!("{query}\n\n<mail>Nubo could not read Outlook ({e}).</mail>"),
+        Err(e) => return format!("\n\n<mail>Nubo could not read Outlook ({e}).</mail>"),
     };
     list.sort_by(|a, b| b.date.cmp(&a.date));
     list.truncate(40);
@@ -452,7 +452,7 @@ pub async fn decorate(query: &str) -> String {
         lines.push(line);
     }
     let accounts = rt().accounts.clone();
-    format!("{query}{}", plan::snapshot(&lines, &accounts))
+    plan::snapshot(&lines, &accounts)
 }
 
 /// One mail a plan will send.
@@ -465,8 +465,47 @@ pub struct PreparedMail {
     body: String,
     /// Paths on this computer.
     attachments: Vec<String>,
-    /// Why it can't be sent ("noPage", "badAddress"): shown in red, skipped.
+    /// Why it can't be sent ("noPage", "ambiguousPage", "badAddress"): shown in red, skipped.
     problem: Option<&'static str>,
+    /// The pages that could be this recipient's, for the user to open and pick from.
+    choices: Vec<PageChoice>,
+}
+
+#[derive(Serialize, Clone, PartialEq, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PageChoice {
+    /// 0-based.
+    page: usize,
+    /// The start of the page's text.
+    excerpt: String,
+    /// The page alone, on this computer.
+    #[serde(skip)]
+    file: std::path::PathBuf,
+    /// The name the recipient sees.
+    #[serde(skip)]
+    name: String,
+}
+
+impl PreparedMail {
+    /// The user's answer to "which page?": attaches it, and the mail can be sent.
+    fn pick(&mut self, page: usize) -> Result<(), String> {
+        let choice = self.choices.iter().find(|c| c.page == page).ok_or("no such page")?;
+        let file = named_page(&choice.file, &choice.name).map_err(|e| e.to_string())?;
+        self.attachments = vec![file];
+        self.problem = None;
+        Ok(())
+    }
+}
+
+/// A copy of a page under the name its recipient sees: "Plans - Bordeaux.pdf", not
+/// "p3.pdf". Each page has a folder of its own, so two pages for the same key never
+/// overwrite each other.
+fn named_page(file: &std::path::Path, name: &str) -> std::io::Result<String> {
+    let dir = file.with_extension("");
+    std::fs::create_dir_all(&dir)?;
+    let named = dir.join(name);
+    std::fs::copy(file, &named)?;
+    Ok(named.to_string_lossy().to_string())
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -652,6 +691,7 @@ async fn prepare(plan: Plan) -> PlanRun {
                     body: out.body,
                     attachments: files,
                     problem: bad.then_some("badAddress"),
+                    choices: Vec::new(),
                 });
             }
             Step::Merge(merge) => {
@@ -699,7 +739,7 @@ async fn prepare_merge(merge: plan::Merge, source: Option<Message>, run: &mut Pl
     let assignments = if merge.split_pages {
         plan::assign(&pages.texts, &merge.recipients, merge.match_by_key)
     } else {
-        merge.recipients.iter().map(|r| plan::Assignment { recipient: r.clone(), page: None, ambiguous: false }).collect()
+        merge.recipients.iter().map(|r| plan::Assignment { recipient: r.clone(), page: None, candidates: Vec::new() }).collect()
     };
     let base = pdf
         .as_deref()
@@ -709,21 +749,31 @@ async fn prepare_merge(merge: plan::Merge, source: Option<Message>, run: &mut Pl
     for a in assignments {
         let mut files = Vec::new();
         let mut problem = None;
+        let mut choices = Vec::new();
         if merge.split_pages {
-            match a.page.and_then(|p| pages.files.get(p).map(|f| (p, f))) {
-                Some((p, file)) => {
-                    // The recipient gets "Plans - Bordeaux.pdf", not "p3.pdf".
-                    let named = file.with_file_name(plan::page_file_name(&base, &a.recipient.key, p));
-                    let _ = std::fs::copy(file, &named);
-                    files.push(named.to_string_lossy().to_string());
+            let named = a.page.and_then(|p| {
+                named_page(pages.files.get(p)?, &plan::page_file_name(&base, &a.recipient.key, p)).ok()
+            });
+            match named {
+                Some(file) => files.push(file),
+                None => {
+                    choices = a.candidates.iter().filter_map(|&p| {
+                        Some(PageChoice {
+                            page: p,
+                            excerpt: pages.texts.get(p)?.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(80).collect(),
+                            file: pages.files.get(p)?.clone(),
+                            name: plan::page_file_name(&base, &a.recipient.key, p),
+                        })
+                    }).collect();
+                    problem = Some(if choices.is_empty() { "noPage" } else { "ambiguousPage" });
                 }
-                None => problem = Some("noPage"),
             }
         } else if let Some(p) = &pdf {
             files.push(p.clone());
         }
         if !plan::valid_address(&a.recipient.email) {
             problem = Some("badAddress");
+            choices.clear();
         }
         run.mails.push(PreparedMail {
             to: vec![a.recipient.email.clone()],
@@ -732,8 +782,44 @@ async fn prepare_merge(merge: plan::Merge, source: Option<Message>, run: &mut Pl
             body: plan::fill(&merge.body, &a.recipient),
             attachments: files,
             problem,
+            choices,
         });
     }
+}
+
+/// The user picked the page of mail number `index`. Only before Run: the plan that runs
+/// is the one the card showed.
+#[tauri::command]
+pub fn mail_plan_pick_page(app: AppHandle, id: String, index: usize, page: usize) -> Result<(), String> {
+    {
+        let mut r = rt();
+        let run = r.plans.get_mut(&id).ok_or("no plan")?;
+        if !matches!(run.phase, Phase::Ready | Phase::Cancelled) {
+            return Err("the plan is running".into());
+        }
+        run.mails.get_mut(index).ok_or("no mail")?.pick(page)?;
+        run.step_count = run.count();
+    }
+    emit_plan(&app, &id);
+    Ok(())
+}
+
+/// Opens one of the pages offered for mail number `index`, to read it before picking.
+#[tauri::command]
+pub fn mail_plan_open_page(id: String, index: usize, page: usize) -> Result<(), String> {
+    let file = rt().plans.get(&id).and_then(|run| run.mails.get(index)?.choices.iter().find(|c| c.page == page).map(|c| c.file.clone()))
+        .ok_or("no such page")?;
+    crate::platform::open_url(&file.to_string_lossy());
+    Ok(())
+}
+
+/// The test goes to the user alone, so it says who the real mail goes to, copies included.
+fn test_body(mail: &PreparedMail) -> String {
+    let mut head = format!("{}: {}\n", crate::i18n::t("To"), mail.to.join(", "));
+    if !mail.cc.is_empty() {
+        head += &format!("Cc: {}\n", mail.cc.join(", "));
+    }
+    format!("{head}\n{}", mail.body)
 }
 
 /// Sends the plan's first mail to the user's own address, "[Test]" in front.
@@ -745,7 +831,7 @@ pub async fn mail_plan_test(app: AppHandle, id: String) -> Result<(), String> {
         let first = run.mails.iter().find(|m| m.problem.is_none()).cloned().ok_or("no mail")?;
         (first, run.my_address.clone().ok_or("no address")?)
     };
-    let script = outlook::send_script(&[me.clone()], &[], &format!("[Test] {}", first.subject), &first.body, &first.attachments);
+    let script = outlook::send_script(&[me.clone()], &[], &format!("[Test] {}", first.subject), &test_body(&first), &first.attachments);
     outlook::run(script, TIMEOUT).await.map_err(|e| e.to_string())?;
     if let Some(run) = rt().plans.get_mut(&id) {
         run.test_sent_to = Some(me);
@@ -849,5 +935,47 @@ async fn execute(app: &AppHandle, id: &str, run: PlanRun) {
     set_phase(app, id, Phase::Done { ok, failed });
     if pill_on(app) {
         emit_card(app, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mail(choices: Vec<PageChoice>) -> PreparedMail {
+        PreparedMail {
+            to: vec!["lyon@x.fr".into()], cc: vec!["boss@x.fr".into()], subject: "Plan".into(), body: "Hello".into(),
+            attachments: Vec::new(), problem: Some("ambiguousPage"), choices,
+        }
+    }
+
+    #[test]
+    fn an_uncertain_page_is_sent_only_once_the_user_picks_it() {
+        let dir = std::env::temp_dir().join(format!("nubo-pick-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let choice = |page: usize| {
+            let file = dir.join(format!("p{}.pdf", page + 1));
+            std::fs::write(&file, format!("page {page}")).unwrap();
+            PageChoice { page, excerpt: String::new(), file, name: "Plans - Lyon.pdf".into() }
+        };
+        let mut run = PlanRun::new(String::new());
+        run.mails = vec![mail(vec![choice(0), choice(2)]), mail(vec![choice(0), choice(2)])];
+        assert_eq!(run.count(), 0, "nothing to send yet");
+        assert!(run.mails[0].pick(1).is_err(), "a page that was not offered");
+        run.mails[0].pick(0).unwrap();
+        run.mails[1].pick(2).unwrap();
+        assert_eq!(run.count(), 2);
+        // Same name for both, and each keeps its own page.
+        for (m, text) in run.mails.iter().zip(["page 0", "page 2"]) {
+            assert!(m.attachments[0].ends_with("Plans - Lyon.pdf"));
+            assert_eq!(std::fs::read_to_string(&m.attachments[0]).unwrap(), text);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_test_mail_says_who_the_real_one_goes_to() {
+        let body = test_body(&mail(Vec::new()));
+        assert!(body.contains("lyon@x.fr") && body.contains("Cc: boss@x.fr") && body.ends_with("\n\nHello"), "{body}");
     }
 }

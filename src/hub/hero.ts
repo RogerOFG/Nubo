@@ -9,13 +9,13 @@
 // scrolled out of sight.
 
 import { BotEngine, hexToRGB } from "../nubo/engine";
-import { onScreen, shouldAnimate } from "./frames";
+import { frameDue, onScreen, shouldAnimate, type Box } from "./frames";
 import type { BotEmoteName, BotStateName } from "../core/layout";
 import type { Outfit } from "../nubo/wardrobe";
 
 interface Animated {
   el: HTMLCanvasElement;
-  draw(dt: number, t: number): void;
+  draw(dt: number, t: number, box: Box): void;
   /** Pages are built before they are put in the window: dropped only once gone. */
   shown?: boolean;
   born?: number;
@@ -32,6 +32,15 @@ const start = performance.now();
 /** The Nubo window is on screen, as Rust last said (`setWindowShown`). */
 let windowShown = true;
 
+/** Where the pointer last was in the window, and when: one listener for every
+ *  canvas, since one of their own would outlive each page. */
+let mouse: { x: number; y: number } | null = null;
+let mouseAt = -Infinity;
+window.addEventListener("pointermove", (e) => {
+  mouse = { x: e.clientX, y: e.clientY };
+  mouseAt = performance.now();
+});
+
 function running(): boolean {
   // WebView2 can leave a window created hidden reporting "hidden" once shown:
   // focused, it is in front of the user whatever the page thinks.
@@ -45,6 +54,10 @@ function loop(now: number) {
     window.clearTimeout(fallback);
     fallback = null;
   }
+  if (!frameDue(now - last, now - mouseAt < 1000)) {
+    if (running()) ask();
+    return;
+  }
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   const t = (now - start) / 1000;
@@ -56,7 +69,8 @@ function loop(now: number) {
       continue;
     }
     a.shown = true;
-    if (onScreen(a.el.getBoundingClientRect(), window.innerWidth, window.innerHeight)) a.draw(dt, t);
+    const box = a.el.getBoundingClientRect();
+    if (onScreen(box, window.innerWidth, window.innerHeight)) a.draw(dt, t, box);
   }
   if (running()) ask();
 }
@@ -405,19 +419,14 @@ export function liveNubo(canvas: HTMLCanvasElement, color = "#F5F6F8", state: Bo
   engine.bodyColor = hexToRGB(color);
   engine.setState(state, true);
   canvas.addEventListener("click", () => engine.slap());
-  let mouse: { x: number; y: number } | null = null;
-  window.addEventListener("pointermove", (e) => {
-    const r = canvas.getBoundingClientRect();
-    mouse = { x: e.clientX - (r.left + r.width / 2), y: e.clientY - (r.top + r.height / 2) };
-  });
   add({
     el: canvas,
-    draw(dt) {
+    draw(dt, _t, box) {
       const { w, h, ctx } = fit(canvas);
       if (!ctx || w === 0) return;
       if (mouse) {
-        engine.lookX = Math.max(-1, Math.min(1, mouse.x / 300));
-        engine.lookY = Math.max(-1, Math.min(1, mouse.y / 300));
+        engine.lookX = Math.max(-1, Math.min(1, (mouse.x - (box.left + box.width / 2)) / 300));
+        engine.lookY = Math.max(-1, Math.min(1, (mouse.y - (box.top + box.height / 2)) / 300));
       }
       engine.update(dt);
       ctx.clearRect(0, 0, w, h);

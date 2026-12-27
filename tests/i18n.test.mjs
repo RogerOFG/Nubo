@@ -20,8 +20,10 @@ const { generate, convertFormat, LANGUAGES: GENERATED_LANGUAGES } = await import
 
 const here = dirname(fileURLToPath(import.meta.url));
 const WINDOWS = join(here, "..");
-/** The Mac app's files, which a few tests compare against; absent in a copy of windows/ alone. */
+/** The Mac app's files, which a few tests compare against; absent in a copy of windows/ alone.
+ *  What they check is only skipped where nothing here could stand in for them. */
 const HAS_MAC = existsSync(join(WINDOWS, "../NotchBuddy/Resources/Localizable.xcstrings"));
+const NEEDS_MAC = HAS_MAC ? false : "needs the Mac app's sources (../NotchBuddy), not in this copy";
 const MAC = JSON.parse(readFileSync(join(WINDOWS, "src/i18n/strings.json"), "utf8"));
 const EXTRA = JSON.parse(readFileSync(join(WINDOWS, "src/i18n/extra.json"), "utf8"));
 const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
@@ -160,7 +162,7 @@ test("German selects singular only for one in both plural catalogs", () => {
   });
 });
 
-test("German regional locales select Deutsch and apply left-to-right document metadata", { skip: !HAS_MAC }, () => {
+test("German regional locales select Deutsch and apply left-to-right document metadata", () => {
   for (const tag of ["de", "de-DE", "de-AT", "de-CH", "de_DE.UTF-8"]) {
     assert.equal(resolveLanguage("", [tag]), "de");
   }
@@ -186,6 +188,7 @@ test("German regional locales select Deutsch and apply left-to-right document me
 // the English placeholders and plural forms. Strings newer than a translation are missing from it
 // and show in English; most of the catalog must be there.
 function checkAppleTranslations(lang) {
+  if (!HAS_MAC) return checkShippedTranslations(lang);
   const catalog = JSON.parse(readFileSync(join(WINDOWS, "../NotchBuddy/Resources/Localizable.xcstrings"), "utf8"));
   let translated = 0;
   let localized = 0;
@@ -210,7 +213,37 @@ function checkAppleTranslations(lang) {
   assert.ok(translated >= localized * 0.85, `${lang}: only ${translated} of ${localized} Mac strings translated`);
 }
 
-test("German Apple translations keep their placeholders and plural forms", { skip: !HAS_MAC }, () => checkAppleTranslations("de"));
+/** Without the Mac's catalog: what was generated from it and ships, held to the same rules. */
+function checkShippedTranslations(lang) {
+  const categories = new Intl.PluralRules(lang).resolvedOptions().pluralCategories;
+  const entries = Object.entries(MAC.strings);
+  assert.ok(entries.length > 500, `only ${entries.length} strings`);
+  let changed = 0;
+  let plurals = 0;
+  for (const [key, entry] of entries) {
+    const value = entry[lang];
+    const forms = typeof value === "string" ? { other: value } : value ?? {};
+    assert.ok(forms.other, `${lang} ${key}: no translation`);
+    for (const [category, form] of Object.entries(forms)) {
+      assert.ok(form.trim().length, `${lang} ${key}: empty`);
+      assert.doesNotMatch(form, /%(?:\d+\$)?(?:@|lld|ld|d)/, `${lang} ${key}: a raw format specifier`);
+      assert.deepEqual(placeholders(form), placeholders(entry.en?.[category] ?? key), `${lang} ${key}`);
+    }
+    if (typeof value !== "string" && value) {
+      plurals++;
+      // A form the language never asks for would never be shown.
+      for (const category of Object.keys(forms)) {
+        assert.ok(categories.includes(category), `${lang} ${key}: ${category} is not one of its forms`);
+      }
+    }
+    if (forms.other !== key) changed++;
+  }
+  assert.ok(plurals > 0, `${lang}: no plural entry`);
+  // Names and formats stay as they are; most of the table must not.
+  assert.ok(changed >= entries.length * 0.85, `${lang}: only ${changed} of ${entries.length} strings differ from English`);
+}
+
+test("German Apple translations keep their placeholders and plural forms", () => checkAppleTranslations("de"));
 
 test("Turkish translates both tables, interpolates and falls back to English", () => {
   inLanguage("tr", () => {
@@ -243,7 +276,7 @@ test("Turkish can be selected or resolved from regional system languages", () =>
   }
 });
 
-test("Turkish Apple translations keep their placeholders and plural forms", { skip: !HAS_MAC }, () => checkAppleTranslations("tr"));
+test("Turkish Apple translations keep their placeholders and plural forms", () => checkAppleTranslations("tr"));
 
 test("Korean translates both tables, interpolates and falls back to English", () => {
   inLanguage("ko", () => {
@@ -275,7 +308,7 @@ test("Korean can be selected or resolved from regional system languages", () => 
   }
 });
 
-test("Korean Apple translations keep their placeholders and plural forms", { skip: !HAS_MAC }, () => checkAppleTranslations("ko"));
+test("Korean Apple translations keep their placeholders and plural forms", () => checkAppleTranslations("ko"));
 
 test("Japanese translates both tables, interpolates and falls back to English", () => {
   inLanguage("ja", () => {
@@ -305,7 +338,7 @@ test("Japanese can be selected or resolved from regional system languages", () =
   }
 });
 
-test("Japanese Apple translations keep their placeholders and plural forms", { skip: !HAS_MAC }, () => checkAppleTranslations("ja"));
+test("Japanese Apple translations keep their placeholders and plural forms", () => checkAppleTranslations("ja"));
 
 test("a language change relabels what was built, in place, and says so once", () => {
   let told = 0;
@@ -334,9 +367,30 @@ test("a language change relabels what was built, in place, and says so once", ()
 
 // ── The tables ────────────────────────────────────────────────────────────────
 
-test("strings.json is what the generator makes of the Mac's catalog", { skip: !HAS_MAC }, () => {
+test("strings.json is what the generator makes of the Mac's catalog", { skip: NEEDS_MAC }, () => {
   const catalog = JSON.parse(readFileSync(join(WINDOWS, "../NotchBuddy/Resources/Localizable.xcstrings"), "utf8"));
   assert.deepEqual(generate(catalog), MAC);
+});
+
+test("the generator keys, renames, sorts and keeps only what every language has", () => {
+  const unit = (value) => ({ stringUnit: { state: "translated", value } });
+  const everywhere = (make) => Object.fromEntries(GENERATED_LANGUAGES.filter((l) => l !== "en").map((l) => [l, make(l)]));
+  const made = generate({ strings: {
+    "Uploading %@": { localizations: everywhere((l) => unit(`${l} %@`)) },
+    "a.key": { localizations: { en: unit("Its English"), ...everywhere((l) => unit(l)) } },
+    "n %lld": { localizations: {
+      en: { variations: { plural: { one: unit("%lld day"), other: unit("%lld days") } } },
+      ...everywhere(() => ({ variations: { plural: { other: unit("%lld") } } })),
+    } },
+    "Half done": { localizations: { fr: unit("À moitié") } },
+  } });
+  assert.deepEqual(made.languages, GENERATED_LANGUAGES);
+  assert.deepEqual(Object.keys(made.strings), ["Its English", "Uploading {name}", "{0} days"]);
+  assert.equal(made.strings["Uploading {name}"].de, "de {name}");
+  assert.deepEqual(made.strings["{0} days"].en, { one: "{0} day", other: "{0} days" });
+  // The shipped file has the generator's shape and order.
+  assert.equal(MAC._generated, made._generated);
+  assert.deepEqual(Object.keys(MAC.strings), Object.keys(MAC.strings).toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
 });
 
 test("the generator turns format specifiers into placeholders", () => {
@@ -372,7 +426,7 @@ test("extra.json never shadows a string of the Mac's", () => {
   for (const key of Object.keys(EXTRA.strings)) assert.ok(!(key in MAC.strings), key);
 });
 
-test("generated, Rust and Apple language registrations agree with the picker", { skip: !HAS_MAC }, () => {
+test("generated and Rust language registrations agree with the picker", () => {
   assert.deepEqual(GENERATED_LANGUAGES, [...LANGUAGE_CODES]);
   assert.deepEqual(MAC.languages, [...LANGUAGE_CODES]);
   const rust = readFileSync(join(WINDOWS, "src-tauri/src/i18n.rs"), "utf8");
@@ -380,6 +434,9 @@ test("generated, Rust and Apple language registrations agree with the picker", {
   assert.ok(registered);
   assert.equal(Number(registered[1]), LANGUAGE_CODES.length);
   assert.deepEqual(JSON.parse(registered[2]), [...LANGUAGE_CODES]);
+});
+
+test("Apple language registrations agree with the picker", { skip: NEEDS_MAC }, () => {
   // The Mac may have languages Windows and Linux don't have yet, never the other way round.
   // Both Mac targets (Info.plist files and project.yml) declare the same ones.
   const apple = [];

@@ -9,6 +9,7 @@ import { FlowBridge, flowKeyId, type Edge, type FlowKey, type ModelsStatus } fro
 import { comboFromKeys } from "../keys";
 import type { HubContext } from "../shell";
 import { pageSave } from "../save";
+import { onLeave } from "../leave";
 import { anchor, button, card, divider, keyKeycap, keycap, keyLabel, label, number, row, segmented, select, toggle } from "../ui";
 
 /** Download / progress / installed, for the voice model. Redraws itself. */
@@ -53,7 +54,7 @@ export function modelsControl(ctx: HubContext, onReady?: () => void): HTMLElemen
     ctx.status.models = models;
     draw(models);
     if (!wasReady && models.parakeet.state === "ready") onReady?.();
-  });
+  }).then((unlisten) => onLeave(ctx, unlisten));
   return el;
 }
 
@@ -61,6 +62,12 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   const status = await ctx.refresh();
   const prefs = status.prefs;
   page.append(ctx.hero("flowsettings", t("Settings"), null));
+
+  /** The page changes with some of its settings: drawn again once they are saved. */
+  const reopen = (ok: boolean) => {
+    if (ok) ctx.navigate("flowsettings");
+    return ok;
+  };
 
   // ── Keys ──
   const keys: [FlowKey, string][] = [
@@ -76,35 +83,35 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   // A shortcut of one's own: its keys, and the button that records new ones.
   const recordRow = prefs.key === "custom" && status.keys !== "wayland"
     ? [divider(), row(t("Your shortcut"), t("Hold the keys together to dictate. Its letter no longer reaches the app in front while you hold them."),
-      shortcutRecorder(prefs.keyCombo, status.platform, (combo) => void ctx.setPrefs((p) => {
+      shortcutRecorder(ctx, prefs.keyCombo, status.platform, (combo) => ctx.setPrefs((p) => {
         p.key = "custom";
         p.keyCombo = combo;
-      }).then(() => ctx.navigate("flowsettings"))))]
+      }).then(reopen)))]
     : [];
   const edges: [Edge, string][] = [["bottom", t("Bottom")], ["bottom-left", t("Bottom-left")], ["bottom-right", t("Bottom-right")], ["left", t("Left")], ["right", t("Right")]];
   page.append(label(t("Keys")));
   const keysCard = card(
-    row(t("Hold a key to dictate anywhere"), null, toggle(prefs.enabled, (on) => void ctx.setPrefs((p) => (p.enabled = on)))),
+    row(t("Hold a key to dictate anywhere"), null, toggle(prefs.enabled, (on) => ctx.setPrefs((p) => (p.enabled = on)))),
     divider(),
     status.keys === "wayland"
       ? row(t("Hold to dictate"), null, keyKeycap("wayland", status.platform))
       : row(t("Hold to dictate"), prefs.key === "right_alt" ? t("On a keyboard with AltGr, the right Alt types characters: pick another key.") : null,
-        select(keys, prefs.key, (key) => void ctx.setPrefs((p) => (p.key = key)).then(() => ctx.navigate("flowsettings")))),
+        select(keys, prefs.key, (key) => ctx.setPrefs((p) => (p.key = key)).then(reopen))),
     ...recordRow,
     divider(),
-    row(t("Where the pill is"), null, segmented(edges, prefs.edge, (edge) => void ctx.setPrefs((p) => (p.edge = edge)))),
+    row(t("Where the pill is"), null, segmented(edges, prefs.edge, (edge) => ctx.setPrefs((p) => (p.edge = edge)))),
     divider(),
     row(
       t("Hide the pill until I dictate"),
       t("It shows only while you dictate, record a call or get a message. The dictation key still works."),
-      toggle(prefs.hidePill, (on) => void ctx.setPrefs((p) => (p.hidePill = on))),
+      toggle(prefs.hidePill, (on) => ctx.setPrefs((p) => (p.hidePill = on))),
     ),
     divider(),
     row(t("Hands-free"),
       prefs.oneTapHandsFree ? t("Tap once, speak as long as you like, tap again to paste.") : t("Tap twice, speak as long as you like, tap once to paste."),
       keyKeycap(status.keys === "wayland" ? "wayland" : flowKeyId(prefs), status.platform, !prefs.oneTapHandsFree)),
     divider(),
-    row(t("Hands-free with one press"), null, toggle(prefs.oneTapHandsFree, (on) => void ctx.setPrefs((p) => (p.oneTapHandsFree = on)).then(() => ctx.navigate("flowsettings")))),
+    row(t("Hands-free with one press"), null, toggle(prefs.oneTapHandsFree, (on) => ctx.setPrefs((p) => (p.oneTapHandsFree = on)).then(reopen))),
     divider(),
     row(t("Paste the last dictation again"), t("When the words went to the wrong place."), button(t("Paste again"), () => void FlowBridge.pasteAgain(), "", true)),
     divider(),
@@ -124,14 +131,14 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   page.append(label(t("Microphone")));
   const mics: [string, string][] = [["", t("System default")], ...status.mics.map((m): [string, string] => [m.name, m.name])];
   if (prefs.mic && !mics.some(([id]) => id === prefs.mic)) mics.push([prefs.mic, prefs.mic]);
-  const micCard = card(row(t("Microphone"), t("The one Nubo listens to for dictation and calls."), select(mics, prefs.mic, (mic) => void ctx.setPrefs((p) => (p.mic = mic)))));
+  const micCard = card(row(t("Microphone"), t("The one Nubo listens to for dictation and calls."), select(mics, prefs.mic, (mic) => ctx.setPrefs((p) => (p.mic = mic)))));
   // Silence while you speak (flow/hush.rs): Windows mutes each app on its own.
   if (status.platform === "windows") {
     micCard.append(
       divider(),
       row(t("Mute the computer while you speak"),
         t("Videos, music and calls go quiet while Nubo listens to you, then come back. Nubo's own sounds keep playing."),
-        toggle(prefs.muteOthers, (on) => void ctx.setPrefs((p) => (p.muteOthers = on)))),
+        toggle(prefs.muteOthers, (on) => ctx.setPrefs((p) => (p.muteOthers = on)))),
     );
   }
   page.append(anchor("flow.permission", micCard));
@@ -146,7 +153,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   // ── Notetaker ──
   page.append(label(t("Notetaker")));
   page.append(anchor("flow.summary", card(
-    row(t("Summaries"), null, select([["off", t("No summary")], ["claude-auto", t("Claude (your key)")]], prefs.summaryEngine, (engine) => void ctx.setPrefs((p) => (p.summaryEngine = engine)))),
+    row(t("Summaries"), null, select([["off", t("No summary")], ["claude-auto", t("Claude (your key)")]], prefs.summaryEngine, (engine) => ctx.setPrefs((p) => (p.summaryEngine = engine)))),
     h("div", { class: "hub-note", text: t("Claude summaries send the transcript to the configured endpoint. The audio stays on this computer.") }),
     divider(),
     h("div", { class: "hub-note", text: t("Tell the people in the call that you are recording.") }),
@@ -155,7 +162,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   // ── App ──
   page.append(label(t("App")));
   page.append(anchor("flow.app", card(
-    row(t("Open this window when you open Nubo"), t("Not when Nubo starts with the computer."), toggle(prefs.openAtLaunch, (on) => void ctx.setPrefs((p) => (p.openAtLaunch = on)))),
+    row(t("Open this window when you open Nubo"), t("Not when Nubo starts with the computer."), toggle(prefs.openAtLaunch, (on) => ctx.setPrefs((p) => (p.openAtLaunch = on)))),
   )));
 
   // ── Privacy ──
@@ -163,7 +170,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   const keep: [string, string][] = [["0", t("Don't keep")], ["7", t("7 days")], ["30", t("30 days")], ["365", t("1 year")], ["-1", t("Forever")]];
   const confirmRow = h("div", { class: "hub-row" });
   const privacy = card(
-    row(t("Keep the history"), null, select(keep, String(prefs.keepDays), (v) => void ctx.setPrefs((p) => (p.keepDays = Number(v))))),
+    row(t("Keep the history"), null, select(keep, String(prefs.keepDays), (v) => ctx.setPrefs((p) => (p.keepDays = Number(v))))),
     divider(),
     confirmRow,
     h("div", { class: "hub-note", text: t("The history, the statistics and your notes stay on this computer, in Nubo's folder. Dictations are never saved as audio; a call's audio is deleted as soon as its transcript is written.") }),
@@ -196,7 +203,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
  * The keys of a shortcut of one's own, and "Record": press the keys together
  * (Alt + Shift + F, Left Ctrl…), let go, and they are kept. Esc cancels.
  */
-function shortcutRecorder(combo: string[], platform: "windows" | "linux", onDone: (combo: string[]) => void): HTMLElement {
+function shortcutRecorder(ctx: HubContext, combo: string[], platform: "windows" | "linux", onDone: (combo: string[]) => Promise<boolean>): HTMLElement {
   const cap = keycap(combo.length ? keyLabel(`custom:${combo.join("+")}`, platform) : "—");
   const record = button(t("Record"), () => start(), "", true);
   const el = h("div", { style: "display:flex;align-items:center;gap:8px" }, cap, record);
@@ -226,8 +233,12 @@ function shortcutRecorder(combo: string[], platform: "windows" | "linux", onDone
     held.delete(e.code);
     if (held.size > 0) return;
     stop();
-    if (seen.length) onDone(seen);
+    if (seen.length) void onDone(seen).then((ok) => {
+      if (!ok) cap.textContent = combo.length ? keyLabel(`custom:${combo.join("+")}`, platform) : "—";
+    });
   };
+  // Left while recording: the keys are the window's again.
+  onLeave(ctx, stop);
   function start() {
     held = new Set();
     seen = [];

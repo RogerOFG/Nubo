@@ -62,8 +62,39 @@ pub fn set_paused(on: bool) {
     PAUSED.store(on, Ordering::Relaxed);
 }
 
+/// Set while nobody is at the computer: the services are asked again as soon as somebody is.
+static AWAY: AtomicBool = AtomicBool::new(false);
+
+/// Wakes the pollers when the user is back.
+static BACK: Notify = Notify::const_new();
+
+/// Without a key or a mouse movement for this long, nobody is looking.
+const IDLE_LIMIT: Duration = Duration::from_secs(10 * 60);
+const AWAY_CHECK: Duration = Duration::from_secs(5);
+
+/// A linked phone may be what they look at meanwhile, so with one nobody is ever away.
+fn is_away(locked: bool, idle: Option<Duration>, phone_link: bool) -> bool {
+    !phone_link && (locked || idle.is_some_and(|idle| idle >= IDLE_LIMIT))
+}
+
+fn watch_presence(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(AWAY_CHECK).await;
+            let phone = app.try_state::<crate::Shared>().is_some_and(|s| s.settings.lock().unwrap().phone_link);
+            let away = is_away(crate::platform::session_locked(), crate::platform::idle_time(), phone);
+            if AWAY.swap(away, Ordering::Relaxed) && !away {
+                BACK.notify_waiters();
+                wake_github_pulse();
+                github_refresh_if_stale("activity");
+            }
+        }
+    });
+}
+
 /// Spawns every poller with the macOS delays and intervals.
 pub fn start(app: AppHandle) {
+    watch_presence(app.clone());
     spawn(app.clone(), "integration_n8n", 3, 15, poll_n8n);
     spawn(app.clone(), "integration_vercel", 5, 30, poll_vercel);
     spawn(app.clone(), "integration_stripe", 6, 30, poll_stripe);
@@ -95,12 +126,16 @@ where
         tokio::time::sleep(Duration::from_secs(delay_secs)).await;
         let mut ticker = tokio::time::interval(Duration::from_secs(every_secs));
         loop {
-            ticker.tick().await;
+            tokio::select! {
+                _ = ticker.tick() => {}
+                // Back at the computer: do not wait for the next turn.
+                _ = BACK.notified() => {}
+            }
             // The ticker keeps its cadence; we just decline to do the work. An
             // integration the user switched off, or a paused app, must make no
             // network calls at all — CLAUDE.md allows talking only to services
             // the user configured, and a disabled one is not configured.
-            if PAUSED.load(Ordering::Relaxed) || !enabled(&app, id) {
+            if PAUSED.load(Ordering::Relaxed) || AWAY.load(Ordering::Relaxed) || !enabled(&app, id) {
                 continue;
             }
             poll(app.clone()).await;
@@ -794,7 +829,7 @@ async fn github_graphql(token: &str, query: &str, what: &str) -> Option<Value> {
 
 /// Returns whether some CI is still running, which sets the next interval.
 async fn run_github_pulse(app: &AppHandle) -> bool {
-    if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
+    if PAUSED.load(Ordering::Relaxed) || AWAY.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
         return false;
     }
     let Some(token) = secrets::get_async("github-token").await else { return false };
@@ -823,7 +858,7 @@ async fn run_github_pulse(app: &AppHandle) -> bool {
 }
 
 async fn run_github_activity(app: &AppHandle) {
-    if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
+    if PAUSED.load(Ordering::Relaxed) || AWAY.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
         return;
     }
     let Some(token) = secrets::get_async("github-token").await else { return };
@@ -1241,7 +1276,8 @@ async fn poll_n8n(app: AppHandle) {
         return;
     };
 
-    let Some(first) = find_terminal_execution(&list) else {
+    let seen = SEEN.0.lock().unwrap().get("n8n").cloned();
+    let Some(first) = next_execution(&list, seen.as_deref()) else {
         // Seed SEEN so the first future execution is not treated as the initial load.
         let _ = is_new("n8n", "");
         *N8N_LAST.lock().unwrap() = None;
@@ -1382,6 +1418,19 @@ pub(crate) fn find_terminal_execution(list: &[Value]) -> Option<&Value> {
     })
 }
 
+/// The execution to show: the latest one, unless a failure since `seen` would go by unnoticed under a later one that
+/// went well (many can end between two polls, more so while nobody was at the computer). The latest follows on the
+/// next poll.
+fn next_execution<'a>(list: &'a [Value], seen: Option<&str>) -> Option<&'a Value> {
+    let latest = find_terminal_execution(list)?;
+    let failed = |item: &Value| matches!(item.get("status").and_then(Value::as_str), Some("error" | "crashed" | "failed"));
+    let Some(seen) = seen.filter(|id| !id.is_empty()) else { return Some(latest) };
+    let missed = list.iter()
+        .take_while(|item| parse_execution_id(item).as_deref() != Some(seen))
+        .find(|item| failed(item));
+    Some(missed.unwrap_or(latest))
+}
+
 pub(crate) fn parse_execution_id(item: &Value) -> Option<String> {
     match item.get("id") {
         Some(Value::String(s)) => Some(s.clone()),
@@ -1516,6 +1565,35 @@ mod tests {
         ];
         let term = find_terminal_execution(&list).unwrap();
         assert_eq!(term["id"], "3");
+    }
+
+    #[test]
+    fn a_failure_is_not_lost_under_a_later_success() {
+        let list = vec![
+            json!({ "id": "9", "status": "running" }),
+            json!({ "id": "8", "status": "success" }),
+            json!({ "id": "7", "status": "error" }),
+            json!({ "id": "6", "status": "success" }),
+            json!({ "id": "5", "status": "error" }),
+        ];
+        let id = |seen| next_execution(&list, seen).unwrap()["id"].as_str().unwrap();
+        assert_eq!(id(Some("6")), "7", "the failure since the last one seen comes first");
+        assert_eq!(id(Some("7")), "8", "and then the latest");
+        assert_eq!(id(Some("8")), "8", "nothing new: the old failure is not told again");
+        assert_eq!(id(None), "8", "the first load shows the latest");
+        assert_eq!(id(Some("")), "8");
+        assert_eq!(id(Some("1")), "7", "more went by than the list holds");
+        assert!(next_execution(&[], Some("6")).is_none());
+    }
+
+    #[test]
+    fn nobody_is_away_with_a_linked_phone_or_a_recent_touch() {
+        let minutes = |n: u64| Some(Duration::from_secs(n * 60));
+        assert!(is_away(true, minutes(0), false), "locked");
+        assert!(is_away(false, minutes(10), false), "idle");
+        assert!(!is_away(false, minutes(9), false));
+        assert!(!is_away(false, None, false), "not known");
+        assert!(!is_away(true, minutes(60), true), "the phone shows what the services say");
     }
 
     #[test]

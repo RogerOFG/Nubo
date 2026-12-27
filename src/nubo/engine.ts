@@ -566,17 +566,21 @@ export class BotEngine {
 
   /** True while anything is still moving — lets the island stop its RAF loop. */
   get busy(): boolean {
+    return this.lively || this.particles.length > 0 || this.cfg.breathes || this.cfg.zz || this.cfg.sweat;
+  }
+
+  /** Busy with more than its slow loops (breathing, z's, sweat), which look the same at half the frames. */
+  get lively(): boolean {
     return (
       this.tweens.size > 0 ||
-      this.particles.length > 0 ||
-      this.cfg.bounces || this.cfg.scans || this.cfg.breathes || this.cfg.zz || this.cfg.sweat ||
+      this.particles.some((p) => p.type !== "z" && p.type !== "sweat") ||
+      this.cfg.bounces || this.cfg.scans ||
       this.isMini ||
       this.isDancing || this.dancingLevel > 0.001 ||
       Math.abs(this.tgYaw - this.yaw) > 0.002 ||
       Math.abs(this.tgPitch - this.pitch) > 0.002 ||
       Math.abs(this.tgTilt - this.tilt) > 0.002 ||
-      Math.abs(this.tgSy - this.sy) > 0.002 ||
-      Math.abs(this.tgSx - this.sx) > 0.002 ||
+      (!this.cfg.breathes && (Math.abs(this.tgSy - this.sy) > 0.002 || Math.abs(this.tgSx - this.sx) > 0.002)) ||
       Math.abs(this.tgEs - this.es) > 0.002 ||
       this.slotH > 0.001 || Math.abs(this.slotHVel) > 0.001 ||
       Math.abs(this.col[0] - this.colT[0]) > 0.003 ||

@@ -58,7 +58,9 @@ if (!await verified(archive)) {
 // A fresh extraction keeps the verified build independent of any earlier
 // extraction by the dependency's own build script.
 const extracted = await mkdtemp(join(cache, "verified-"));
-const result = spawnSync("tar", ["-xf", archive, "-C", extracted], { stdio: ["ignore", "ignore", "inherit"] });
+// Windows' own tar by its path: Git Bash puts GNU tar first, which reads "C:" as a remote host.
+const tar = process.platform === "win32" ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar";
+const result = spawnSync(tar, ["-xf", archive, "-C", extracted], { stdio: ["ignore", "ignore", "inherit"] });
 if (result.error) throw result.error;
 if (result.status !== 0) throw new Error("Sherpa ONNX archive could not be extracted");
 const lib = join(extracted, stem, "lib");

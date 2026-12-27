@@ -8,11 +8,14 @@
 
 import { h, clear } from "./dom";
 import { onEvent } from "../core/bridge";
-import { MAIL_BLUE, MailBridge, nameOf, ruleLine, senderName, type PlanRun } from "../core/mail";
+import { State } from "../core/state";
+import { MAIL_BLUE, MailBridge, nameOf, ruleLine, senderName, type PlanRun, type PreparedMail } from "../core/mail";
 import { t } from "../i18n/i18n";
 
 const runs = new Map<string, PlanRun>();
 const cards = new Map<string, Set<() => void>>();
+/** The messages whose text is unfolded, "id/index": a redraw keeps them open. */
+const unfolded = new Set<string>();
 
 void onEvent<{ id: string; run: PlanRun }>("mail-plan", ({ id, run }) => {
   runs.set(id, run);
@@ -58,7 +61,63 @@ function button(text: string, primary: boolean, onclick: () => void): HTMLElemen
   return h("button", { class: primary ? "plan-btn primary" : "plan-btn", text, onclick });
 }
 
+/** An address the user never wrote in the chat: the AI took it from a mail or a file. */
+function unfamiliar(address: string): boolean {
+  const wanted = address.trim().toLowerCase();
+  return !State.chatHistory.some((m) => m.role === "user" && m.content.toLowerCase().includes(wanted));
+}
+
+function addresses(label: string, list: string[]): HTMLElement {
+  const el = h("div", { class: "plan-to" }, h("span", { class: "plan-label", text: `${label}: ` }));
+  list.forEach((address, i) => {
+    if (i > 0) el.append(h("span", { text: ", " }));
+    el.append(h("span", { class: unfamiliar(address) ? "plan-address unfamiliar" : "plan-address", text: address }));
+  });
+  return el;
+}
+
+/** One mail, with everything that leaves: every recipient, the text and each attachment. */
+function mailRow(id: string, index: number, m: PreparedMail, canPick: boolean): HTMLElement {
+  const row = h("div", { class: m.problem ? "plan-row bad" : "plan-row" }, addresses(t("To"), m.to));
+  if (m.cc.length > 0) row.append(addresses("Cc", m.cc));
+  row.append(h("div", { class: "plan-subject", text: m.subject }));
+  for (const path of m.attachments) row.append(h("div", { class: "plan-file", text: `📎 ${fileName(path)}` }));
+  if (m.problem) {
+    row.append(h("div", { class: "plan-problem", text: m.problem === "noPage" ? t("no page found")
+      : m.problem === "ambiguousPage" ? t("Not sure which page is theirs. Open and choose:") : t("invalid address") }));
+  }
+  if (canPick) {
+    for (const c of m.choices ?? []) {
+      const page = t("Page {0}", { 0: c.page + 1 });
+      row.append(h("div", { class: "plan-choice" },
+        h("span", { class: "plan-excerpt", text: `${page} · ${c.excerpt || "…"}` }),
+        button(t("Open"), false, () => void MailBridge.planOpenPage(id, index, c.page)),
+        button(t("Use this page"), false, () => void MailBridge.planPickPage(id, index, c.page)),
+      ));
+    }
+  }
+  if (m.body) {
+    const key = `${id}/${index}`;
+    const body = h("div", { class: "plan-body", text: m.body });
+    const toggle = h("button", { class: "plan-fold" });
+    const show = () => {
+      const open = unfolded.has(key);
+      body.style.display = open ? "" : "none";
+      toggle.textContent = `${open ? "▾" : "▸"} ${t("Message")}`;
+      toggle.setAttribute("aria-expanded", String(open));
+    };
+    toggle.onclick = () => {
+      if (!unfolded.delete(key)) unfolded.add(key);
+      show();
+    };
+    show();
+    row.append(toggle, body);
+  }
+  return row;
+}
+
 function draw(el: HTMLElement, id: string, summary: string) {
+  const scrolled = el.querySelector(".plan-rows")?.scrollTop ?? 0;
   clear(el);
   const run = runs.get(id);
   el.append(h("div", { class: "plan-title" },
@@ -72,20 +131,14 @@ function draw(el: HTMLElement, id: string, summary: string) {
   if (run.mails.length > 0) {
     el.append(line(t("{0} mails to send", { 0: run.mails.filter((m) => !m.problem).length })));
     const rows = h("div", { class: "plan-rows" });
-    for (const m of run.mails) {
-      const r = h("div", { class: m.problem ? "plan-row bad" : "plan-row" },
-        h("span", { class: "plan-to", text: m.to.join(", ") }),
-        h("span", { class: "plan-subject", text: m.subject }),
-      );
-      if (m.problem) {
-        r.append(h("span", { class: "plan-problem", text: m.problem === "noPage" ? t("no page found") : t("invalid address") }));
-      } else if (m.attachments.length > 0) {
-        const extra = m.attachments.length > 1 ? ` +${m.attachments.length - 1}` : "";
-        r.append(h("span", { class: "plan-file", text: `📎 ${fileName(m.attachments[0])}${extra}` }));
-      }
-      rows.append(r);
-    }
+    const canPick = run.phase.kind === "ready" || run.phase.kind === "cancelled";
+    run.mails.forEach((m, i) => rows.append(mailRow(id, i, m, canPick)));
     el.append(rows);
+    // Every step of the countdown redraws the card: the reader keeps their place.
+    rows.scrollTop = scrolled;
+    if (run.mails.some((m) => [...m.to, ...m.cc].some(unfamiliar))) {
+      el.append(h("div", { class: "plan-note", text: t("You didn't write the addresses in amber. Check them before you run this.") }));
+    }
   }
   for (const n of run.notes) el.append(h("div", { class: "plan-note", text: noteText(n) }));
 

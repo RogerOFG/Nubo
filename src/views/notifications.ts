@@ -10,7 +10,7 @@ import { Recap } from "../recap/recap";
 import { Updates } from "../island/update";
 import { h, svg } from "./dom";
 import { ICONS } from "./icons";
-import { language, t } from "../i18n/i18n";
+import { language, t, tl } from "../i18n/i18n";
 import type { ViewActions, ViewHost } from "./views";
 
 const COLORS = { agents: "#75cda9", reminders: "#b6a0ef", updates: "#87b9ed", integrations: "#b795db", nubo: "#a69bde" };
@@ -43,6 +43,48 @@ function portrait(item: Notice, compact = false) {
     h("div", { class: "notice-avatar-content" }, character,
       h("span", { class: "notice-agent-name", text: who.name })));
 }
+/** Rows drawn at first, and added each time the end of the list comes near. */
+const PAGE = 40;
+
+/** The dates' formats, made once per language: building one costs more than using it. */
+let formats: { lang: string; time: Intl.DateTimeFormat; full: Intl.DateTimeFormat; day: Intl.DateTimeFormat } | null = null;
+function dates() {
+  const lang = language();
+  if (formats?.lang !== lang) {
+    formats = {
+      lang,
+      time: new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit" }),
+      full: new Intl.DateTimeFormat(lang, {
+        year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric",
+      }),
+      day: new Intl.DateTimeFormat(lang, { day: "numeric", month: "short" }),
+    };
+  }
+  return formats;
+}
+
+/**
+ * Makes `wanted` the children of `parent`, leaving alone the ones that are in
+ * place already: a node taken out and put back loses the focus and its scroll.
+ */
+function place(parent: Element, wanted: readonly Node[]) {
+  const keep = new Set(wanted);
+  for (const child of [...parent.childNodes]) if (!keep.has(child)) parent.removeChild(child);
+  const now = [...parent.childNodes];
+  let tail = 0;
+  while (tail < now.length && now[now.length - 1 - tail] === wanted[wanted.length - 1 - tail]) tail++;
+  if (tail > 0) {
+    // New notices come in at the top: what follows them stays put.
+    for (const child of now.slice(0, now.length - tail)) parent.removeChild(child);
+    if (wanted.length > tail) parent.prepend(...wanted.slice(0, wanted.length - tail));
+    return;
+  }
+  let head = 0;
+  while (head < now.length && now[head] === wanted[head]) head++;
+  for (const child of now.slice(head)) parent.removeChild(child);
+  parent.append(...wanted.slice(head));
+}
+
 export function groupNotices(items: readonly Notice[]): Notice[][] {
   const groups: Notice[][] = [];
   for (const item of items) {
@@ -71,6 +113,12 @@ export function buildNotifications(actions: ViewActions): ViewHost {
   const featured = h("div", { class: "notice-featured", hidden: true });
   const filters = h("div", { class: "notice-filters" });
   const list = h("div", { class: "notice-list", role: "list" });
+  let limit = PAGE;
+  list.addEventListener("scroll", () => {
+    if (limit >= Notices.items.length || list.scrollTop + list.clientHeight < list.scrollHeight - 200) return;
+    limit += PAGE;
+    render();
+  });
   const panel = h("section", { class: "notice-panel" },
     h("div", { class: "notice-heading" }, title, count, h("div", { class: "grow" }), featured, markAll, pin, clearRead),
     filters, list);
@@ -79,7 +127,7 @@ export function buildNotifications(actions: ViewActions): ViewHost {
   function saveFilters(category: NoticeKind | "all", onlyUnread: boolean) {
     State.settings = {...State.settings,notificationFilter:category,notificationUnread:onlyUnread};
     void Bridge.saveSettings(State.settings);
-    selected=null;list.scrollTop=0;render();
+    selected=null;limit=PAGE;list.scrollTop=0;render();
   }
 
   function open(item: Notice) {
@@ -102,10 +150,96 @@ export function buildNotifications(actions: ViewActions): ViewHost {
       !!item.target || !!(item.pill && State.tasks.some((task) => task.id === item.pill));
   }
   const categories = () => [
-    ["all", t("All"), ICONS.layers], ["agents", t("Agents"), ICONS.terminal],
-    ["reminders", t("Reminders"), ICONS.bell], ["updates", t("Updates"), ICONS.arrowClockwise],
-    ["integrations", t("Integrations"), ICONS.link], ["nubo", "Nubo", ICONS.cloud],
+    ["all", tl("All"), ICONS.layers], ["agents", tl("Agents"), ICONS.terminal],
+    ["reminders", tl("Reminders"), ICONS.bell], ["updates", tl("Updates"), ICONS.arrowClockwise],
+    ["integrations", tl("Integrations"), ICONS.link], ["nubo", "Nubo", ICONS.cloud],
   ] as const;
+  const tabs = categories().map(([value, label, icon]) => ({ value, el: h("button", {
+    class: "notice-filter", onclick: () => saveFilters(value, unread),
+  }, svg(icon, 12, { stroke: 1.6 }), label) }));
+  const unreadTab = h("button", { class: "notice-filter notice-toggle", onclick: () => saveFilters(kind, !unread) },
+    svg(ICONS.envelope, 12, { stroke: 1.6 }), tl("Unread"));
+  filters.append(...tabs.map((tab) => tab.el), unreadTab);
+  let featuredDrawn = "";
+
+  // ── The rows, kept from one drawing to the next ──
+  interface Row { el: HTMLElement; summary: HTMLElement; drawn: string; update(item: Notice): void }
+  interface Group { el: HTMLElement; entries: HTMLElement; drawn: string }
+  let rows = new Map<string, Row>();
+  /** By the oldest notice of each: new ones join at the top. */
+  let groups = new Map<string, Group>();
+  let days = new Map<string, HTMLElement>();
+  const empty = h("div", { class: "notice-empty" }, svg(ICONS.bell, 25, { stroke: 1.4 }), h("p", { text: tl("No notifications") }));
+
+  function makeRow(id: string): Row {
+    let details: HTMLElement | null = null;
+    const heading = h("strong");
+    const timeUp = h("span", { class: "notice-time-up", text: tl("Time's up") });
+    const titleLine = h("span", { class: "notice-title-line" }, heading);
+    const preview = h("span", { class: "notice-preview" });
+    const copy = h("span", { class: "notice-copy" }, titleLine);
+    const time = h("time");
+    const dot = h("i", { class: "notice-unread-dot", "aria-hidden": "true" });
+    const summary = h("button", { class: "notice-summary", onclick: () => {
+      selected = selected === id ? null : id;
+      Notices.markRead(id);
+      render();
+    } }, copy, h("span", { class: "notice-meta" }, time, dot));
+    const el = h("div", { class: "notice-row" }, summary);
+    const row: Row = { el, summary, drawn: "", update(item) {
+      const expanded = selected === id;
+      const unseen = Notices.isUnread(item);
+      const openable = expanded && canOpen(item);
+      const key = JSON.stringify([language(), item, expanded, unseen, openable]);
+      if (row.drawn === key) return;
+      row.drawn = key;
+      el.className = `notice-row${unseen ? " unread" : ""}`;
+      summary.setAttribute("aria-expanded", String(expanded));
+      heading.textContent = item.title;
+      place(titleLine, item.kind === "reminders" ? [heading, timeUp] : [heading]);
+      preview.textContent = item.detail;
+      place(copy, !expanded && item.detail ? [titleLine, preview] : [titleLine]);
+      time.textContent = dates().time.format(item.at);
+      time.title = dates().full.format(item.at);
+      dot.hidden = !unseen;
+      if (expanded) {
+        const buttons = h("div", { class: "notice-row-actions" });
+        if (openable) buttons.append(h("button", { class: "notice-action", text: t("Open"), onclick: () => open(item) }));
+        buttons.append(h("button", { class: "notice-action", text: t("Delete"), onclick: () => {
+          const ids = [...rows.keys()];
+          const at = ids.indexOf(id);
+          Notices.remove(id);
+          render();
+          // The button is gone with its row: the keyboard goes on from the next one.
+          (rows.get(ids[at + 1]) ?? rows.get(ids[at - 1]))?.summary.focus();
+        } }));
+        details = h("div", { class: "notice-details" }, h("p", { text: item.detail }), buttons);
+      } else details = null;
+      place(el, details ? [summary, details] : [summary]);
+    } };
+    return row;
+  }
+
+  function groupFor(items: Notice[]): Group {
+    const first = items[0];
+    const id = items[items.length - 1].id;
+    const who = identity(first);
+    const drawn = JSON.stringify([first.kind, who, resolveOutfit(State.outfitFor(who.id), new Date())]);
+    const old = groups.get(id);
+    if (old?.drawn === drawn) return old;
+    const entries = old?.entries ?? h("div", { class: "notice-entries" });
+    const el = old?.el ?? h("article", { role: "listitem" });
+    el.className = `notice-group notice-${first.kind}`;
+    el.setAttribute("style", `--notice-color:${who.color}`);
+    place(el, [portrait(first), entries]);
+    return { el, entries, drawn };
+  }
+
+  function dayHeading(day: string, text: string): HTMLElement {
+    const el = days.get(day) ?? h("div", { class: "notice-day" });
+    if (el.textContent !== text) el.textContent = text;
+    return el;
+  }
   function render() {
     const stored=State.settings.notificationFilter;
     kind=(["all","agents","reminders","updates","integrations","nubo"].includes(stored)?stored:"all") as NoticeKind|"all";
@@ -124,8 +258,11 @@ export function buildNotifications(actions: ViewActions): ViewHost {
     clearRead.disabled = !Notices.items.some((item) => item.read);
     const latest = Updates.status.latest;
     featured.hidden = !latest;
-    if (latest) {
-      const item = Notices.items.find((entry) => entry.key === `update/${latest.version}`);
+    const update = latest ? Notices.items.find((entry) => entry.key === `update/${latest.version}`) : undefined;
+    const featuredKey = JSON.stringify([language(), latest?.version, update?.id, State.settings.pillColors, State.settings.pillOutfits]);
+    if (featuredKey === featuredDrawn) { /* As it was. */ }
+    else if (latest) {
+      const item = update;
       featured.replaceChildren(
         portrait(item ?? { id: "update", key: "update", kind: "updates", source: "Nubo", title: "", detail: "",
           at: Date.now(), read: false, important: true }, true),
@@ -137,63 +274,48 @@ export function buildNotifications(actions: ViewActions): ViewHost {
           Updates.openPage();
         } }));
     } else featured.replaceChildren();
-    const tabs = categories().map(([value, label, icon]) =>
-      h("button", { class: "notice-filter", "aria-pressed": String(value === kind), onclick: () => {
-        saveFilters(value,unread);
-      } }, svg(icon, 12, { stroke: 1.6 }), label));
-    tabs.push(h("button", { class: "notice-filter notice-toggle", "aria-pressed": String(unread),
-      onclick: () => saveFilters(kind,!unread) },
-      svg(ICONS.envelope, 12, { stroke: 1.6 }), t("Unread")));
-    filters.replaceChildren(...tabs);
+    featuredDrawn = featuredKey;
+    for (const tab of tabs) tab.el.setAttribute("aria-pressed", String(tab.value === kind));
+    unreadTab.setAttribute("aria-pressed", String(unread));
     const visible = Notices.items.filter((item) => (kind === "all" || item.kind === kind) &&
       (!unread || Notices.isUnread(item)) && !(latest && item.key === `update/${latest.version}`));
-    const rows: HTMLElement[] = [];
+    let left = limit;
+    const shown: Node[] = [];
+    const nextRows = new Map<string, Row>();
+    const nextGroups = new Map<string, Group>();
+    const nextDays = new Map<string, HTMLElement>();
     let previousDay = "";
     const now = new Date();
     const today = now.toDateString();
     const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString();
     for (const group of groupNotices(visible)) {
+      if (left <= 0) break;
       const first = group[0];
       const date = new Date(first.at);
       const day = date.toDateString();
       if (day !== previousDay) {
         previousDay = day;
-        rows.push(h("div", { class: "notice-day", text: day === today ? t("Today") : day === yesterday ? t("Yesterday")
-          : date.toLocaleDateString(language(), { day: "numeric", month: "short" }) }));
+        const heading = dayHeading(day, day === today ? t("Today") : day === yesterday ? t("Yesterday") : dates().day.format(date));
+        nextDays.set(day, heading);
+        shown.push(heading);
       }
-      const who = identity(first);
-      const entries = h("div", { class: "notice-entries" });
-      const container = h("article", { class: `notice-group notice-${first.kind}`, role: "listitem",
-        style: `--notice-color:${who.color}` }, portrait(first), entries);
-      for (const item of group) {
-        const expanded = selected === item.id;
-        const titleLine = h("span", { class: "notice-title-line" }, h("strong", { text: item.title }),
-          item.kind === "reminders" ? h("span", { class: "notice-time-up", text: t("Time's up") }) : null);
-        const summary = h("button", { class: "notice-summary", "aria-expanded": String(expanded), onclick: () => {
-          selected = expanded ? null : item.id; Notices.markRead(item.id); render();
-        } }, h("span", { class: "notice-copy" }, titleLine,
-          !expanded && item.detail ? h("span", { class: "notice-preview", text: item.detail }) : null),
-        h("span", { class: "notice-meta" },
-          h("time", { text: new Date(item.at).toLocaleTimeString(language(), { hour: "2-digit", minute: "2-digit" }),
-            title: new Date(item.at).toLocaleString(language()) }),
-          h("i", { class: "notice-unread-dot", hidden: !Notices.isUnread(item), "aria-hidden": "true" })));
-        const row = h("div", { class: `notice-row${Notices.isUnread(item) ? " unread" : ""}` }, summary);
-        if (expanded) {
-          const buttons = h("div", { class: "notice-row-actions" });
-          if (canOpen(item)) buttons.append(h("button", { class: "notice-action", text: t("Open"), onclick: () => open(item) }));
-          buttons.append(h("button", { class: "notice-action", text: t("Delete"), onclick: () => {
-            Notices.remove(item.id); render();
-          } }));
-          row.append(h("div", { class: "notice-details" }, h("p", { text: item.detail }), buttons));
-        }
-        entries.append(row);
-      }
-      rows.push(container);
+      const drawn = groupFor(group);
+      nextGroups.set(group[group.length - 1].id, drawn);
+      const entries = group.slice(0, left).map((item) => {
+        const row = rows.get(item.id) ?? makeRow(item.id);
+        row.update(item);
+        nextRows.set(item.id, row);
+        return row.el;
+      });
+      left -= entries.length;
+      place(drawn.entries, entries);
+      shown.push(drawn.el);
     }
-    if (!visible.length) rows.push(h("div", { class: "notice-empty" }, svg(ICONS.bell, 25, { stroke: 1.4 }),
-      h("p", { text: t("No notifications") })));
+    rows = nextRows; groups = nextGroups; days = nextDays;
+    if (!visible.length) shown.push(empty);
     const scroll = list.scrollTop;
-    list.replaceChildren(...rows); list.scrollTop = scroll;
+    place(list, shown);
+    if (list.scrollTop !== scroll) list.scrollTop = scroll;
   }
   return { el, sync() {
     const key = JSON.stringify([Notices.revision, language(), State.pendingApproval?.requestId,

@@ -175,8 +175,9 @@ export async function loadTodos(): Promise<void> {
 export async function saveTodos(next: TodoData): Promise<boolean> {
   const order = ++saveOrder;
   const pending = saveQueue.then(() => Bridge.todoSave(next));
-  saveQueue = pending;
-  const kept = await pending;
+  // A write that failed must not take the ones after it down with it.
+  saveQueue = pending.catch(() => null);
+  const kept = await saveQueue as TodoData | null;
   if (!kept) return false;
   if (order === saveOrder) {
     Todos.tasks = kept.tasks;

@@ -80,6 +80,7 @@ impl Rig {
                 pill_id: "integration_claude".into(),
                 tool: "Bash".into(),
                 command: command.into(),
+                truncated: false,
             }),
             now,
         );
@@ -282,6 +283,37 @@ fn a_token_of_another_length_or_a_missing_one_is_refused_too() {
             assert_eq!(c.recv().await.unwrap()["code"], "auth", "{hello}");
         }
         assert_eq!(rig.hub.clients(), 0);
+    });
+}
+
+/// JSON inside JSON inside JSON, in the form serde_json unwrapped without a
+/// limit before 1.0.157 (RUSTSEC-2026-0650): it ran out of stack, which ends Nubo.
+fn nested_raw(limit: usize) -> String {
+    let mut nested = "1".to_string();
+    loop {
+        let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120)).replace('\\', "\\u005c").replace('"', "\\u0022");
+        let next = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+        if next.len() > limit { return nested; }
+        nested = next;
+    }
+}
+
+#[test]
+fn a_nested_line_without_the_code_cannot_end_nubo() {
+    let line = nested_raw(MAX_LINE - 8);
+    // What parses it, on a stack like those of the async threads.
+    let given = line.clone();
+    std::thread::Builder::new().stack_size(2 << 20).spawn(move || {
+        assert!(serde_json::from_str::<serde_json::Value>(&given).is_err());
+    }).unwrap().join().unwrap();
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap().block_on(async {
+        let rig = Rig::start().await;
+        for bytes in [line, nested_raw(4000)] {
+            let mut c = Client::connect(rig.port, &rig.fingerprint).await.unwrap();
+            c.send_raw(bytes.as_bytes()).await;
+            c.send_raw(b"\n").await;
+            assert!(c.closed().await);
+        }
     });
 }
 

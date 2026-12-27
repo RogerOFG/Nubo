@@ -5,7 +5,7 @@
 // the list in its card. The editor takes the keyboard (as the chat field does)
 // and gives it back when it closes or the tab changes.
 
-import { h, clear, svg } from "./dom";
+import { h, clear, pressable, svg } from "./dom";
 import { ICONS } from "./icons";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
@@ -27,6 +27,22 @@ function reminderTime(task: Task): string {
   const at = interval && next && pendingReminder(task) ? next - interval * 60_000 : next;
   return at ? new Date(at).toTimeString().slice(0, 5) : task.time;
 }
+
+/** The task editor's fields, as they are on screen. */
+interface TaskForm { title: string; time: string; frequency: string; amount: string; unit: string }
+/**
+ * What an editor works on. `id`: null for a new one. `base`: the saved one as
+ * it was when the editor opened ("" for a new one), to notice when it has been
+ * changed or deleted elsewhere since. `opened`: the fields then. `key`: where
+ * its draft is kept, the id it was opened for even once `id` is dropped.
+ */
+interface EditingTask { key: string; id: string | null; shownTime: string; base: string; opened: TaskForm }
+interface EditingNote { key: string; id: string | null; base: string; opened: { title: string; text: string } }
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const taskBase = (task?: Task | null) =>
+  task ? JSON.stringify([task.title, task.time, task.daily, intervalMinutes(task)]) : "";
+const noteBase = (note?: Note | null) => note ? JSON.stringify([note.title, note.text]) : "";
 
 export function buildTasks(actions: ViewActions): ViewHost {
   // ── Tasks card ──────────────────────────────────────────────────────────────
@@ -59,12 +75,20 @@ export function buildTasks(actions: ViewActions): ViewHost {
     intervalRow,
     h("div", { class: "tk-editor-row" }, taskSave, taskCancel, taskDelete),
   );
+  /** Said under a card whose change could not be written, whatever it is showing. */
+  const errorLine = () => h("div", {
+    class: "tk-error", role: "alert", hidden: true,
+    style: "flex:0 0 auto;margin-top:6px;font:500 11px var(--font);color:#f4505e",
+  });
+  const taskError = errorLine();
+  const noteError = errorLine();
   const taskCard = h(
     "div",
     { class: "card tk-card" },
     h("div", { class: "tk-head" }, h("b", { text: tl("Tasks") }), counter, h("div", { class: "grow" }), addTask),
     taskList,
     taskEditor,
+    taskError,
   );
 
   // ── Notes card ──────────────────────────────────────────────────────────────
@@ -151,14 +175,24 @@ export function buildTasks(actions: ViewActions): ViewHost {
     h("div", { class: "tk-head tk-notes-head" }, h("b", { text: tl("Notes") }), h("div", { class: "grow" }), expandNotes, addNote),
     noteList,
     noteEditor,
+    noteError,
   );
 
   const rowEl = h("div", { class: "tk-row" }, taskCard, noteCard);
   const el = h("div", { class: "view" }, rowEl);
 
   // ── State ───────────────────────────────────────────────────────────────────
-  let editingTask: { id: string | null; shownTime: string } | null = null;
-  let editingNote: { id: string | null } | null = null;
+  let editingTask: EditingTask | null = null;
+  let editingNote: EditingNote | null = null;
+  // What was being written when an editor closed without Save or Cancel, by the
+  // id it was for ("" for a new one). In memory only: gone when Nubo quits.
+  const taskDrafts = new Map<string, { editing: EditingTask; form: TaskForm }>();
+  const noteDrafts = new Map<string, { editing: EditingNote; form: { title: string; text: string } }>();
+  /** Reopens the editor the tab was left with. */
+  let resume: (() => void) | null = null;
+  /** The keyboard was asked for, and must be given back. */
+  let hasKeyboard = false;
+  let saving = false;
   let notesExpanded = false;
   let headerPeek = false;
   let headerHideTimer: number | null = null;
@@ -236,16 +270,42 @@ export function buildTasks(actions: ViewActions): ViewHost {
 
   function keyboard() {
     const on = editing();
+    hasKeyboard = on;
     actions.keyboard(on);
     actions.holdOpen(on);
   }
 
   async function persist(next: { tasks?: Task[]; notes?: Note[] }): Promise<boolean> {
+    const error = next.tasks ? taskError : noteError;
     const ok = await saveTodos({ tasks: next.tasks ?? Todos.tasks, notes: next.notes ?? Todos.notes });
+    error.textContent = ok ? "" : t("Couldn't save");
+    error.hidden = ok;
     if (!ok) Sound.play("error");
     else State.notify();
     render();
     return ok;
+  }
+
+  /** The tab is being left with an editor open: it comes back as it was. */
+  function leave() {
+    const task = editingTask?.key ?? "";
+    const note = editingNote?.key ?? "";
+    const wasTask = editingTask != null;
+    closeTask(false);
+    closeNote(false);
+    keyboard();
+    resume = () => {
+      if (wasTask && taskDrafts.has(task)) openTask(Todos.tasks.find((x) => x.id === task) ?? null, task, true);
+      else if (!wasTask && noteDrafts.has(note)) openNote(Todos.notes.find((x) => x.id === note) ?? null, note, true);
+    };
+  }
+
+  /**
+   * An editor that came back by itself leaves the keyboard to the app in use
+   * until it is clicked.
+   */
+  function claimKeyboard() {
+    if (editing() && !hasKeyboard) keyboard();
   }
 
   // Tasks
@@ -254,30 +314,54 @@ export function buildTasks(actions: ViewActions): ViewHost {
     intervalAmount.max = intervalUnit.value === "hours" ? "168" : "10080";
   }
 
-  function openTask(task: Task | null) {
+  const taskForm = (): TaskForm => ({
+    title: taskTitle.value, time: taskTime.value, frequency: frequency.value,
+    amount: intervalAmount.value, unit: intervalUnit.value,
+  });
+
+  function openTask(task: Task | null, key = task?.id ?? "", quiet = false) {
+    resume = null;
     if (notesExpanded) setNotesExpanded(false);
     closeNote(false);
+    closeTask(false);
     const interval = task ? intervalMinutes(task) : 0;
     const shownTime = task ? (interval ? task.time : reminderTime(task)) : "";
-    editingTask = { id: task?.id ?? null, shownTime };
     frequency.value = interval ? "interval" : task?.daily ? "daily" : "once";
     const inHours = !!task?.repeatHours && !task.repeatMinutes;
     intervalUnit.value = inHours ? "hours" : "minutes";
     intervalAmount.value = String(inHours ? interval / 60 : interval || 45);
     taskTitle.value = task?.title ?? "";
     taskTime.setValue(shownTime);
+    editingTask = { key, id: task?.id ?? null, shownTime, base: taskBase(task), opened: taskForm() };
+    const draft = taskDrafts.get(key);
+    if (draft) {
+      taskDrafts.delete(key);
+      // Changed or deleted elsewhere since: what was written goes on as a new one.
+      editingTask = { ...draft.editing, id: draft.editing.base === taskBase(task) ? draft.editing.id : null };
+      taskTitle.value = draft.form.title;
+      taskTime.setValue(draft.form.time);
+      frequency.value = draft.form.frequency;
+      intervalAmount.value = draft.form.amount;
+      intervalUnit.value = draft.form.unit;
+    }
     taskTime.close();
-    taskDelete.style.display = task ? "" : "none";
+    taskDelete.style.display = editingTask.id ? "" : "none";
+    taskError.hidden = true;
     updateScheduleFields();
     render();
+    if (quiet) return;
     keyboard();
     window.setTimeout(() => taskTitle.focus(), 80);
   }
 
-  function closeTask(release = true) {
+  /** `keep`: what was written and not saved is there again the next time. */
+  function closeTask(release = true, keep = true) {
     if (!editingTask) return;
     taskTime.close();
+    const form = taskForm();
+    if (keep && !same(form, editingTask.opened)) taskDrafts.set(editingTask.key, { editing: editingTask, form });
     editingTask = null;
+    taskError.hidden = true;
     render();
     if (release) keyboard();
   }
@@ -288,8 +372,11 @@ export function buildTasks(actions: ViewActions): ViewHost {
       taskTitle.focus();
       return;
     }
-    const id = editingTask.id;
-    const old = id ? Todos.tasks.find((x) => x.id === id) : undefined;
+    if (saving) return;
+    const { key, id: was, base } = editingTask;
+    // Never over a newer one: changed or deleted since, this is saved apart.
+    const old = was ? Todos.tasks.find((x) => x.id === was && taskBase(x) === base) : undefined;
+    const id = old?.id ?? null;
     const time = taskTime.value;
     const repeating = frequency.value === "interval";
     const daily = frequency.value === "daily";
@@ -313,7 +400,11 @@ export function buildTasks(actions: ViewActions): ViewHost {
       snoozedUntil: keepSchedule ? old.snoozedUntil : undefined,
     };
     const tasks = id ? Todos.tasks.map((x) => (x.id === id ? entry : x)) : [...Todos.tasks, entry];
-    if (await persist({ tasks })) closeTask();
+    saving = true;
+    const ok = await persist({ tasks }).finally(() => (saving = false));
+    if (!ok) return;
+    taskDrafts.delete(key);
+    if (editingTask?.key === key) closeTask(true, false);
   }
 
   async function toggleDone(task: Task) {
@@ -330,21 +421,38 @@ export function buildTasks(actions: ViewActions): ViewHost {
   }
 
   // Notes
-  function openNote(note: Note | null) {
+  const noteForm = () => ({ title: noteTitle.value, text: noteBody.getValue() });
+
+  function openNote(note: Note | null, key = note?.id ?? "", quiet = false) {
+    resume = null;
     closeTask(false);
-    editingNote = { id: note?.id ?? null };
+    closeNote(false);
     noteTitle.value = note?.title ?? "";
     noteBody.el.dataset.placeholder = t("Write your note…");
     noteBody.setValue(note?.text ?? "");
-    noteDelete.style.display = note ? "" : "none";
+    editingNote = { key, id: note?.id ?? null, base: noteBase(note), opened: noteForm() };
+    const draft = noteDrafts.get(key);
+    if (draft) {
+      noteDrafts.delete(key);
+      // As for a task: never over a note that is newer than the draft.
+      editingNote = { ...draft.editing, id: draft.editing.base === noteBase(note) ? draft.editing.id : null };
+      noteTitle.value = draft.form.title;
+      noteBody.setValue(draft.form.text);
+    }
+    noteDelete.style.display = editingNote.id ? "" : "none";
+    noteError.hidden = true;
     render();
+    if (quiet) return;
     keyboard();
     window.setTimeout(() => (note ? noteBody.focus(true) : noteTitle.focus()), 80);
   }
 
-  function closeNote(release = true) {
+  function closeNote(release = true, keep = true) {
     if (!editingNote) return;
+    const form = noteForm();
+    if (keep && !same(form, editingNote.opened)) noteDrafts.set(editingNote.key, { editing: editingNote, form });
     editingNote = null;
+    noteError.hidden = true;
     render();
     if (release) keyboard();
   }
@@ -356,10 +464,16 @@ export function buildTasks(actions: ViewActions): ViewHost {
       noteBody.focus(true);
       return;
     }
-    const id = editingNote.id;
+    if (saving) return;
+    const { key, id: was, base } = editingNote;
+    const id = was && Todos.notes.some((x) => x.id === was && noteBase(x) === base) ? was : null;
     const entry: Note = { id: id ?? newId(), title: noteTitle.value.trim(), text };
     const notes = id ? Todos.notes.map((x) => (x.id === id ? entry : x)) : [...Todos.notes, entry];
-    if (await persist({ notes })) closeNote();
+    saving = true;
+    const ok = await persist({ notes }).finally(() => (saving = false));
+    if (!ok) return;
+    noteDrafts.delete(key);
+    if (editingNote?.key === key) closeNote(true, false);
   }
 
   // ── Drawing ─────────────────────────────────────────────────────────────────
@@ -416,6 +530,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
         }, svg(ICONS.arrowClockwise, 11, { stroke: 2 })) : null,
         postpone,
       );
+      pressable(row);
       row.addEventListener("click", () => openTask(task));
       taskList.append(row);
     }
@@ -430,6 +545,7 @@ export function buildTasks(actions: ViewActions): ViewHost {
         h("span", { class: "tk-title", text: note.title || first }),
         note.title && first ? h("span", { class: "tk-preview", text: first }) : null,
       );
+      pressable(row);
       row.addEventListener("click", () => openNote(note));
       noteList.append(row);
     }
@@ -460,18 +576,18 @@ export function buildTasks(actions: ViewActions): ViewHost {
   frequency.addEventListener("change", updateScheduleFields);
   intervalUnit.addEventListener("change", updateScheduleFields);
   taskSave.addEventListener("click", () => void saveTask());
-  taskCancel.addEventListener("click", () => closeTask());
+  taskCancel.addEventListener("click", () => closeTask(true, false));
   taskDelete.addEventListener("click", () => {
     const id = editingTask?.id;
     if (!id) return;
-    void persist({ tasks: Todos.tasks.filter((x) => x.id !== id) }).then((ok) => ok && closeTask());
+    void persist({ tasks: Todos.tasks.filter((x) => x.id !== id) }).then((ok) => ok && closeTask(true, false));
   });
   noteSave.addEventListener("click", () => void saveNote());
-  noteCancel.addEventListener("click", () => closeNote());
+  noteCancel.addEventListener("click", () => closeNote(true, false));
   const deleteCurrentNote = () => {
     const id = editingNote?.id;
     if (!id) return;
-    void persist({ notes: Todos.notes.filter((x) => x.id !== id) }).then((ok) => ok && closeNote());
+    void persist({ notes: Todos.notes.filter((x) => x.id !== id) }).then((ok) => ok && closeNote(true, false));
   };
   noteDelete.addEventListener("click", deleteCurrentNote);
   barSave.addEventListener("click", () => void saveNote());
@@ -495,14 +611,11 @@ export function buildTasks(actions: ViewActions): ViewHost {
     e.stopPropagation(); // Escape closes the editor, not the island
   };
   for (const input of [taskTitle, frequency, intervalAmount, intervalUnit, noteTitle]) input.addEventListener("keydown", keys);
+  for (const editor of [taskEditor, noteEditor]) editor.addEventListener("pointerdown", claimKeyboard);
 
   State.subscribe(() => {
     syncFocusChrome();
-    if (State.view !== "tasks" && editing()) {
-      closeTask(false);
-      closeNote(false);
-      keyboard();
-    }
+    if (State.view !== "tasks" && editing()) leave();
   });
 
   render();
@@ -513,10 +626,11 @@ export function buildTasks(actions: ViewActions): ViewHost {
       const shown = State.view === "tasks";
       syncFocusChrome();
       // Leaving the tab with an editor open gives the keyboard back.
-      if (!shown && editing()) {
-        closeTask(false);
-        closeNote(false);
-        keyboard();
+      if (!shown && editing()) leave();
+      if (shown && resume && !editing()) {
+        const reopen = resume;
+        resume = null;
+        reopen();
       }
       if (shown && !Todos.loaded) void reload();
       if (shown && (renderedTasks !== Todos.tasks || renderedNotes !== Todos.notes)) render();

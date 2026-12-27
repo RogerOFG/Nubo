@@ -9,7 +9,14 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
+use crate::claude::{Failure, Kind};
+use crate::i18n::{t, tf};
+
 const FAST_MODEL: &str = "claude-haiku-4-5";
+/// One request to Claude, and one question with all its tools: past that, nobody
+/// is still waiting for the answer.
+const CALL_LIMIT: Duration = Duration::from_secs(30);
+const QUESTION_LIMIT: Duration = Duration::from_secs(60);
 const FORGET_AFTER: Duration = Duration::from_secs(90);
 
 pub struct Brain {
@@ -102,8 +109,22 @@ Pills: {pills}",
     )
 }
 
+/// Why there is no answer, in words that fit the pill.
+fn explain(failure: &Failure) -> String {
+    match failure.kind {
+        Kind::NoKey | Kind::Status(401 | 403) => t("Nubo couldn't answer: check your Claude key in Notch → Chat."),
+        Kind::Network => t("Nubo couldn't reach Claude: check your connection."),
+        Kind::Timeout => tf("{tool} took too long to answer.", &[("tool", "Claude")]),
+        Kind::Status(429) => t("Claude's rate limit is reached. Try again in a moment."),
+        Kind::Status(529) => t("Claude is overloaded. Try again in a moment."),
+        Kind::Status(500..=599) => t("Claude's servers had a problem. Try again."),
+        Kind::Status(_) | Kind::Answer => failure.message.clone(),
+    }
+}
+
 impl Brain {
-    pub fn respond(&mut self, app: &AppHandle, transcript: &str) -> Option<Reply> {
+    /// The answer, or why there is none.
+    pub fn respond(&mut self, app: &AppHandle, transcript: &str) -> Result<Reply, String> {
         if self.last.elapsed() > FORGET_AFTER {
             self.messages.clear();
         }
@@ -119,13 +140,16 @@ impl Brain {
             .unwrap_or_default();
         let mut acted = false;
         let mut spoken = String::new();
+        let deadline = Instant::now() + QUESTION_LIMIT;
+        let limit = || deadline.saturating_duration_since(Instant::now()).min(CALL_LIMIT);
         for _ in 0..5 {
             let turn = tauri::async_runtime::block_on(async {
-                match crate::claude::voice_turn(FAST_MODEL, &system, &self.messages, &tools).await {
+                match crate::claude::voice_turn(FAST_MODEL, &system, &self.messages, &tools, limit()).await {
                     Ok(v) => Ok(v),
-                    Err(err) if !chat_model.is_empty() => {
-                        crate::log::line(format!("voice: {err}; the chat's model instead"));
-                        crate::claude::voice_turn(&chat_model, &system, &self.messages, &tools).await
+                    // A refused key or a lost connection would fail the same way again.
+                    Err(err) if !chat_model.is_empty() && chat_model != FAST_MODEL && err.another_model_may_answer() => {
+                        crate::log::line(format!("voice: {}; the chat's model instead", err.message));
+                        crate::claude::voice_turn(&chat_model, &system, &self.messages, &tools, limit()).await
                     }
                     Err(err) => Err(err),
                 }
@@ -133,11 +157,11 @@ impl Brain {
             let turn = match turn {
                 Ok(t) => t,
                 Err(err) => {
-                    crate::log::line(format!("voice: Claude turn failed: {err}"));
+                    crate::log::line(format!("voice: Claude turn failed: {}", err.message));
                     if self.messages.last().is_some_and(|m| m["content"].is_string()) {
                         self.messages.pop();
                     }
-                    return acted.then(|| Reply { text: String::new(), acted });
+                    return if acted { Ok(Reply { text: String::new(), acted }) } else { Err(explain(&err)) };
                 }
             };
             let content = turn["content"].as_array().cloned().unwrap_or_default();
@@ -164,7 +188,7 @@ impl Brain {
             spoken.clear();
         }
         self.repair();
-        Some(Reply { text: spoken_text(&spoken), acted })
+        Ok(Reply { text: spoken_text(&spoken), acted })
     }
 
     /// Keeps the last exchanges, never cutting between a tool call and its result.
@@ -216,6 +240,19 @@ mod tests {
     fn markdown_and_citations_are_not_read_aloud() {
         assert_eq!(spoken_text("**Done** — Stripe [1] is in the island."), "Done — Stripe is in the island.");
         assert_eq!(spoken_text("  Il fait  20 °C à Bordeaux. "), "Il fait 20 °C à Bordeaux.");
+    }
+
+    #[test]
+    fn each_failure_says_its_own_cause() {
+        let why = |kind| explain(&Failure { kind, message: "Claude API 400: no credit left".into() });
+        for kind in [Kind::NoKey, Kind::Status(401), Kind::Status(403)] {
+            assert!(why(kind).contains("Claude key"), "{kind:?}");
+        }
+        for kind in [Kind::Network, Kind::Timeout, Kind::Status(429), Kind::Status(500), Kind::Status(529), Kind::Status(400), Kind::Answer] {
+            assert!(!why(kind).contains("key"), "{kind:?}");
+        }
+        assert_eq!(why(Kind::Status(400)), "Claude API 400: no credit left");
+        assert!(why(Kind::Network).contains("connection"));
     }
 
     #[test]

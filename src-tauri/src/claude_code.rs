@@ -13,6 +13,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -56,14 +57,82 @@ pub fn models() -> Vec<ModelInfo> {
     MODELS.iter().map(|(id, label)| ModelInfo { id: (*id).into(), label: (*label).into() }).collect()
 }
 
+/// The system prompt of one run, in a file of its own that goes with it. As an
+/// argument its line breaks would be refused by npm's `claude.cmd` on Windows.
+struct SystemPrompt(PathBuf);
+
+impl SystemPrompt {
+    fn write(dir: &Path, text: &str) -> std::io::Result<Self> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let name = format!("system-{}-{}.txt", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let file = Self(dir.join(name));
+        std::fs::write(&file.0, text)?;
+        Ok(file)
+    }
+}
+
+impl Drop for SystemPrompt {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Ends a run and everything under it when dropped before the run is over (it took
+/// too long, or the user stopped it): npm's `.cmd` shims start Node under cmd.exe,
+/// which would go on alone.
+struct Running(Option<u32>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        if let Some(pid) = self.0 {
+            let mut kill = std::process::Command::new("taskkill");
+            kill.args(["/T", "/F", "/PID", &pid.to_string()]).stdout(Stdio::null()).stderr(Stdio::null());
+            platform::no_console(&mut kill);
+            let _ = kill.status();
+        }
+    }
+}
+
+/// Gives a started tool its input and waits for its output. None past `limit`; it
+/// is ended then, with whatever it started.
+pub(crate) async fn finish(
+    mut child: tokio::process::Child,
+    input: &[u8],
+    limit: Duration,
+) -> Option<std::io::Result<std::process::Output>> {
+    let pid = child.id();
+    let stdin = child.stdin.take();
+    let run = async {
+        let feed = async {
+            if let Some(mut stdin) = stdin {
+                // A tool that stops before reading it all says why in its output.
+                let _ = stdin.write_all(input).await;
+            }
+        };
+        tokio::join!(feed, child.wait_with_output()).1
+    };
+    tokio::pin!(run);
+    // Declared last, so it goes first: the tree must still have its root.
+    let mut running = Running(pid);
+    let output = tokio::time::timeout(limit, &mut run).await.ok()?;
+    running.0 = None;
+    Some(output)
+}
+
 /// Runs `claude -p` once and returns the text of its answer, or why there is none.
 pub async fn ask(request: &Request<'_>) -> Result<String, String> {
     let exe = exe().ok_or_else(|| t("Claude Code is not installed."))?;
+    run(&exe, request).await
+}
+
+async fn run(exe: &Path, request: &Request<'_>) -> Result<String, String> {
     let workdir = settings::local_dir().join("relay");
     std::fs::create_dir_all(&workdir).map_err(|e| e.to_string())?;
+    let system = SystemPrompt::write(&workdir, request.system).map_err(|e| e.to_string())?;
 
-    let mut cmd = tokio::process::Command::new(&exe);
-    cmd.args(args(request))
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.args(args(request, &system.0))
         .current_dir(&workdir)
         .env_remove("CLAUDECODE")
         .stdin(Stdio::piped())
@@ -83,13 +152,10 @@ pub async fn ask(request: &Request<'_>) -> Result<String, String> {
     }
     platform::no_console(cmd.as_std_mut());
 
-    let mut child = cmd.spawn().map_err(|e| tf("Could not start Claude Code: {error}", &[("error", &e.to_string())]))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(request.prompt.as_bytes()).await.map_err(|e| e.to_string())?;
-    }
-    let output = tokio::time::timeout(request.timeout, child.wait_with_output())
+    let child = cmd.spawn().map_err(|e| tf("Could not start Claude Code: {error}", &[("error", &e.to_string())]))?;
+    let output = finish(child, request.prompt.as_bytes(), request.timeout)
         .await
-        .map_err(|_| t("Claude Code took too long to answer."))?
+        .ok_or_else(|| t("Claude Code took too long to answer."))?
         .map_err(|e| e.to_string())?;
     parse(&output.stdout).map_err(|err| {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -100,20 +166,20 @@ pub async fn ask(request: &Request<'_>) -> Result<String, String> {
     })
 }
 
-fn args(request: &Request<'_>) -> Vec<OsString> {
+fn args(request: &Request<'_>, system: &Path) -> Vec<OsString> {
     let mut out: Vec<OsString> = [
         "-p",
         "--output-format",
         "json",
         "--model",
         request.model,
-        "--system-prompt",
-        request.system,
-        "--tools",
+        "--system-prompt-file",
     ]
     .iter()
     .map(OsString::from)
     .collect();
+    out.push(system.as_os_str().to_owned());
+    out.push("--tools".into());
     out.push(request.tools.join(",").into());
     if !request.tools.is_empty() {
         out.push("--allowedTools".into());
@@ -189,8 +255,12 @@ mod tests {
             read_dir: None,
             timeout: Duration::from_secs(1),
         };
-        let a = strings(&args(&request));
-        assert_eq!(&a[..8], ["-p", "--output-format", "json", "--model", "claude-x", "--system-prompt", "sys", "--tools"]);
+        let system = Path::new("/tmp/system.txt");
+        let a = strings(&args(&request, system));
+        assert_eq!(
+            &a[..8],
+            ["-p", "--output-format", "json", "--model", "claude-x", "--system-prompt-file", "/tmp/system.txt", "--tools"]
+        );
         assert_eq!(a[8], "");
         assert!(!a.contains(&"--allowedTools".to_string()));
         assert!(!a.contains(&"--add-dir".to_string()));
@@ -202,12 +272,44 @@ mod tests {
 
         let inbox = PathBuf::from("/tmp/inbox");
         let request = Request { tools: &["WebSearch", "Read"], read_dir: Some(&inbox), ..request };
-        let a = strings(&args(&request));
+        let a = strings(&args(&request, system));
         assert_eq!(a[8], "WebSearch,Read");
         let allowed = a.iter().position(|x| x == "--allowedTools").unwrap();
         assert_eq!(a[allowed + 1], "WebSearch,Read");
         let dir = a.iter().position(|x| x == "--add-dir").unwrap();
         assert_eq!(a[dir + 1], "/tmp/inbox");
+    }
+
+    /// npm installs `claude.cmd`: cmd.exe refuses an argument with a line break.
+    #[cfg(windows)]
+    #[test]
+    fn a_cmd_shim_gets_a_prompt_of_several_lines_and_ends_with_its_children() {
+        let dir = std::env::temp_dir().join(format!("nubo claude shim {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let request = Request {
+            model: "claude-x",
+            system: "First line.\n\"Second\" & %PATH% line.",
+            prompt: "a\nquestion",
+            tools: &[],
+            read_dir: None,
+            timeout: Duration::from_secs(30),
+        };
+        let shim = dir.join("claude.cmd");
+        std::fs::write(&shim, "@echo off\r\ntype %7 > \"%~dp0system.txt\"\r\nmore > \"%~dp0prompt.txt\"\r\necho {\"is_error\":false,\"result\":\"Hi\"}\r\n").unwrap();
+        assert_eq!(runtime.block_on(run(&shim, &request)).unwrap(), "Hi");
+        assert_eq!(std::fs::read_to_string(dir.join("system.txt")).unwrap(), request.system);
+        assert!(std::fs::read_to_string(dir.join("prompt.txt")).unwrap().contains("question"));
+
+        // A tool that never answers: what it started ends with it.
+        let slow = dir.join("slow.cmd");
+        std::fs::write(&slow, "@echo off\r\ncmd /c \"echo x> \"%~dp0started.txt\" & ping -n 5 127.0.0.1 >nul & echo x> \"%~dp0late.txt\"\"\r\n").unwrap();
+        let request = Request { timeout: Duration::from_secs(2), ..request };
+        assert_eq!(runtime.block_on(run(&slow, &request)).unwrap_err(), "Claude Code took too long to answer.");
+        assert!(dir.join("started.txt").exists());
+        std::thread::sleep(Duration::from_secs(5));
+        assert!(!dir.join("late.txt").exists(), "the child went on after the timeout");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

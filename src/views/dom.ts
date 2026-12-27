@@ -105,6 +105,19 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
+/** Makes a clickable element that isn't a <button> work as one from the keyboard. */
+export function pressable<E extends HTMLElement>(el: E): E {
+  el.setAttribute("role", "button");
+  el.setAttribute("tabindex", "0");
+  el.addEventListener("keydown", (event) => {
+    // A button inside it answers for itself; a held key presses once.
+    if (event.target !== el || event.repeat || (event.key !== "Enter" && event.key !== " ")) return;
+    event.preventDefault();
+    el.click();
+  });
+  return el;
+}
+
 export function svg(
   path: string,
   size = 14,

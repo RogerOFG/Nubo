@@ -166,6 +166,10 @@ interface ResolvedLyrics { lines: LyricLine[]; credits: LyricCredit[] }
 let loaded: Loaded | null = null;
 const cache = new Map<string, ResolvedLyrics>();
 const CACHE_MAX = 40;
+/** Tracks every source answered that it has no lyrics for, and when: not asked again for a day. */
+const withoutLyrics = new Map<string, number>();
+const WITHOUT_LYRICS_MS = 86_400_000;
+const WITHOUT_LYRICS_MAX = 500;
 
 function trackKey(track: SpotifyTrack): string {
   return JSON.stringify([track.id, track.title, track.artist, track.album, Math.round(track.duration)]);
@@ -246,12 +250,19 @@ export function syncLyrics() {
     State.notify();
     return;
   }
+  const none = withoutLyrics.get(key);
+  if (none != null && Math.abs(Date.now() - none) < WITHOUT_LYRICS_MS) {
+    loaded = { key, status: "none", lyrics: null };
+    State.notify();
+    return;
+  }
   const request: Loaded = { key, status: "loading", lyrics: null };
   loaded = request;
   void loadLyrics(track, request);
 }
 
 async function loadLyrics(track: SpotifyTrack, request: Loaded) {
+  let answered = true;
   for (const provider of providers) {
     if (loaded !== request || !lyricsEnabled()) return;
     try {
@@ -267,8 +278,15 @@ async function loadLyrics(track: SpotifyTrack, request: Loaded) {
       State.notify();
       return;
     } catch {
-      // A provider failure still allows the next provider to answer.
+      // A provider failure still allows the next provider to answer. But "no
+      // lyrics" is then not known: the track is looked up again next time.
+      answered = false;
     }
+  }
+  if (answered) {
+    withoutLyrics.delete(request.key);
+    withoutLyrics.set(request.key, Date.now());
+    if (withoutLyrics.size > WITHOUT_LYRICS_MAX) withoutLyrics.delete(withoutLyrics.keys().next().value!);
   }
   if (loaded !== request) return;
   loaded = { key: request.key, status: "none", lyrics: null };

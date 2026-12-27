@@ -10,7 +10,9 @@
 // extensions or plugins where the tool lets us turn them off, nothing saved to
 // resume, in an empty folder of Nubo's. Web search for the chat only: a
 // dropped file is read with no web at all (a file written to steer the model
-// could otherwise send what it reads to a website). Claude Code reads the file
+// could otherwise send what it reads to a website). For the same reason a
+// conversation that holds the user's mail can search the web but not open a page
+// of the model's choice, until a new chat. Claude Code reads the file
 // itself; the other tools get a text file's contents in the prompt.
 
 use std::ffi::OsString;
@@ -20,9 +22,8 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tokio::io::AsyncWriteExt;
 
-use crate::chat::{self, Chat, ChatContext, ChatReply, ModelInfo};
+use crate::chat::{self, Chat, ChatContext, ChatReply, ModelInfo, Question};
 use crate::i18n::tf;
 use crate::settings::Settings;
 use crate::{claude_code, platform, secrets, settings};
@@ -34,6 +35,51 @@ const MAX_INLINE_TEXT: u64 = 200_000;
 
 /// The Gemini CLI policy that keeps a run off the web while it reads a file.
 const NO_WEB_POLICY: &str = "[[rule]]\ntoolName = [\"google_web_search\", \"web_fetch\"]\ndecision = \"deny\"\npriority = 900\ndenyMessage = \"No web while Nubo reads a file.\"\n";
+
+/// The one for a conversation that holds mail: searches, but opens no page.
+const NO_FETCH_POLICY: &str = "[[rule]]\ntoolName = [\"web_fetch\"]\ndecision = \"deny\"\npriority = 900\ndenyMessage = \"No web pages while Nubo reads mail.\"\n";
+
+/// Cursor has no switch for the web: the project settings of the folder it runs in
+/// keep it from opening a page.
+const CURSOR_NO_FETCH: &str = r#"{"permissions":{"allow":[],"deny":["WebFetch(*)"]}}"#;
+
+/// What a run may reach of the web.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Web {
+    Full,
+    /// Mail is in the conversation: a message could tell the model to open an
+    /// address made of what it read. A search only goes to the search engine.
+    SearchOnly,
+    /// A dropped file is being read.
+    None,
+}
+
+impl Web {
+    fn of(reads_file: bool, mail: bool) -> Self {
+        match (reads_file, mail) {
+            (true, _) => Web::None,
+            (false, true) => Web::SearchOnly,
+            (false, false) => Web::Full,
+        }
+    }
+
+    fn claude_tools(self) -> &'static [&'static str] {
+        match self {
+            Web::Full => &["WebSearch", "WebFetch"],
+            Web::SearchOnly => &["WebSearch"],
+            Web::None => &["Read"],
+        }
+    }
+
+    /// Whether `cli` has any web access left. Opening pages is all Copilot has.
+    fn reaches(self, cli: Cli) -> bool {
+        match self {
+            Web::Full => true,
+            Web::SearchOnly => cli != Cli::Copilot,
+            Web::None => false,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cli {
@@ -197,8 +243,9 @@ pub struct Request<'a> {
     pub model: Option<&'a str>,
     pub system: &'a str,
     pub prompt: &'a str,
-    pub web: bool,
-    pub no_web_policy: Option<&'a Path>,
+    pub web: Web,
+    /// Gemini's rules when `web` is not Full.
+    pub web_policy: Option<&'a Path>,
 }
 
 /// The prompt as the tool receives it: the system prompt on top.
@@ -225,7 +272,7 @@ fn args(cli: Cli, r: &Request<'_>, prompt_arg: bool) -> Vec<OsString> {
                  "--allowed-mcp-server-names", "nubo-none"]
                     .map(String::from),
             );
-            if let (false, Some(policy)) = (r.web, r.no_web_policy) {
+            if let Some(policy) = r.web_policy.filter(|_| r.web != Web::Full) {
                 out.extend(["--policy".into(), policy.to_string_lossy().into_owned()]);
             }
         }
@@ -234,8 +281,9 @@ fn args(cli: Cli, r: &Request<'_>, prompt_arg: bool) -> Vec<OsString> {
             out.extend(["--output-format", "json", "--mode", "plan", "--disable-slash-commands"].map(String::from));
         }
         Cli::Codex => {
-            // Read-only sandbox and no shell at all; it searches only for the chat.
-            if r.web {
+            // Read-only sandbox and no shell at all. `--search` opens live pages;
+            // without it the tool only searches OpenAI's own index.
+            if r.web == Web::Full {
                 out.push("--search".into());
             }
             out.extend(
@@ -264,7 +312,7 @@ fn args(cli: Cli, r: &Request<'_>, prompt_arg: bool) -> Vec<OsString> {
                  "--no-color"]
                     .map(String::from),
             );
-            if r.web {
+            if r.web == Web::Full {
                 out.extend(["--available-tools", "web_fetch", "--allow-all-urls"].map(String::from));
             } else {
                 out.extend(["--available-tools", "view"].map(String::from));
@@ -296,7 +344,12 @@ fn prompt_on_stdin(cli: Cli, exe: &Path) -> bool {
 
 /// Runs the tool once and returns the text of its answer.
 async fn ask(cli: Cli, exe: &Path, r: &Request<'_>) -> Result<String, String> {
-    let workdir = settings::local_dir().join("relay");
+    let mut workdir = settings::local_dir().join("relay");
+    if cli == Cli::Cursor && r.web != Web::Full {
+        workdir = workdir.join("no-fetch");
+        std::fs::create_dir_all(workdir.join(".cursor")).map_err(|e| e.to_string())?;
+        std::fs::write(workdir.join(".cursor").join("cli.json"), CURSOR_NO_FETCH).map_err(|e| e.to_string())?;
+    }
     std::fs::create_dir_all(&workdir).map_err(|e| e.to_string())?;
     let stdin_prompt = prompt_on_stdin(cli, exe);
 
@@ -321,18 +374,13 @@ async fn ask(cli: Cli, exe: &Path, r: &Request<'_>) -> Result<String, String> {
     }
     platform::no_console(cmd.as_std_mut());
 
-    let mut child = cmd
+    let child = cmd
         .spawn()
         .map_err(|e| tf("Could not start {tool}: {error}", &[("tool", cli.name()), ("error", &e.to_string())]))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        if stdin_prompt {
-            stdin.write_all(full_prompt(r).as_bytes()).await.map_err(|e| e.to_string())?;
-        }
-        drop(stdin);
-    }
-    let output = tokio::time::timeout(CHAT_TIMEOUT, child.wait_with_output())
+    let input = if stdin_prompt { full_prompt(r) } else { String::new() };
+    let output = claude_code::finish(child, input.as_bytes(), CHAT_TIMEOUT)
         .await
-        .map_err(|_| tf("{tool} took too long to answer.", &[("tool", cli.name())]))?
+        .ok_or_else(|| tf("{tool} took too long to answer.", &[("tool", cli.name())]))?
         .map_err(|e| e.to_string())?;
     parse(cli, &output.stdout, &output.stderr, output.status.success())
 }
@@ -482,7 +530,7 @@ pub async fn send(
     chat: &Chat,
     provider: &str,
     model: &str,
-    query: String,
+    query: Question,
     context: Option<ChatContext>,
 ) -> Result<ChatReply, String> {
     let Some((cli, exe)) = installed(provider) else {
@@ -492,44 +540,58 @@ pub async fn send(
             &[("tool", tool)],
         ));
     };
-    let turn = chat.begin(&format!("subscription:{provider}"));
+    let mut turn = chat.begin(&format!("subscription:{provider}"));
+    turn.mail |= query.mail.is_some();
     let reads_file = turn.first && matches!(context, Some(ChatContext::File { .. }));
-    let system = chat::system_prompt(!reads_file);
+    let web = Web::of(reads_file, turn.mail);
+    let system = chat::system_prompt(web.reaches(cli));
+    let mut unread = None;
     let text = if cli == Cli::Claude {
         // Reading a dropped file, Claude Code reads it itself and gets no web at all.
         let inbox = crate::files::inbox_dir();
-        let tools: &[&str] = if reads_file { &["Read"] } else { &["WebSearch", "WebFetch"] };
-        let prompt = claude_code::chat_prompt(&turn.history, turn.first, context.as_ref(), &query);
+        let prompt = claude_code::chat_prompt(&turn.history, turn.first, context.as_ref(), &query.sent());
         claude_code::ask(&claude_code::Request {
             model,
             system: &system,
             prompt: &prompt,
-            tools,
+            tools: web.claude_tools(),
             read_dir: reads_file.then_some(inbox.as_path()),
             timeout: CHAT_TIMEOUT,
         })
         .await?
     } else {
-        let prompt = chat_prompt(&turn.history, turn.first, context.as_ref(), &query);
-        let policy = (cli == Cli::Gemini && reads_file).then(|| {
-            let path = settings::local_dir().join("relay").join("gemini-no-web.toml");
-            let _ = std::fs::create_dir_all(settings::local_dir().join("relay"));
-            let _ = std::fs::write(&path, NO_WEB_POLICY);
-            path
-        });
-        let request = Request { model: None, system: &system, prompt: &prompt, web: !reads_file, no_web_policy: policy.as_deref() };
+        let (prompt, missing) = chat_prompt(&turn.history, turn.first, context.as_ref(), &query.sent())?;
+        unread = missing;
+        let policy = match web {
+            _ if cli != Cli::Gemini => None,
+            Web::Full => None,
+            Web::SearchOnly => Some(("gemini-no-fetch.toml", NO_FETCH_POLICY)),
+            Web::None => Some(("gemini-no-web.toml", NO_WEB_POLICY)),
+        };
+        let policy = match policy {
+            None => None,
+            Some((name, rules)) => {
+                let dir = settings::local_dir().join("relay");
+                // Without its rules the run could open pages: it doesn't start.
+                std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(name), rules)).map_err(|e| e.to_string())?;
+                Some(dir.join(name))
+            }
+        };
+        let request = Request { model: None, system: &system, prompt: &prompt, web, web_policy: policy.as_deref() };
         ask(cli, &exe, &request).await?
     };
     // The record keeps the file's name, never its contents: later turns search the web.
-    let plain = chat::plain_question(turn.first, context.as_ref(), &query);
+    let plain = chat::plain_question(turn.first, context.as_ref(), &query.kept());
     chat.commit(&turn, json!({ "role": "user", "content": plain }), json!({ "role": "assistant", "content": text }), &plain, &text);
-    Ok(ChatReply { text })
+    Ok(ChatReply { text, notice: chat::notice(unread.as_deref(), None) })
 }
 
 /// One chat turn as a single prompt for the tools other than Claude Code: the
 /// earlier plain turns, then a text file's contents or the window, then the question.
-fn chat_prompt(history: &[Value], first: bool, context: Option<&ChatContext>, query: &str) -> String {
+/// Also the name of a file these tools can't be given.
+fn chat_prompt(history: &[Value], first: bool, context: Option<&ChatContext>, query: &str) -> Result<(String, Option<String>), String> {
     let mut out = String::new();
+    let mut unread = None;
     if !history.is_empty() {
         out.push_str("The conversation so far:\n<conversation>\n");
         for turn in history {
@@ -540,9 +602,12 @@ fn chat_prompt(history: &[Value], first: bool, context: Option<&ChatContext>, qu
         out.push_str("</conversation>\n\nThe user's new message:\n");
     }
     match context.filter(|_| first) {
-        Some(ChatContext::File { name, path }) => match inline_text(Path::new(path)) {
+        Some(ChatContext::File { name, path }) => match inline_text(Path::new(path))? {
             Some(body) => out.push_str(&format!("File: {name}\nFile contents:\n{body}\n\n")),
-            None => out.push_str(&format!("File: {name} (its contents can't be read here)\n\n")),
+            None => {
+                unread = Some(name.clone());
+                out.push_str(&format!("File: {name} (its contents can't be read here)\n\n"));
+            }
         },
         Some(ChatContext::Window { app_name, title, url }) => {
             out.push_str(&chat::window_line(app_name, title, url.as_deref()));
@@ -551,16 +616,24 @@ fn chat_prompt(history: &[Value], first: bool, context: Option<&ChatContext>, qu
         None => {}
     }
     out.push_str(query);
-    out
+    Ok((out, unread))
 }
 
-/// A text file's contents, up to MAX_INLINE_TEXT; nothing for anything else.
-fn inline_text(path: &Path) -> Option<String> {
-    if std::fs::metadata(path).ok()?.len() > MAX_INLINE_TEXT {
-        return None;
+/// A text file's contents, or an error past MAX_INLINE_TEXT; nothing for anything else.
+fn inline_text(path: &Path) -> Result<Option<String>, String> {
+    use std::io::Read;
+    let Ok(file) = std::fs::File::open(path) else { return Ok(None) };
+    let mut bytes = Vec::new();
+    if file.take(MAX_INLINE_TEXT + 1).read_to_end(&mut bytes).is_err() || bytes.contains(&0) {
+        return Ok(None);
     }
-    let text = String::from_utf8(std::fs::read(path).ok()?).ok()?;
-    (!text.contains('\0')).then_some(text)
+    let too_large = bytes.len() as u64 > MAX_INLINE_TEXT;
+    match String::from_utf8(bytes) {
+        // A character cut in half at the end is still text.
+        Err(e) if e.utf8_error().error_len().is_some() || !too_large => Ok(None),
+        _ if too_large => Err(chat::too_large(&path.to_string_lossy(), MAX_INLINE_TEXT)),
+        text => Ok(text.ok()),
+    }
 }
 
 /// Settings → Chat: the switch of `provider` moved.
@@ -588,7 +661,28 @@ mod tests {
     }
 
     fn request(web: bool) -> Request<'static> {
-        Request { model: None, system: "SYS", prompt: "Hello?", web, no_web_policy: None }
+        let web = if web { Web::Full } else { Web::None };
+        Request { model: None, system: "SYS", prompt: "Hello?", web, web_policy: None }
+    }
+
+    #[test]
+    fn a_conversation_with_mail_opens_no_page() {
+        assert_eq!(Web::of(false, false), Web::Full);
+        assert_eq!(Web::of(false, true), Web::SearchOnly);
+        assert_eq!(Web::of(true, true), Web::None);
+        assert_eq!(Web::SearchOnly.claude_tools(), ["WebSearch"]);
+        assert_eq!(Web::None.claude_tools(), ["Read"]);
+        assert!(Web::SearchOnly.reaches(Cli::Claude) && !Web::SearchOnly.reaches(Cli::Copilot));
+
+        let policy = PathBuf::from("/tmp/no-fetch.toml");
+        let mail = Request { web: Web::SearchOnly, web_policy: Some(&policy), ..request(true) };
+        assert_eq!(after(&strings(&args(Cli::Gemini, &mail, true)), "--policy").as_deref(), Some("/tmp/no-fetch.toml"));
+        assert!(NO_FETCH_POLICY.contains("web_fetch") && !NO_FETCH_POLICY.contains("google_web_search"));
+        assert!(!strings(&args(Cli::Codex, &mail, false)).contains(&"--search".to_string()));
+        let copilot = strings(&args(Cli::Copilot, &mail, true));
+        assert!(!copilot.contains(&"--allow-all-urls".to_string()) && !copilot.contains(&"web_fetch".to_string()));
+        let cursor: Value = serde_json::from_str(CURSOR_NO_FETCH).unwrap();
+        assert_eq!(cursor["permissions"]["deny"], json!(["WebFetch(*)"]));
     }
 
     #[test]
@@ -598,7 +692,7 @@ mod tests {
         assert_eq!(after(&gemini, "--approval-mode").as_deref(), Some("plan"));
         assert_eq!(after(&gemini, "--extensions").as_deref(), Some("none"));
         let policy = PathBuf::from("/tmp/no-web.toml");
-        let file = Request { no_web_policy: Some(&policy), ..request(false) };
+        let file = Request { web_policy: Some(&policy), ..request(false) };
         assert_eq!(after(&strings(&args(Cli::Gemini, &file, true)), "--policy").as_deref(), Some("/tmp/no-web.toml"));
         // Through npm's .cmd shim the prompt goes on stdin.
         assert!(!strings(&args(Cli::Gemini, &request(true), false)).contains(&"-p".to_string()));
@@ -669,9 +763,15 @@ mod tests {
         let path = dir.join("notes.txt");
         std::fs::write(&path, "secret plan").unwrap();
         let file = ChatContext::File { name: "notes.txt".into(), path: path.to_string_lossy().into_owned() };
-        let p = chat_prompt(&[], true, Some(&file), "Sum it up");
+        let (p, unread) = chat_prompt(&[], true, Some(&file), "Sum it up").unwrap();
+        assert_eq!(unread, None);
         assert!(p.starts_with("File: notes.txt\nFile contents:\nsecret plan\n\n") && p.ends_with("Sum it up"));
         assert!(!chat::plain_question(true, Some(&file), "Sum it up").contains("secret plan"));
+        // Too large a text says so; anything else goes by name, and the user is told.
+        std::fs::write(&path, "é".repeat(MAX_INLINE_TEXT as usize)).unwrap();
+        assert!(chat_prompt(&[], true, Some(&file), "q").unwrap_err().contains("too large"));
+        std::fs::write(&path, [0u8; 10]).unwrap();
+        assert_eq!(chat_prompt(&[], true, Some(&file), "q").unwrap().1.as_deref(), Some("notes.txt"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

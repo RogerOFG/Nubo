@@ -7,6 +7,9 @@ import type { IslandViewName } from "../core/layout";
 import { enqueueAlert } from "./alert-queue";
 import { Todos, dueTasks, hasPendingReminders, intervalMinutes, loadTodos, markReminded, nextReminderTime, saveTodos } from "../core/todos";
 
+/** The notice that the reminders could not be written; there is one at most. */
+const UNSAVED = "todo/unsaved";
+
 export function registerTodoReminders(island: { alert(view: IslandViewName): void; reveal(): void }) {
   let timer: number | undefined;
   let previousTasks = Todos.tasks;
@@ -54,7 +57,19 @@ export function registerTodoReminders(island: { alert(view: IslandViewName): voi
     // Mark before saving so a failed write cannot ring on every check.
     Todos.tasks = Todos.tasks.map((task) => ids.has(task.id)
       ? markReminded(task, now) : task);
-    void saveTodos({ tasks: Todos.tasks, notes: Todos.notes });
+    void saveTodos({ tasks: Todos.tasks, notes: Todos.notes }).then((saved) => {
+      if (saved) {
+        const old = Notices.items.find((item) => item.key === UNSAVED);
+        if (old) Notices.remove(old.id);
+        return;
+      }
+      // In the notification list, never over the alarm that is ringing.
+      Notices.add({
+        key: UNSAVED, kind: "nubo", source: "Nubo", title: t("Couldn't save"),
+        detail: t("Your reminders could not be saved: one that already rang may ring again when Nubo restarts."),
+        important: false, target: "tasks",
+      });
+    });
     Sound.play("question");
     enqueueAlert(() => { if (hasPendingReminders()) island.alert("alarm"); });
     State.notify();

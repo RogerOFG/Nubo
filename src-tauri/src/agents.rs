@@ -75,6 +75,18 @@ pub fn relay_command(shell: Shell, args: &str) -> String {
     Relay::current().command(shell, args)
 }
 
+/// Whether a command line runs the program `name` (with or without `.exe`): the name on its own, not part of the name
+/// of a folder or of another program.
+pub fn runs_program(command: &str, name: &str) -> bool {
+    command.match_indices(name).any(|(at, _)| {
+        let before = command[..at].chars().next_back();
+        let after = &command[at + name.len()..];
+        let after = after.strip_prefix(".exe").unwrap_or(after).chars().next();
+        before.is_none_or(|c| c.is_whitespace() || matches!(c, '/' | '\\' | '"' | '\''))
+            && after.is_none_or(|c| c.is_whitespace() || matches!(c, '"' | '\''))
+    })
+}
+
 /// `s` as one single-quoted POSIX shell word: `'` becomes `'\''`, nothing else
 /// is special inside single quotes.
 fn sh_quote(s: &str) -> String {

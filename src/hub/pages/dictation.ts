@@ -11,6 +11,7 @@ import { emptyState, glowCard } from "../hero";
 import { button, card, icon, iconButton, keyLabel, label, number, row, shortCount, toggle } from "../ui";
 import { modelsControl } from "./flowsettings";
 import { pageSave } from "../save";
+import { onLeave } from "../leave";
 
 function dayKey(ms: number): string {
   const d = new Date(ms);
@@ -109,7 +110,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     draw();
     void FlowBridge.stats().then((s) => right.firstElementChild?.replaceWith(numbers(s)));
   });
-  ctx.onLeave = () => unlisten();
+  onLeave(ctx, unlisten);
 }
 
 function numbers(stats: FlowStats | null): HTMLElement {
@@ -145,9 +146,10 @@ function setup(ctx: HubContext): HTMLElement {
     h("div", { style: "font:700 17px var(--font)", text: t("Dictate anywhere on your computer") }),
     h("div", { class: "hub-note", style: "color:#b7bbc2;font-size:13px", text: t("Hold {0} in any app, speak, let go: your words are pasted where you type.", { 0: key }) }),
   );
-  body.append(row(t("Turn on dictation"), null, toggle(status.prefs.enabled, (on) => {
-    void ctx.setPrefs((p) => (p.enabled = on)).then(() => ctx.navigate("dictation"));
-  })));
+  body.append(row(t("Turn on dictation"), null, toggle(status.prefs.enabled, (on) => ctx.setPrefs((p) => (p.enabled = on)).then((ok) => {
+    if (ok) ctx.navigate("dictation");
+    return ok;
+  }))));
   body.append(row(t("Parakeet, on your computer"), t("The most accurate, offline, 25 languages. Downloaded once (about {0} MB).", { 0: number(status.models.downloadMb) }), modelsControl(ctx, () => ctx.navigate("dictation"))));
   return glowCard("#FB923C", body);
 }

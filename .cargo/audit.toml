@@ -1,2 +1,14 @@
 [advisories]
-ignore = []
+# zip 2.4.2 comes only with sherpa-onnx-sys 1.13.8, as a build dependency: its
+# build script opens a zip for the iOS archive and nothing else, and Nubo is
+# built for Windows and Linux from an archive checked against its SHA-256
+# (scripts/verify-native.mjs). None of it is in the app. Remove these once
+# sherpa-onnx is updated to a version that takes a fixed zip.
+ignore = [
+  "RUSTSEC-2026-0367", # SUID/SGID bits kept on extraction
+  "RUSTSEC-2026-0368", # symbolic links that point outside the folder
+  "RUSTSEC-2026-0369", # permissions applied through symbolic links
+  "RUSTSEC-2026-0429", # abort on a symbolic link with a large declared size
+  "RUSTSEC-2026-0545", # AES entries returned without checking their code
+  "RUSTSEC-2026-0548", # names that differ from the central directory
+]

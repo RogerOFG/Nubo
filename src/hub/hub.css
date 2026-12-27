@@ -320,6 +320,12 @@ body.hub-window {
   flex-direction: column;
 }
 
+/* Outside the scroll: seen wherever the page is. */
+.hub-save-alert {
+  flex: 0 0 auto;
+  margin: 12px 28px 0;
+}
+
 .hub-scroll {
   flex: 1 1 auto;
   overflow-y: auto;

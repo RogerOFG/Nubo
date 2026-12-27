@@ -111,57 +111,71 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
     }
 }
 
+/// Puts `next` in memory once it is on disk; a write that fails changes nothing.
+fn replace_saved(current: &mut Settings, next: Settings, write: impl FnOnce(&Settings) -> std::io::Result<()>) -> Result<(), String> {
+    if let Err(err) = write(&next) {
+        log::line(format!("could not save settings: {err}"));
+        return Err(err.to_string());
+    }
+    *current = next;
+    Ok(())
+}
+
+/// What a window's `settings` may change of the `current` ones: the Hub all but what has its own command, the island
+/// only what its own card offers, any other window nothing.
+fn allowed_settings(window: &str, current: &Settings, settings: Settings) -> Result<Settings, String> {
+    let mut settings = match window {
+        HUB_LABEL => settings,
+        island::WINDOW_LABEL => {
+            let mut allowed = current.clone();
+            allowed.sound_enabled = settings.sound_enabled;
+            if !["all","agents","reminders","updates","integrations","nubo"].contains(&settings.notification_filter.as_str()) {
+                return Err("Invalid notification filter.".into());
+            }
+            allowed.notification_filter = settings.notification_filter;
+            allowed.notification_unread = settings.notification_unread;
+            allowed.sound_volume = settings.sound_volume;
+            allowed.auto_close_interval = settings.auto_close_interval;
+            allowed.active_integrations = settings.active_integrations;
+            allowed.model = settings.model;
+            allowed.chat_provider = settings.chat_provider;
+            allowed.chat_models = settings.chat_models;
+            allowed
+        }
+        _ => return Err("Settings cannot be saved from this window.".into()),
+    };
+    // Where Nubo sits on the desktop is desktop.rs's to say, not a webview's.
+    settings.desktop_nubo = current.desktop_nubo.clone();
+    settings.screen = current.screen.clone();
+    settings.island_dock = current.island_dock;
+    settings.pill_outfits = current.pill_outfits.clone();
+    // Same for the phone link: only its own commands turn it on or off.
+    settings.phone_link = current.phone_link;
+    settings.phone_chat = current.phone_chat;
+    settings.phone_details = current.phone_details;
+    settings.phone_answers = current.phone_answers;
+    settings.phone_diffs = current.phone_diffs;
+    settings.phone_usage = current.phone_usage;
+    settings.phone_recap = current.phone_recap;
+    settings.phone_services = current.phone_services.clone();
+    settings.phone_relay = current.phone_relay;
+    settings.phone_relay_url = current.phone_relay_url.clone();
+    settings.phone_chat_models = current.phone_chat_models.clone();
+    // Antigravity approvals: only their own switch changes them (agy_approvals.rs).
+    settings.agy_approvals_enabled = current.agy_approvals_enabled;
+    settings.tutorial_pending = current.tutorial_pending;
+    Ok(settings)
+}
+
 #[tauri::command]
 fn save_settings(window: WebviewWindow, app: AppHandle, shared: State<Shared>, settings: Settings) -> Result<(), String> {
     let (settings, autostart_changed, shortcuts_changed) = {
         let mut current = shared.settings.lock().unwrap();
-        let settings = match window.label() {
-            HUB_LABEL => settings,
-            island::WINDOW_LABEL => {
-                let mut allowed = current.clone();
-                allowed.sound_enabled = settings.sound_enabled;
-                if !["all","agents","reminders","updates","integrations","nubo"].contains(&settings.notification_filter.as_str()) {
-                    return Err("Invalid notification filter.".into());
-                }
-                allowed.notification_filter = settings.notification_filter;
-                allowed.notification_unread = settings.notification_unread;
-                allowed.sound_volume = settings.sound_volume;
-                allowed.auto_close_interval = settings.auto_close_interval;
-                allowed.active_integrations = settings.active_integrations;
-                allowed.model = settings.model;
-                allowed.chat_provider = settings.chat_provider;
-                allowed.chat_models = settings.chat_models;
-                allowed
-            }
-            _ => return Err("Settings cannot be saved from this window.".into()),
-        };
+        let settings = allowed_settings(window.label(), &current, settings)?;
         let autostart_changed = current.autostart != settings.autostart;
         let shortcuts_changed = current.shortcuts != settings.shortcuts;
-        // Where Nubo sits on the desktop is desktop.rs's to say, not a webview's.
-        let mut settings = settings.clone();
-        settings.desktop_nubo = current.desktop_nubo.clone();
-        settings.screen = current.screen.clone();
-        settings.island_dock = current.island_dock;
-        settings.pill_outfits = current.pill_outfits.clone();
-        // Same for the phone link: only its own commands turn it on or off.
-        settings.phone_link = current.phone_link;
-        settings.phone_chat = current.phone_chat;
-        settings.phone_details = current.phone_details;
-        settings.phone_answers = current.phone_answers;
-        settings.phone_diffs = current.phone_diffs;
-        settings.phone_usage = current.phone_usage;
-        settings.phone_recap = current.phone_recap;
-        settings.phone_services = current.phone_services.clone();
-        settings.phone_relay = current.phone_relay;
-        settings.phone_relay_url = current.phone_relay_url.clone();
-        settings.phone_chat_models = current.phone_chat_models.clone();
-        // Antigravity approvals: only their own switch changes them (agy_approvals.rs).
-        settings.agy_approvals_enabled = current.agy_approvals_enabled;
-        settings.tutorial_pending = current.tutorial_pending;
-        *current = settings;
-        if let Err(err) = settings::save(&current) {
-            log::line(format!("could not save settings: {err}"));
-        }
+        // Not written, not applied: the window says so and shows what is really saved.
+        replace_saved(&mut current, settings, settings::save)?;
         (current.clone(), autostart_changed, shortcuts_changed)
     };
     if autostart_changed && !platform::is_packaged() {
@@ -387,7 +401,13 @@ fn open_in_vscode(path: Option<String>) -> bool {
 /// runs in, when it was found (see session_window.rs). A session in herdr also
 /// gets its pane selected. Failure never starts a different application.
 #[tauri::command]
-fn open_session(session_id: Option<String>, path: Option<String>, project_name: Option<String>) -> bool {
+async fn open_session(session_id: Option<String>, path: Option<String>, project_name: Option<String>) -> bool {
+    // Bringing a window forward can wait for its program: never on the UI
+    // thread, where a sync command runs, or the island would freeze with it.
+    tauri::async_runtime::spawn_blocking(move || open_session_window(session_id, path, project_name)).await.unwrap_or(false)
+}
+
+fn open_session_window(session_id: Option<String>, path: Option<String>, project_name: Option<String>) -> bool {
     let in_herdr = session_id.as_deref().is_some_and(herdr::focus);
     let folder = path.as_deref().map(session_window::folder_name).unwrap_or_default().to_string();
     let owners = session_id.as_deref().and_then(session_window::lookup);
@@ -418,7 +438,7 @@ fn open_session(session_id: Option<String>, path: Option<String>, project_name: 
         false
     }
     // Linux asks the display server, KWin or the terminal, which can take a
-    // moment: never on the UI thread a sync command runs on.
+    // moment: the answer does not wait for it.
     #[cfg(target_os = "linux")]
     {
         let _ = project_name;
@@ -451,10 +471,10 @@ async fn completion_in_foreground(window: tauri::WebviewWindow, session_id: Stri
 }
 
 #[tauri::command]
-fn select_session_window(window: tauri::WebviewWindow, session_id: String, id: String) -> bool {
+async fn select_session_window(window: tauri::WebviewWindow, session_id: String, id: String) -> bool {
     if window.label() != island::WINDOW_LABEL { return false; }
     #[cfg(windows)]
-    return platform::select_session_window(&session_id, &id);
+    return tauri::async_runtime::spawn_blocking(move || platform::select_session_window(&session_id, &id)).await.unwrap_or(false);
     #[cfg(not(windows))]
     { let _ = (session_id, id); false }
 }
@@ -711,16 +731,22 @@ async fn chat_send(
     mail: Option<bool>,
 ) -> Result<ChatReply, String> {
     let settings = shared.settings.lock().unwrap().clone();
-    // The chat's Mail switch: the latest Outlook messages ride under the request, and the
-    // system prompt says how to write a plan (mail/plan.rs) that runs only after a click.
-    if mail == Some(true) {
-        let query = mail::decorate(&query).await;
-        mail::MAIL_TURN.store(true, std::sync::atomic::Ordering::Relaxed);
-        let reply = chat::send(&app, &chat, &settings, query, context).await;
-        mail::MAIL_TURN.store(false, std::sync::atomic::Ordering::Relaxed);
-        return reply;
-    }
-    chat::send(&app, &chat, &settings, query, context).await
+    let turn = async {
+        // The chat's Mail switch: the latest Outlook messages ride with this request, and how
+        // to write a plan (mail/plan.rs) that runs only after a click.
+        let mail = match mail {
+            Some(true) => Some(mail::latest(&query).await),
+            _ => None,
+        };
+        chat::send(&app, &chat, &settings, chat::Question { text: query, mail }, context).await
+    };
+    chat.stoppable(turn).await.unwrap_or_else(|| Err(i18n::t("Cancelled")))
+}
+
+/// The Stop button of the chat: the answer being written is dropped.
+#[tauri::command]
+fn chat_stop(chat: State<Chat>) {
+    chat.stop();
 }
 
 /// The models a provider offers, for the picker in the chat view. Only asked
@@ -1083,6 +1109,7 @@ fn replay_tutorial(window: WebviewWindow, app: AppHandle) -> Result<(), String> 
 }
 
 pub fn run() {
+    log::record_panics();
     platform::prepare_environment();
     let context = tauri::generate_context!();
     #[cfg(windows)]
@@ -1143,6 +1170,8 @@ pub fn run() {
             mail::mail_undo,
             mail::mail_plan_show,
             mail::mail_plan_test,
+            mail::mail_plan_pick_page,
+            mail::mail_plan_open_page,
             mail::mail_plan_start,
             mail::mail_plan_cancel,
             save_settings,
@@ -1200,6 +1229,7 @@ pub fn run() {
             agy_approvals::agy_approvals_set_enabled,
             log_line,
             chat_send,
+            chat_stop,
             chat_models,
             claude_api_models,
             local_connect,
@@ -1426,6 +1456,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 phone_link::stop_on_exit(app);
                 notes::shutdown(app);
+                recap::flush(app);
                 // GOWA started by Nubo stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
             }
@@ -1434,7 +1465,78 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{diff_file, is_forge_instance_url};
+    use super::{allowed_settings, diff_file, is_forge_instance_url, island, replace_saved, Settings, HUB_LABEL};
+    use serde_json::{json, Value};
+
+    /// The settings (by their name in settings.json) that `window` gets to change, each tried on its own.
+    fn changeable(window: &str) -> Vec<String> {
+        let current = serde_json::to_value(Settings::default()).unwrap();
+        current.as_object().unwrap().iter().filter_map(|(key, value)| {
+            let other = match (key.as_str(), value) {
+                ("notificationFilter", _) => json!("agents"),
+                ("desktopNubo", _) => json!({ "onDesktop": true }),
+                ("chatSubscriptions", _) => json!({ "anthropic": true }),
+                ("shortcuts", _) => json!({ "openChat": { "keys": "Ctrl+Alt+K", "enabled": true } }),
+                ("islandDock", _) => json!({ "edge": "left", "offset": 0.5 }),
+                (_, Value::Bool(on)) => json!(!on),
+                (_, Value::Number(n)) => json!(n.as_f64().unwrap() + 1.0),
+                (_, Value::Array(_)) => json!(["other"]),
+                (_, Value::Object(_)) => json!({ "other": "other" }),
+                (_, Value::Null) => json!(true),
+                _ => json!("other"),
+            };
+            let mut sent = current.clone();
+            sent[key] = other.clone();
+            let sent: Settings = serde_json::from_value(sent)
+                .or_else(|_| {
+                    let mut sent = current.clone();
+                    sent[key] = json!(value.as_i64().unwrap_or_default() + 1);
+                    serde_json::from_value(sent)
+                })
+                .unwrap_or_else(|err| panic!("{key}: {err}"));
+            assert_ne!(serde_json::to_value(&sent).unwrap(), current, "{key} was not changed by the test");
+            let kept = allowed_settings(window, &Settings::default(), sent).unwrap();
+            (serde_json::to_value(kept).unwrap() != current).then(|| key.clone())
+        }).collect()
+    }
+
+    #[test]
+    fn each_window_changes_only_its_own_settings() {
+        let mut island = changeable(island::WINDOW_LABEL);
+        island.sort();
+        assert_eq!(island, [
+            "activeIntegrations", "autoCloseInterval", "chatModels", "chatProvider", "model",
+            "notificationFilter", "notificationUnread", "soundEnabled", "soundVolume",
+        ]);
+        let hub = changeable(HUB_LABEL);
+        assert!(hub.contains(&"language".to_string()) && hub.contains(&"shortcuts".to_string()));
+        // These have a command of their own; what the Hub sends back never moves them.
+        for owned in [
+            "desktopNubo", "screen", "islandDock", "pillOutfits", "phoneLink", "phoneChat", "phoneDetails", "phoneAnswers",
+            "phoneDiffs", "phoneUsage", "phoneRecap", "phoneServices", "phoneRelay", "phoneRelayUrl", "phoneChatModels",
+            "agyApprovalsEnabled", "tutorialPending",
+        ] {
+            assert!(!hub.contains(&owned.to_string()), "{owned}");
+        }
+        assert!(allowed_settings("desktop", &Settings::default(), Settings::default()).is_err());
+        let odd = Settings { notification_filter: "other".into(), ..Settings::default() };
+        assert!(allowed_settings(island::WINDOW_LABEL, &Settings::default(), odd).is_err());
+    }
+
+    #[test]
+    fn settings_that_could_not_be_written_are_not_applied() {
+        let mut current = Settings::default();
+        let next = Settings { sound_enabled: !current.sound_enabled, ..Settings::default() };
+        let full = |_: &Settings| Err(std::io::Error::other("disk full"));
+        assert_eq!(replace_saved(&mut current, next.clone(), full).unwrap_err(), "disk full");
+        assert_eq!(current.sound_enabled, Settings::default().sound_enabled);
+        replace_saved(&mut current, next.clone(), |written| {
+            assert_eq!(written.sound_enabled, next.sound_enabled);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(current.sound_enabled, next.sound_enabled);
+    }
 
     #[test]
     fn forge_links_stay_on_the_configured_instance() {

@@ -75,12 +75,14 @@ export class ProjectWindows {
     return choices;
   }
 
-  agentCandidates<T extends { id: string }>(agent: string | undefined, choices: T[]): T[] {
+  /** The window last picked for this agent comes first, but is not opened
+   * without asking: another project's session may live in any of the others. */
+  agentFirst<T extends { id: string }>(agent: string | undefined, choices: T[]): T[] {
     if (!agent) return choices;
     const id = this.byAgent.get(agent);
     if (!id) return choices;
     const live = choices.find(choice => choice.id === id);
-    if (live) return [live];
+    if (live) return [live, ...choices.filter(choice => choice !== live)];
     this.byAgent.delete(agent);
     return choices;
   }

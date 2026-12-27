@@ -208,6 +208,8 @@ export interface PhoneLinkApproval {
   pillId: string;
   tool: string;
   command: string;
+  /** Shortened before it got here: the phone may not allow it. */
+  truncated?: boolean;
 }
 
 /** The question Claude Code is waiting on, for a phone that may answer it (phone_link/hub.rs). */
@@ -227,6 +229,7 @@ export const Bridge = {
   /** The system's languages as the webview sees them, for Rust's own texts (i18n.rs). */
   setSystemLanguages: (languages: string[]) => call<void>("set_system_languages", { languages }),
 
+  /** The island's save, never awaited: a refusal is logged. The Nubo window uses hub/native.ts. */
   saveSettings: (settings: Settings) => call<void>("save_settings", { settings }),
   configurationExport: () => callOrThrow<string | null>("configuration_export"),
   configurationPreview: (text: string) => callOrThrow<ConfigurationPreview>("configuration_preview", { text }),
@@ -427,7 +430,9 @@ export const Bridge = {
   // ── Chat, files, secrets ──────────────────────────────────────────────────
   /** One chat turn. The API key and any file bytes never leave Rust. */
   chatSend: (query: string, context: ChatContext | null, mail = false) =>
-    callOrThrow<{ text: string }>("chat_send", { query, context, mail }),
+    callOrThrow<{ text: string; notice?: string }>("chat_send", { query, context, mail }),
+  /** Drops the answer being written: chatSend then fails. */
+  chatStop: () => call<void>("chat_stop"),
   chatReset: () => call<void>("chat_reset"),
   /**
    * The models a provider offers, for the picker in the chat view. Rust asks
@@ -541,9 +546,9 @@ export const Bridge = {
   /** Puts the text on the clipboard, ready to paste; false when it was refused. */
   snippetCopy: (text: string) => call<boolean>("snippet_copy", { text }),
 
-  /** A timecoded document from one source, or null when there is no match. */
-  spotifyLyrics: (provider: LyricProvider, title: string, artist: string, album: string, duration: number) =>
-    call<TimedLyrics>("spotify_lyrics", { provider, title, artist, album, duration }),
+  /** A timecoded document from one source, or null when it has none; throws when it could not be asked. */
+  spotifyLyrics: async (provider: LyricProvider, title: string, artist: string, album: string, duration: number) =>
+    IS_TAURI ? invoke<TimedLyrics | null>("spotify_lyrics", { provider, title, artist, album, duration }) : null,
 
   // ── WhatsApp (src-tauri/src/whatsapp) ─────────────────────────────────────
   /** The island's copy, asked once at start (then the "whatsapp" event). Island only. */
@@ -673,6 +678,8 @@ export interface DroppedFile {
 
 export interface HookStatus {
   installed: boolean;
+  /** Installed, but this many of the events Nubo listens to are not. */
+  missing?: number;
   /** Nubo's status line relay (plan usage) is the status line in settings.json. */
   planRelayInstalled: boolean;
   settingsPath: string;

@@ -147,6 +147,81 @@
       ]
     },
     {
+      "version": "0.5.19",
+      "items": [
+        {
+          "icon": "shield",
+          "title": {
+            "en": "Safer approvals and mail plans",
+            "es": "Aprobaciones y envíos de correo más seguros",
+            "zh-Hans": "更安全的审批与邮件计划",
+            "hi": "ज़्यादा सुरक्षित अनुमतियाँ और ईमेल प्लान",
+            "ar": "موافقات وخطط بريد أكثر أمانًا",
+            "fr": "Approbations et envois d'e-mails plus sûrs",
+            "bn": "আরও নিরাপদ অনুমোদন ও ইমেইল প্ল্যান",
+            "pt-BR": "Aprovações e planos de e-mail mais seguros",
+            "ru": "Более безопасные одобрения и планы писем",
+            "id": "Persetujuan dan rencana email lebih aman",
+            "de": "Sicherere Freigaben und E-Mail-Pläne",
+            "tr": "Daha güvenli onaylar ve e-posta planları",
+            "ko": "더 안전한 승인 및 메일 계획",
+            "ja": "より安全な承認とメールプラン"
+          },
+          "detail": {
+            "en": "Scroll full commands before approving, safer npm/cmd launches, full mail previews with CC, and stricter per-window settings.",
+            "es": "Revisa comandos completos con desplazamiento antes de aprobar, lanzadores npm/cmd seguros, vista previa completa del correo con CC y permisos estrictos por ventana.",
+            "zh-Hans": "批准前可滚动查看完整命令，更安全的 npm/cmd 启动、带抄送的完整邮件预览，以及更严格的窗口设置权限。",
+            "hi": "मंज़ूरी से पहले पूरा कमांड स्क्रॉल करें, सुरक्षित npm/cmd लॉन्च, CC के साथ पूरा ईमेल प्रीव्यू और सख्त विंडो सेटिंग्स।",
+            "ar": "مرر لعرض الأوامر الكاملة قبل الموافقة، وتشغيل npm/cmd أكثر أمانًا، ومعاينة بريد كاملة مع CC وإعدادات أشد لكل نافذة.",
+            "fr": "Fais défiler les commandes complètes avant d'approuver, lancements npm/cmd sécurisés, aperçu d'e-mail complet avec CC et réglages stricts par fenêtre.",
+            "bn": "অনুমোদনের আগে সম্পূর্ণ কমান্ড স্ক্রল করুন, নিরাপদ npm/cmd লঞ্চ, CC-সহ পূর্ণ ইমেইল প্রিভিউ এবং কঠোর উইন্ডো সেটিংস।",
+            "pt-BR": "Role comandos completos antes de aprovar, inicializações npm/cmd mais seguras, prévia completa de e-mail com CC e configurações estritas por janela.",
+            "ru": "Прокручивайте полные команды перед одобрением, безопасный запуск npm/cmd, полный предпросмотр писем с CC и строгие права настроек окон.",
+            "id": "Gulir perintah lengkap sebelum menyetujui, peluncuran npm/cmd lebih aman, pratinjau email lengkap dengan CC, dan izin pengaturan ketat.",
+            "de": "Vollständige Befehle vor dem Freigeben scrollen, sicherere npm/cmd-Starts, volle E-Mail-Vorschau mit CC und strengere Fenstereinstellungen.",
+            "tr": "Onaylamadan önce tüm komutu kaydırın, daha güvenli npm/cmd başlatma, CC dahil tam e-posta önizlemesi ve sıkı pencere izinleri.",
+            "ko": "승인 전 전체 명령을 스크롤해 확인하고, 더 안전한 npm/cmd 실행, CC 포함 전체 메일 미리보기, 창별 엄격한 설정 권한을 적용합니다.",
+            "ja": "承認前にコマンド全文をスクロール確認でき、npm/cmd 起動の安全性向上、CC を含むメール全文プレビュー、ウィンドウ別の厳格な設定権限を追加。"
+          }
+        },
+        {
+          "icon": "bolt",
+          "title": {
+            "en": "Smoother, lighter, and better side alerts",
+            "es": "Más fluida, ligera y alertas laterales renovadas",
+            "zh-Hans": "更流畅轻巧，并更新侧边提示",
+            "hi": "ज़्यादा स्मूथ, हल्का और बेहतर साइड अलर्ट",
+            "ar": "أداء أسلس وأخف وتنبيهات جانبية مطوّرة",
+            "fr": "Plus fluide, plus léger et alertes latérales revues",
+            "bn": "আরও স্মুথ, হালকা ও উন্নত সাইড অ্যালার্ট",
+            "pt-BR": "Mais fluido, leve e alertas laterais renovados",
+            "ru": "Плавнее, легче и обновлённые боковые уведомления",
+            "id": "Lebih halus, ringan, dan peringatan samping baru",
+            "de": "Flüssiger, leichter und neue Seitenhinweise",
+            "tr": "Daha akıcı, hafif ve yenilenen yan uyarılar",
+            "ko": "더 부드럽고 가벼워졌으며 측면 알림 개선",
+            "ja": "より滑らかで軽量に、サイド通知を刷新"
+          },
+          "detail": {
+            "en": "60/30 FPS cap, Hub leak cleanup, faster incremental notifications, lighter island bundle, Warp focus fix, and animated side completions.",
+            "es": "Tope de 60/30 FPS, limpieza de fugas en el Hub, notificaciones incrementales, isla más ligera, mejora de foco en Warp y aviso lateral animado.",
+            "zh-Hans": "60/30 FPS 上限、清理 Hub 内存泄漏、增量通知更新、更轻的岛包、Warp 焦点修复与动态侧边完成提示。",
+            "hi": "60/30 FPS कैप, Hub मेमोरी क्लीनअप, तेज़ इंक्रीमेंटल नोटिफिकेशन, हल्का आइलैंड बंडल, Warp फ़ोकस सुधार और एनिमेटेड साइड अलर्ट।",
+            "ar": "سقف 60/30 إطارًا/ثانية، تنظيف تسريبات Hub، تحديثات إشعارات متزايدة، حزمة جزيرة أخف، إصلاح تركيز Warp وتنبيه جانبي متحرك.",
+            "fr": "Limite 60/30 FPS, nettoyage mémoire du Hub, notifications incrémentales, île plus légère, correctif de focus Warp et alerte latérale animée.",
+            "bn": "60/30 FPS সীমা, Hub মেমোরি ক্লিনআপ, দ্রুত ইনক্রিমেন্টাল নোটিফিকেশন, হালকা আইল্যান্ড বান্ডেল, Warp ফোকাস ফিক্স ও অ্যানিমেটেড সাইড অ্যালার্ট।",
+            "pt-BR": "Limite de 60/30 FPS, limpeza de vazamentos no Hub, notificações incrementais, ilha mais leve, ajuste de foco no Warp e alerta lateral animado.",
+            "ru": "Лимит 60/30 FPS, очистка утечек Hub, инкрементальные уведомления, более лёгкий бандл, исправление фокуса Warp и анимированное боковое оповещение.",
+            "id": "Batas 60/30 FPS, pembersihan kebocoran Hub, notifikasi inkremental, bundel island lebih ringan, perbaikan fokus Warp, dan notifikasi samping beranimasi.",
+            "de": "60/30-FPS-Limit, Hub-Speicherbereinigung, inkrementelle Benachrichtigungen, leichteres Bundle, Warp-Fokusfix und animierter Seitenhinweis.",
+            "tr": "60/30 FPS sınırı, Hub bellek temizliği, artımlı bildirimler, daha hafif paket, Warp odak düzeltmesi ve animasyonlu yan tamamlama.",
+            "ko": "60/30 FPS 제한, Hub 메모리 누수 정리, 증분 알림 업데이트, 더 가벼운 아일랜드 번들, Warp 포커스 개선, 애니메이션 측면 완료 알림.",
+            "ja": "60/30 FPS 上限、Hub のメモリリーク解消、差分通知更新、アイランドの軽量化、Warp フォーカス改善、アニメーション付きサイド完了通知。"
+          }
+        }
+      ]
+    },
+    {
       "version": "0.5.18",
       "items": [
         {

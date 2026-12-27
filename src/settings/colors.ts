@@ -64,7 +64,7 @@ export function colorDot(
         style: `background:${hex}`,
         title: hex,
         "aria-label": hex,
-        "aria-pressed": hex === now,
+        "aria-pressed": String(hex === now),
       });
       swatch.addEventListener("click", () => choose(hex));
       palette.append(swatch);

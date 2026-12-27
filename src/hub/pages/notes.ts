@@ -6,6 +6,7 @@ import { t } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
 import { FlowBridge, clock, speakerColor, type Note, type NotesState } from "../../core/flow";
 import type { HubContext } from "../shell";
+import { onLeave } from "../leave";
 import { emptyState, glowCard } from "../hero";
 import { button, iconButton, segmented } from "../ui";
 import { modelsControl } from "./flowsettings";
@@ -239,6 +240,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       h("p", { class: "hub-note", text: t("Claude summaries send the transcript to the configured endpoint. The audio stays on this computer.") }),
       button(label, () => void FlowBridge.summarize(note.id), kind, true),
     );
+    if (note.summaryNotice && !busy) el.append(h("div", { class: "hub-warn", role: "alert", text: note.summaryNotice }));
     if (!note.summary && note.keyPoints.length === 0 && note.todos.length === 0) {
       el.append(h("div", { class: "hub-note", text: busy ? t("Writing the summary…") : t("No summary yet.") }));
       if (!busy) el.append(summaryButton(t("Write the summary"), "primary"));
@@ -292,9 +294,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     next.style.width = "100%";
     b.replaceWith(next);
   }, 1000);
-  ctx.onLeave = () => {
+  onLeave(ctx, () => {
     left = true;
     unlisten();
     window.clearInterval(timer);
-  };
+  });
 }

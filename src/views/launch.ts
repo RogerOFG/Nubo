@@ -133,7 +133,14 @@ export function buildLaunch(actions: ViewActions): ViewHost {
       e.preventDefault();
       void start();
     }
-    e.stopPropagation(); // Escape closes the island, not the card
+    // Escape goes on to the island, which folds away.
+    if (key !== "Escape") e.stopPropagation();
+  });
+  el.addEventListener("keydown", (e) => {
+    if ((e as KeyboardEvent).key !== "Escape" || !menuOpen) return;
+    e.preventDefault();
+    e.stopPropagation(); // the open menu first
+    setMenu(false);
   });
 
   function sync() {

@@ -253,8 +253,14 @@ impl Store {
         }
     }
 
-    pub fn save_prefs(&self) {
-        self.save(&self.prefs, "prefs.json");
+    /// Keeps the new preferences once they are written; a write that fails changes nothing.
+    pub fn save_prefs(&mut self, prefs: Prefs) -> Result<(), String> {
+        self.write(&prefs, "prefs.json").map_err(|err| {
+            crate::log::line(format!("flow: could not save prefs.json: {err}"));
+            err.to_string()
+        })?;
+        self.prefs = prefs;
+        Ok(())
     }
     pub fn set_words(&mut self, words: Words) -> Result<(), String> {
         self.write(&words, "words.json").map_err(|e| format!("Could not save dictionary: {e}"))?;
@@ -384,6 +390,17 @@ mod tests {
     fn temp_store() -> (Store, PathBuf) {
         let dir = std::env::temp_dir().join(format!("nubo-flow-{}-{}", std::process::id(), new_id()));
         (Store::load_from(dir.clone()), dir)
+    }
+
+    #[test]
+    fn preferences_that_could_not_be_written_are_not_applied() {
+        let (mut store, path) = temp_store();
+        store.save_prefs(Prefs { keep_days: 7, ..Prefs::default() }).unwrap();
+        std::fs::create_dir(path.join("prefs.json.tmp")).unwrap();
+        assert!(store.save_prefs(Prefs { keep_days: 90, ..Prefs::default() }).is_err());
+        assert_eq!(store.prefs.keep_days, 7);
+        assert_eq!(Store::load_from(path.clone()).prefs.keep_days, 7);
+        std::fs::remove_dir_all(path).unwrap();
     }
 
     #[test]

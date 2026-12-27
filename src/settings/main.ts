@@ -21,6 +21,9 @@ import {
 } from "../core/pills";
 import { h, clear } from "../views/dom";
 import { startHub, type PageId } from "../hub/shell";
+import { writeSettings } from "../hub/native";
+import { reportSave } from "../hub/save";
+import { labelledBy } from "../hub/ui";
 import { FLOW_PAGE_RENDERERS } from "../hub/pages";
 import { claudeModelControl } from "./claude-models";
 import { agentsSection } from "./agents";
@@ -30,7 +33,8 @@ import { WHATSAPP_ID } from "../core/whatsapp";
 import { updatesSection, updatesListener } from "./updates";
 import { configurationSection } from "./configuration";
 import { colorDot } from "./colors";
-import { renderDiff, settingsCard, settingsField, statusDot } from "./parts";
+import { labelledRow, renderDiff, settingsCard, settingsField, statusDot } from "./parts";
+import { pillColor } from "../core/pill-colors";
 import {
   LANGUAGES, N_, isRtl, language, onLanguageChange, resolveLanguage, useLanguage, systemLanguages, t, tn,
 } from "../i18n/i18n";
@@ -49,8 +53,46 @@ const windowRoot = document.getElementById("hub")!;
 let root: HTMLElement = windowRoot;
 let hub: { redraw(): void; current(): PageId } | null = null;
 
-async function save() {
-  await Bridge.saveSettings(settings);
+/** Undoes what the Notch page being shown set up, once it is left. */
+let onLeave: (undo: () => void) => void = () => {};
+
+/** The settings as they were last confirmed saved. */
+let saved: Settings = { ...settings };
+let saves = 0;
+let saveQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Writes the settings, one write after another. When the last one fails the
+ * window says so and shows what is really saved; false then.
+ */
+async function save(): Promise<boolean> {
+  const turn = ++saves;
+  const next = { ...settings };
+  const write = saveQueue.then(() => writeSettings(next));
+  saveQueue = write.catch(() => {});
+  try {
+    await write;
+    saved = next;
+    reportSave(null);
+    return true;
+  } catch (error) {
+    // A later save carries this change too: it has the last word.
+    if (turn === saves) {
+      settings = { ...saved };
+      showSettings(true);
+      reportSave(error);
+    }
+    return false;
+  }
+}
+
+/** Puts the page on screen back in line with the settings; `all`: even the field being edited. */
+function showSettings(all = false) {
+  shortcutsListener?.settingsChanged();
+  generalSync?.(all);
+  planSync?.();
+  for (const redraw of declaredViews) redraw();
+  void applyLanguage();
 }
 
 /** A colour was picked for a pill's Nubo (see ./colors.ts): the island follows. */
@@ -176,11 +218,12 @@ async function reviewChange(
 // ── Claude Code section ───────────────────────────────────────────────────────
 
 function claudeSection(status: HookStatus): HTMLElement {
+  const outdated = () => status.installed && (status.missing ?? 0) > 0;
   const body = h("div", { style: "display:flex;flex-direction:column;gap:12px" });
   const section = h(
     "section",
     {},
-    h("h2", {}, statusDot(status.installed), h("span", { text: "Claude Code" })),
+    h("h2", {}, statusDot(status.installed, outdated()), h("span", { text: "Claude Code" })),
     body,
   );
 
@@ -194,7 +237,7 @@ function claudeSection(status: HookStatus): HTMLElement {
     redraw();
     const head = section.querySelector("h2")!;
     clear(head);
-    head.append(statusDot(status.installed), h("span", { text: "Claude Code" }));
+    head.append(statusDot(status.installed, outdated()), h("span", { text: "Claude Code" }));
   };
 
   function draw() {
@@ -216,6 +259,12 @@ function claudeSection(status: HookStatus): HTMLElement {
       ),
     );
 
+    if (outdated()) {
+      body.append(h("div", {
+        class: "notice warn",
+        text: t("Outdated hooks ({n} missing): some of what your sessions do does not reach Nubo. Update them to fix it.", { n: status.missing ?? 0 }),
+      }));
+    }
     if (!status.hookReady) {
       body.append(h("div", {
         class: "notice warn",
@@ -232,7 +281,7 @@ function claudeSection(status: HookStatus): HTMLElement {
     const actions = h("div", { class: "row" });
     const install = h("button", {
       class: "primary",
-      text: status.installed ? t("Reinstall hooks…") : t("Install hooks…"),
+      text: outdated() ? t("Update hooks…") : status.installed ? t("Reinstall hooks…") : t("Install hooks…"),
       onclick: () => void reviewChange(body, HOOKS_CHANGE, true, redraw, () => void rebuild()),
     });
     // Writing hook commands that point at a relay which isn't there would give
@@ -257,7 +306,7 @@ function claudeSection(status: HookStatus): HTMLElement {
     if (!section.isConnected) return;
     status.relayError = err ?? null;
     redraw();
-  });
+  }).then(onLeave);
   return section;
 }
 
@@ -277,6 +326,9 @@ const PLAN_SETTINGS_TEXT = {
   get codex() { return t("Shows your Codex plan usage (weekly limit and free resets left) in the island's header. Nubo asks the Codex CLI (codex app-server) when the pill shows; nothing is installed. Codex must be signed in with ChatGPT."); },
   get showCodex() { return t("Show Codex plan in the notch"); },
 };
+
+/** Puts the plan switches back in line with the settings. */
+let planSync: (() => void) | null = null;
 
 function planSection(status: HookStatus): HTMLElement {
   const body = h("div", { style: "display:flex;flex-direction:column;gap:12px" });
@@ -331,14 +383,24 @@ function planSection(status: HookStatus): HTMLElement {
         });
       }
     });
+    const swCodex = toggle(settings.showCodexPlanInNotch, (on) => {
+      settings.showCodexPlanInNotch = on;
+      void save();
+    });
+    planSync = () => {
+      setSwitch(sw, settings.showPlanInNotch);
+      setSwitch(swCompact, settings.showPlanInCompactIsland);
+      setSwitch(swCodex, settings.showCodexPlanInNotch);
+    };
     body.append(
       h("div", {
         class: "hint",
         text: PLAN_SETTINGS_TEXT.claude,
       }),
       h("div", { class: "hint", text: PLAN_SETTINGS_TEXT.claudeCli }),
-      h("div", { class: "row" }, h("label", { text: PLAN_SETTINGS_TEXT.showClaude }), sw),
-      h("div", { class: "row" }, h("label", { text: PLAN_SETTINGS_TEXT.showClaudeCompact }), swCompact),
+      h("div", { class: "hint", text: t("With this relay installed, each session's card also shows its cost, model and context, even without a plan.") }),
+      labelledRow(PLAN_SETTINGS_TEXT.showClaude, sw),
+      labelledRow(PLAN_SETTINGS_TEXT.showClaudeCompact, swCompact),
       h("div", { class: "row" },
         h("label", { text: t("Relay") }),
         statusDot(status.planRelayInstalled),
@@ -357,13 +419,7 @@ function planSection(status: HookStatus): HTMLElement {
       ),
       // Codex: nothing to install, Nubo asks the Codex CLI when the pill shows.
       h("div", { class: "hint", text: PLAN_SETTINGS_TEXT.codex }),
-      h("div", { class: "row" },
-        h("label", { text: PLAN_SETTINGS_TEXT.showCodex }),
-        toggle(settings.showCodexPlanInNotch, (on) => {
-          settings.showCodexPlanInNotch = on;
-          void save();
-        }),
-      ),
+      labelledRow(PLAN_SETTINGS_TEXT.showCodex, swCodex),
     );
   }
 
@@ -391,7 +447,9 @@ function subscriptionsSection(): HTMLElement {
       const p = providerDef(row.provider);
       const sw = toggle(row.on, (on) => {
         void Bridge.subscriptionSet(row.provider, on).then((next) => {
-          if (next) draw(next);
+          if (next) return draw(next);
+          setSwitch(sw, !on);
+          reportSave("");
         });
       });
       const lines: HTMLElement[] = [];
@@ -410,12 +468,10 @@ function subscriptionsSection(): HTMLElement {
       if (!row.subscriptionOnly && !row.on) {
         lines.push(h("div", { class: "hint", text: t("Off: the chat uses your API key below.") }));
       }
+      const line = labelledRow(SUBSCRIPTION_NAMES[row.provider] ?? p.name, sw);
+      line.prepend(h("i", { class: "dot", style: `background:${p.accent}` }));
       list.append(h("div", {},
-        h("div", { class: "row" },
-          h("i", { class: "dot", style: `background:${p.accent}` }),
-          h("label", { text: SUBSCRIPTION_NAMES[row.provider] ?? p.name }),
-          sw,
-        ),
+        line,
         ...lines,
       ));
     }
@@ -495,8 +551,11 @@ function apiSection(hasKey: boolean, relay: boolean): HTMLElement {
   });
 
   const model = claudeModelControl(() => settings.model, async (value) => {
-    await Bridge.saveSettings({ ...settings, model: value });
+    const write = saveQueue.then(() => writeSettings({ ...settings, model: value }));
+    saveQueue = write.catch(() => {});
+    await write;
     settings.model = value;
+    saved = { ...saved, model: value };
   });
   void model.reload(hasKey);
 
@@ -546,9 +605,10 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
     const isMain = def.id === settings.mainPill;
     const on = settings.activeIntegrations.includes(def.id);
     const full = !isMain && !on && settings.activeIntegrations.length >= MAX_ACTIVE;
+    const name = h("span", { class: "name", text: def.name });
     const el = h("div", { class: full ? "pill-row full" : "pill-row" },
       colorDot(def, "width:10px;height:10px", () => settings.pillColors, pickColor),
-      h("span", { class: "name", text: def.name }),
+      name,
     );
     if (isMain) {
       el.append(h("span", { class: "state", text: t("Main") }));
@@ -556,7 +616,8 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
     }
     const why = hint(def);
     el.append(h("span", { class: "state", text: why ?? "" }));
-    const sw = h("button", { class: on ? "switch on" : "switch" }) as HTMLButtonElement;
+    const sw = h("button", { class: on ? "switch on" : "switch", "aria-pressed": String(on) }) as HTMLButtonElement;
+    labelledBy(sw, name);
     sw.disabled = full;
     sw.addEventListener("click", () => {
       const next = toggleDeclared(settings, def.id);
@@ -590,7 +651,7 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
     h("h2", {}, h("span", { text: t("Active pills") })),
     h("div", { class: "hint", text: t("Choose the tools you use. Nubo only shows what you declare here.") }),
     slots,
-    h("div", { class: "row" }, h("label", { text: t("Main tool") }), main),
+    labelledRow(t("Main tool"), main),
     groups,
   );
 }
@@ -833,9 +894,12 @@ function localSection(customKey: boolean): HTMLElement {
           if (!server.models.includes(settings.chatModels[id] ?? "")) {
             settings.chatModels = { ...settings.chatModels, [id]: server.models[0] };
           }
-          await save();
-          redraw();
-          return;
+          if (await save()) {
+            redraw();
+            return;
+          }
+          // Said by the window; the address stays there to try again.
+          clear(status);
         }
       } catch (err) {
         clear(status);
@@ -925,7 +989,7 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
   const offered = new Set(availablePills().map((p) => p.id));
   for (const def of INTEGRATIONS.filter((d) => offered.has(d.id))) {
     const active = settings.activeIntegrations.includes(def.id);
-    const sw = h("button", { class: active ? "switch on" : "switch" });
+    const sw = h("button", { class: active ? "switch on" : "switch", "aria-pressed": String(active) });
     sw.addEventListener("click", () => {
       const on = settings.activeIntegrations.includes(def.id);
       if (on) {
@@ -934,8 +998,14 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
         if (settings.activeIntegrations.length >= MAX_ACTIVE) return;
         settings.activeIntegrations = [...settings.activeIntegrations, def.id];
       }
-      sw.classList.toggle("on", !on);
       declaredChanged();
+    });
+    const dot = colorDot(def, "", () => settings.pillColors, pickColor);
+    const name = h("span", { style: "font-size:12.5px", text: def.name });
+    labelledBy(sw, name);
+    declaredViews.push(() => {
+      setSwitch(sw, settings.activeIntegrations.includes(def.id));
+      dot.style.background = pillColor(def.id, def.color, settings.pillColors);
     });
 
     const rows = h("div", { style: "display:flex;flex-direction:column;gap:6px;flex:1 1 auto;min-width:0" });
@@ -1000,8 +1070,8 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
       h("div", { style: "display:flex;gap:12px;align-items:flex-start" },
         h("div", { style: "display:flex;align-items:center;gap:8px;min-width:132px;padding-top:4px" },
           sw,
-          colorDot(def, "", () => settings.pillColors, pickColor),
-          h("span", { style: "font-size:12.5px", text: def.name }),
+          dot,
+          name,
         ),
         rows,
       ),
@@ -1018,6 +1088,7 @@ function whatsappSections(): HTMLElement[] {
   return [whatsappSection({
     toggle,
     maxPills: MAX_ACTIVE,
+    onLeave,
     pillActive: () => settings.activeIntegrations.includes(WHATSAPP_ID),
     setPill: (on) => {
       const has = settings.activeIntegrations.includes(WHATSAPP_ID);
@@ -1039,7 +1110,7 @@ function whatsappSections(): HTMLElement[] {
  * Puts the General fields back in line with the settings after a change made
  * elsewhere (the island's own settings change sound, volume and auto-close).
  */
-let generalSync: (() => void) | null = null;
+let generalSync: ((all?: boolean) => void) | null = null;
 
 function generalSection(): HTMLElement {
   const volume = h("input", {
@@ -1130,7 +1201,8 @@ function generalSection(): HTMLElement {
     h("option", { value: "cmd", text: "CMD" }),
     h("option", { value: "warp", text: "Warp" }),
   );
-  terminalPick.value = ["windows-terminal", "powershell", "cmd", "warp"].includes(settings.launchTerminal) ? settings.launchTerminal : "";
+  const terminalValue = () => ["windows-terminal", "powershell", "cmd", "warp"].includes(settings.launchTerminal) ? settings.launchTerminal : "";
+  terminalPick.value = terminalValue();
   terminalPick.addEventListener("change", () => {
     settings.launchTerminal = terminalPick.value;
     void save();
@@ -1187,21 +1259,30 @@ function generalSection(): HTMLElement {
   const sound = toggle(settings.soundEnabled, (v) => { settings.soundEnabled = v; void save(); });
   const openOnHover = toggle(settings.openOnHover, (v) => { settings.openOnHover = v; void save(); });
   const autostart = toggle(settings.autostart, (v) => { settings.autostart = v; void save(); });
-  generalSync = () => {
+  const alertsFromAll = toggle(settings.alertsFromAllPills, (v) => { settings.alertsFromAllPills = v; void save(); });
+  const showClock = toggle(settings.showClock, (v) => { settings.showClock = v; void save(); });
+  const languagePick = languageSelect();
+  generalSync = (all = false) => {
+    const editing = all ? null : document.activeElement;
     if (Array.from(screen.options).some((option) => option.value === settings.screen)) {
       screen.value = settings.screen;
     }
     edge.value = settings.islandDock.edge;
-    if (document.activeElement !== compactIdle) compactIdle.value = String(settings.compactIdleSeconds);
-    if (document.activeElement !== closedOpacity) closedOpacity.value = String(settings.closedOpacity);
+    if (editing !== compactIdle) compactIdle.value = String(settings.compactIdleSeconds);
+    if (editing !== closedOpacity) closedOpacity.value = String(settings.closedOpacity);
     paintOpacity();
     setSwitch(sound, settings.soundEnabled);
     setSwitch(openOnHover, settings.openOnHover);
     setSwitch(autostart, settings.autostart);
+    setSwitch(alertsFromAll, settings.alertsFromAllPills);
+    setSwitch(showClock, settings.showClock);
+    closed.value = closedIsland(settings.closedIsland);
+    terminalPick.value = terminalValue();
+    languagePick.value = languageValue();
     // A field being edited keeps what is in it; it catches up when it is left.
-    if (document.activeElement !== volume) volume.value = String(settings.soundVolume);
+    if (editing !== volume) volume.value = String(settings.soundVolume);
     syncVolumeValue();
-    if (document.activeElement !== autoClose) {
+    if (editing !== autoClose) {
       autoClose.value = String(Math.round(settings.autoCloseInterval));
     }
   };
@@ -1216,8 +1297,7 @@ function generalSection(): HTMLElement {
         h("span", { class: "general-value", "aria-hidden": "true", text: "s" })),
       settingsField(t("Compact inactivity"), compactIdle, t("Seconds before the compact island folds."),
         h("span", { class: "general-value", "aria-hidden": "true", text: "s" })),
-      settingsField(t("Open for every pill’s alerts"),
-        toggle(settings.alertsFromAllPills, (v) => { settings.alertsFromAllPills = v; void save(); }),
+      settingsField(t("Open for every pill’s alerts"), alertsFromAll,
         t("When a pill other than the one shown finishes or hits an error, the notch shows it for a moment, then the pill you had comes back.")),
     ),
     settingsCard(t("Display"),
@@ -1232,8 +1312,7 @@ function generalSection(): HTMLElement {
       settingsField(t("Closed island shows"), closed,
         t("If you hide the island, move the pointer to its usual position along the screen edge to bring it back.")),
       settingsField(t("Closed island opacity"), closedOpacity, undefined, closedOpacityValue),
-      settingsField(t("Show clock in the island"),
-        toggle(settings.showClock, (v) => { settings.showClock = v; void save(); }),
+      settingsField(t("Show clock in the island"), showClock,
         t("The date and the time in the middle of the island when it is compact.")),
     ),
     settingsCard(t("Sound"),
@@ -1251,7 +1330,7 @@ function generalSection(): HTMLElement {
       packaged
         ? h("p", { class: "hint", text: t("Manage startup in Windows Settings → Apps → Startup.") })
         : settingsField(t("Launch at startup"), autostart),
-      languageRow(),
+      settingsField(t("Language"), languagePick),
     ),
     updatesSection(toggle, version),
     configurationSection(),
@@ -1269,17 +1348,19 @@ function generalSection(): HTMLElement {
  * system's language when Nubo has it (else English), or one of the ten.
  * Both windows and the tray switch in place, without a restart.
  */
-function languageRow(): HTMLElement {
+const languageValue = () => LANGUAGES.some((l) => l.code === settings.language) ? settings.language : "";
+
+function languageSelect(): HTMLSelectElement {
   const select = h("select", {}) as HTMLSelectElement;
   select.append(h("option", { value: "", text: t("System") }));
   for (const { code, name } of LANGUAGES) select.append(h("option", { value: code, text: name, lang: code }));
-  select.value = LANGUAGES.some((l) => l.code === settings.language) ? settings.language : "";
+  select.value = languageValue();
   select.addEventListener("change", () => {
     settings.language = select.value;
     void save();
     applyLanguage();
   });
-  return settingsField(t("Language"), select);
+  return select;
 }
 
 // ── Shortcuts section ─────────────────────────────────────────────────────────
@@ -1414,11 +1495,12 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
       }) as HTMLButtonElement;
       keycap.disabled = !binding.enabled;
       keycap.addEventListener("click", () => record(d.id, binding, keycap));
-      const sw = toggle(binding.enabled, (on) => store(d.id, { keys: binding.keys, enabled: on }));
+      const name = h("span", { class: "shortcut-name", text: t(SHORTCUT_TEXT[d.id]) });
+      const sw = labelledBy(toggle(binding.enabled, (on) => store(d.id, { keys: binding.keys, enabled: on })), name);
       const tag = binding.enabled ? tagFor(d.id, dups) : null;
       list.append(h("div", { class: binding.enabled ? "row shortcut" : "row shortcut off" },
         sw,
-        h("span", { class: "shortcut-name", text: t(SHORTCUT_TEXT[d.id]) }),
+        name,
         ...(tag ? [tag] : []),
         keycap,
       ));
@@ -1469,6 +1551,9 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
       draw();
     },
   });
+
+  // Left while recording: the keys and the global shortcuts are given back.
+  onLeave(() => stopRecording?.());
 
   // The events are listened to once (see main); only the section on screen redraws.
   shortcutsListener = {
@@ -1521,16 +1606,18 @@ function recapSection(): HTMLElement {
   const sw = toggle(true, (v) => {
     historyEnabled = v;
     notificationDay.disabled = !v || savingSchedule;
-    void Bridge.recapSetEnabled(v);
+    // Read again: the switch shows what was kept.
+    void Bridge.recapSetEnabled(v).then(Bridge.recapPrefs).then(show);
   });
-  void Bridge.recapPrefs().then((prefs) => {
+  const show = (prefs: Awaited<ReturnType<typeof Bridge.recapPrefs>>) => {
     if (!prefs) return;
     setSwitch(sw, prefs.enabled);
     historyEnabled = prefs.enabled;
     savedDay = String(prefs.notificationDay ?? 0);
-    notificationDay.value = savedDay;
+    if (!savingSchedule) notificationDay.value = savedDay;
     notificationDay.disabled = !historyEnabled || savingSchedule;
-  });
+  };
+  void Bridge.recapPrefs().then(show);
   notificationDay.addEventListener("change", async () => {
     const selected = notificationDay.value;
     savingSchedule = true;
@@ -1596,14 +1683,16 @@ async function main() {
     version = boot.version;
     packaged = boot.packaged;
   }
+  saved = { ...settings };
   await applyLanguage();
   applyDirection();
   hub = await startHub(windowRoot, {
     version,
     flowPages: FLOW_PAGE_RENDERERS,
-    renderNotch: async (page, container) => {
+    renderNotch: async (page, container, leaving) => {
       notchPage = page;
       root = container;
+      onLeave = leaving;
       await render();
     },
   });
@@ -1617,12 +1706,10 @@ async function main() {
   void onEvent<Settings>("settings-changed", (s) => {
     const before = `${settings.chatProvider}|${settings.ollamaUrl}|${settings.lmstudioUrl}|${settings.customUrl}`;
     settings = { ...settings, ...s };
-    shortcutsListener?.settingsChanged();
-    generalSync?.();
-    for (const redraw of declaredViews) redraw();
+    saved = { ...saved, ...s };
+    showSettings();
     const after = `${settings.chatProvider}|${settings.ollamaUrl}|${settings.lmstudioUrl}|${settings.customUrl}`;
     if (before !== after) localRedraw?.();
-    applyLanguage();
   });
 }
 
@@ -1673,6 +1760,7 @@ async function render() {
   localRedraw = null;
   shortcutsListener = null;
   generalSync = null;
+  planSync = null;
   clear(root);
   const sections: Partial<Record<PageId, () => HTMLElement[]>> = {
     general: () => [generalSection()],

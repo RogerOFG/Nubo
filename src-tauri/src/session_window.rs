@@ -18,6 +18,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// One process as a snapshot lists it.
 #[derive(Debug, Clone)]
@@ -280,17 +281,46 @@ pub fn remember_window(session: &str, window: (isize, u32)) {
     }
 }
 
-#[cfg(windows)]
-static SELECTED_WINDOW: Mutex<Option<(isize, u32)>> = Mutex::new(None);
-
-#[cfg(windows)]
-pub fn remember_selected_window(window: (isize, u32)) {
-    *SELECTED_WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(window);
+/// Warp runs its shells under a detached daemon, so a session in it may have no
+/// owner. It is visible when Warp is in front with a single window — but only a
+/// session known to run in Warp: any other one keeps its usual alert.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn sole_warp_window_shows(session: &str, foreground_exe: &str, windows_of_it: usize) -> bool {
+    windows_of_it == 1 && foreground_exe.eq_ignore_ascii_case("warp.exe") && is_warp(session) && lookup(session).is_none()
 }
 
-#[cfg(windows)]
-pub fn selected_window() -> Option<(isize, u32)> {
-    *SELECTED_WINDOW.lock().unwrap_or_else(|e| e.into_inner())
+// ── Looking for a window again ────────────────────────────────────────────────
+
+/// Seconds before the window of a session is looked for again, after each miss.
+const RETRY_AFTER: [u64; 4] = [1, 5, 30, 60];
+
+struct Miss {
+    id: String,
+    count: usize,
+    next: Instant,
+}
+
+static MISSES: Mutex<Vec<Miss>> = Mutex::new(Vec::new());
+
+/// Whether it is time to look for the session's window (again). Looking takes
+/// a snapshot of every process, too much for each event of a session whose
+/// window cannot be found.
+pub fn may_look(session: &str, now: Instant) -> bool {
+    let misses = MISSES.lock().unwrap_or_else(|e| e.into_inner());
+    misses.iter().find(|miss| miss.id == session).is_none_or(|miss| now >= miss.next)
+}
+
+/// Looked for, and either found or to be tried later.
+pub fn looked(session: &str, found: bool, now: Instant) {
+    let mut misses = MISSES.lock().unwrap_or_else(|e| e.into_inner());
+    let count = misses.iter().position(|miss| miss.id == session).map_or(0, |at| misses.remove(at).count);
+    if found || !valid_session(session) {
+        return;
+    }
+    let next = now + Duration::from_secs(RETRY_AFTER[count.min(RETRY_AFTER.len() - 1)]);
+    misses.push(Miss { id: session.to_owned(), count: count + 1, next });
+    let excess = misses.len().saturating_sub(MAX_SESSIONS);
+    misses.drain(..excess);
 }
 
 #[cfg(windows)]
@@ -313,6 +343,36 @@ pub fn forget(session: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_warp_session_is_visible_in_the_sole_warp_window() {
+        remember("sole-warp", vec![], true);
+        remember("sole-other", vec![], false);
+        remember("sole-owned", vec![42], true);
+        assert!(sole_warp_window_shows("sole-warp", "Warp.exe", 1));
+        assert!(!sole_warp_window_shows("sole-warp", "warp.exe", 2));
+        assert!(!sole_warp_window_shows("sole-warp", "code.exe", 1));
+        for session in ["sole-other", "sole-owned", "sole-never-seen"] {
+            assert!(!sole_warp_window_shows(session, "warp.exe", 1), "{session}");
+        }
+        for session in ["sole-warp", "sole-other", "sole-owned"] { forget(session); }
+    }
+
+    #[test]
+    fn a_window_not_found_is_looked_for_less_and_less_often() {
+        let (id, start) = ("retry-window", Instant::now());
+        let mut now = start;
+        assert!(may_look(id, now));
+        for wait in [1, 5, 30, 60, 60] {
+            looked(id, false, now);
+            assert!(!may_look(id, now + Duration::from_secs(wait) - Duration::from_millis(1)), "{wait}");
+            now += Duration::from_secs(wait);
+            assert!(may_look(id, now), "{wait}");
+        }
+        assert!(may_look("retry-another", start), "each session waits on its own");
+        looked(id, true, now);
+        assert!(may_look(id, now));
+    }
 
     #[test]
     fn session_metadata_requires_exact_identity_pid_and_creation_time() {

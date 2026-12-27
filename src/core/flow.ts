@@ -164,6 +164,8 @@ export interface Note {
   keyPoints: string[];
   todos: Todo[];
   error?: string | null;
+  /** Why the last summary could not be written, or what it leaves out. */
+  summaryNotice?: string | null;
   startLocal: string;
 }
 
