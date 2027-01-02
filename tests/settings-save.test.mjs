@@ -41,7 +41,8 @@ test("a setting the island could not save is said once, and goes when a save wor
 test("the island writes its settings only through the helper that says when it fails", async () => {
   const { readFileSync, readdirSync, statSync } = await import("node:fs");
   const { join } = await import("node:path");
-  const root = new URL("../src/", import.meta.url).pathname;
+  const { fileURLToPath } = await import("node:url");
+  const root = fileURLToPath(new URL("../src/", import.meta.url));
   const offenders = [];
   const walk = (dir) => {
     for (const name of readdirSync(dir)) {
