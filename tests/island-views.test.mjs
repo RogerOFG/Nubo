@@ -48,22 +48,55 @@ test("an answer ignores the click that was already on its way, on every question
   State.pendingApproval = null;
 });
 
-test("the permission card announces no keys, and decides only the request it shows", (t) => {
+test("the permission card shows its keys, and decides only the request it shows", (t) => {
   const wait = clock(t);
   const ask = (requestId) => ({ requestId, sessionId: "s", pillId: "p", tool: "Bash", command: `Bash · ${requestId}` });
   State.pendingApproval = ask("r1");
   const did = [];
   const view = buildApproval({ decide: (d) => did.push(d), foldApproval() {} });
   view.sync();
-  assert.ok(button(view, "Allow") && button(view, "Deny"));
+  assert.ok(button(view, "AllowY") && button(view, "DenyN"));
+  assert.equal(button(view, "AllowY").getAttribute("aria-keyshortcuts"), "Y");
   wait(700);
   State.pendingApproval = ask("r2"); // not drawn yet
-  press(button(view, "Allow"));
+  press(button(view, "AllowY"));
+  view.command("allow");
   assert.deepEqual(did, []);
   view.sync();
   wait(700);
-  press(button(view, "Allow"));
+  press(button(view, "AllowY"));
   assert.deepEqual(did, ["allow"]);
+  State.pendingApproval = null;
+});
+
+test("Y and N answer a permission card only after the same pause as a click", (t) => {
+  const wait = clock(t);
+  State.pendingApproval = { requestId: "k1", sessionId: "s", pillId: "p", tool: "Bash", command: "Bash · npm test" };
+  const did = [];
+  const view = buildApproval({ decide: (d) => did.push(d), foldApproval() {} });
+  view.sync();
+  view.command("allow"); // pressed as the card popped up
+  view.command("deny");
+  wait(300);
+  view.command("allow");
+  assert.deepEqual(did, []);
+  wait(300);
+  view.command("deny");
+  assert.deepEqual(did, ["deny"]);
+  // A command cut short has no Allow: its key does nothing either.
+  State.pendingApproval = { requestId: "k2", sessionId: "s", pillId: "p", tool: "Bash", command: "npm …", commandCut: true };
+  view.sync();
+  wait(700);
+  view.command("allow");
+  assert.deepEqual(did, ["deny"]);
+  view.command("deny");
+  assert.deepEqual(did, ["deny", "deny"]);
+  // In Spanish the card says S for Sí.
+  setLanguage("es");
+  State.pendingApproval = { requestId: "k3", sessionId: "s", pillId: "p", tool: "Bash", command: "Bash · ls" };
+  view.sync();
+  assert.ok(button(view, "PermitirS") && button(view, "DenegarN"));
+  setLanguage("en");
   State.pendingApproval = null;
 });
 

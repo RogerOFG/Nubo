@@ -4,20 +4,25 @@
 //! Named pipes live in a machine-wide namespace, so `\\.\pipe\nubo-<name>` can
 //! be created by *any* account that gets there first. Two defences, both cheap:
 //! the pipe name carries our SID, and once connected we check the server process
-//! really belongs to us before sending anything.
+//! really belongs to us, at an integrity level no lower than ours (peer.rs),
+//! before sending anything.
 
 use std::time::{Duration, Instant};
 
 use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, LocalFree, HLOCAL};
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+use windows::Win32::Security::{
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, IsValidSid, TokenIntegrityLevel, TokenUser,
+    TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER,
+};
 use windows::Win32::Storage::FileSystem::{SECURITY_ANONYMOUS, SECURITY_SQOS_PRESENT};
 use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
+use crate::peer::{server_trusted, Peer};
 use crate::CONNECT_TIMEOUT;
 
 /// Capture the console from the short-lived relay, never from Nubo's GUI
@@ -79,8 +84,8 @@ pub fn connect() -> Option<std::fs::File> {
         {
             Ok(file) => {
                 let handle = HANDLE(file.as_raw_handle());
-                // Somebody else's server on our pipe name gets nothing from us.
-                return pipe_server_is_same_user(handle).then_some(file);
+                // Somebody else's server on our pipe name, or a lower-integrity one, gets nothing from us.
+                return pipe_server_is_trusted(handle).then_some(file);
             }
             Err(err) => {
                 if err.raw_os_error() != Some(ERROR_PIPE_BUSY) || Instant::now() >= deadline {
@@ -97,14 +102,17 @@ pub fn current_user_sid() -> Option<String> {
     unsafe { token_sid(GetCurrentProcess()) }
 }
 
-/// True when the process serving `handle` runs as the same user we do.
+/// True when the process serving `handle` runs as the same user we do, at an
+/// integrity level at least ours (peer.rs has the rule and its tests).
 ///
 /// A failure to answer is treated as "not ours": refusing to talk to a pipe we
 /// cannot vouch for costs one hook event, while trusting it could hand another
-/// account on this machine the contents of every tool call.
-pub fn pipe_server_is_same_user(handle: HANDLE) -> bool {
-    let Some(mine) = current_user_sid() else { return false };
+/// account, or a sandboxed program of ours, the contents of every tool call
+/// and the answer to every permission prompt.
+pub fn pipe_server_is_trusted(handle: HANDLE) -> bool {
     unsafe {
+        let me = GetCurrentProcess();
+        let (my_sid, my_level) = (token_sid(me), token_integrity(me));
         let mut pid = 0u32;
         if GetNamedPipeServerProcessId(handle, &mut pid).is_err() || pid == 0 {
             return false;
@@ -112,20 +120,24 @@ pub fn pipe_server_is_same_user(handle: HANDLE) -> bool {
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
             return false;
         };
-        let theirs = token_sid(process);
+        let (their_sid, their_level) = (token_sid(process), token_integrity(process));
         let _ = CloseHandle(process);
-        theirs.as_deref() == Some(mine.as_str())
+        server_trusted(
+            &Peer { sid: my_sid.as_deref(), integrity: my_level },
+            &Peer { sid: their_sid.as_deref(), integrity: their_level },
+        )
     }
 }
 
-/// The user SID behind a process handle. `process` is borrowed, never closed.
-unsafe fn token_sid(process: HANDLE) -> Option<String> {
+/// One `GetTokenInformation` class of a process's token, in a buffer of the
+/// size it asks for. `process` is borrowed, never closed.
+unsafe fn token_info(process: HANDLE, class: TOKEN_INFORMATION_CLASS) -> Option<Vec<u8>> {
     let mut token = HANDLE::default();
     OpenProcessToken(process, TOKEN_QUERY, &mut token).ok()?;
 
     // First call sizes the buffer, second fills it.
     let mut needed = 0u32;
-    let _ = GetTokenInformation(token, TokenUser, None, 0, &mut needed);
+    let _ = GetTokenInformation(token, class, None, 0, &mut needed);
     if needed == 0 {
         let _ = CloseHandle(token);
         return None;
@@ -133,17 +145,35 @@ unsafe fn token_sid(process: HANDLE) -> Option<String> {
     let mut buf = vec![0u8; needed as usize];
     let ok = GetTokenInformation(
         token,
-        TokenUser,
+        class,
         Some(buf.as_mut_ptr().cast()),
         needed,
         &mut needed,
     )
     .is_ok();
     let _ = CloseHandle(token);
-    if !ok {
+    ok.then_some(buf)
+}
+
+/// The integrity level of a process (`S-1-16-<level>`'s last part, see peer.rs).
+/// `process` is borrowed, never closed.
+unsafe fn token_integrity(process: HANDLE) -> Option<u32> {
+    let buf = token_info(process, TokenIntegrityLevel)?;
+    let label = &*(buf.as_ptr() as *const TOKEN_MANDATORY_LABEL);
+    let sid = label.Label.Sid;
+    if sid.0.is_null() || !IsValidSid(sid).as_bool() {
         return None;
     }
+    let count = *GetSidSubAuthorityCount(sid);
+    if count == 0 {
+        return None;
+    }
+    Some(*GetSidSubAuthority(sid, u32::from(count) - 1))
+}
 
+/// The user SID behind a process handle. `process` is borrowed, never closed.
+unsafe fn token_sid(process: HANDLE) -> Option<String> {
+    let buf = token_info(process, TokenUser)?;
     let user = &*(buf.as_ptr() as *const TOKEN_USER);
     let mut text = PWSTR::null();
     ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;

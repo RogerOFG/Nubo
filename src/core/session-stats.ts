@@ -1,14 +1,17 @@
-// What each Claude Code session has cost, with which model and how full its
-// context is: numbers Claude Code hands its status line, which Nubo's relay
+// What each Claude Code session has cost, with which model, how full its
+// context is and how long it has run: numbers Claude Code hands its status line, which Nubo's relay
 // passes on (hook/src/statusline.rs). Kept in memory only.
 
 import { t } from "../i18n/i18n";
+import { formatDuration } from "../recap/summary";
 
 export interface SessionStats {
   costUsd?: number;
   model?: string;
   /** 0–100. */
   contextPct?: number;
+  /** How long the session has run, as Claude Code counts it. */
+  durationMs?: number;
 }
 
 /** From here on the context is about to fill up. */
@@ -27,6 +30,8 @@ export function noteSessionStats(id: string | undefined, payload: Record<string,
   if (cost != null) next.costUsd = cost;
   const context = amount(payload.nubo_context_percent);
   if (context != null) next.contextPct = Math.min(100, context);
+  const duration = amount(payload.nubo_duration_ms);
+  if (duration != null) next.durationMs = duration;
   if (typeof payload.nubo_model === "string" && payload.nubo_model.trim()) next.model = payload.nubo_model.trim().slice(0, 60);
   if (Object.keys(next).length === 0) return false;
   const before = sessions.get(id);
@@ -47,6 +52,8 @@ export function statsText(s: SessionStats): string {
     s.costUsd != null ? `$${s.costUsd.toFixed(2)}` : "",
     s.model ?? "",
     s.contextPct != null ? t("context {n}%", { n: Math.round(s.contextPct) }) : "",
+    // Under a minute says nothing yet; then it changes once a minute at most.
+    s.durationMs != null && s.durationMs >= 60_000 ? formatDuration(Math.floor(s.durationMs / 60_000)) : "",
   ].filter(Boolean).join(" · ");
 }
 

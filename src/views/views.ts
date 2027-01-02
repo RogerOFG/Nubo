@@ -21,6 +21,7 @@ import { buildAlarm } from "./alarm";
 import { buildTutorial } from "./tutorial";
 import { buildNotifications } from "./notifications";
 import { Notices } from "../core/notifications";
+import { alertShortcut } from "../island/alert-shortcut";
 import { setLyricsBack } from "../core/lyrics";
 import { renderIntegrationCard, type IntegrationCardHooks } from "./integrations";
 import { highlightRow, listRows, openRow } from "./github";
@@ -31,6 +32,7 @@ import {
 import { buildDiffCard } from "./diff";
 import { lastTextStep } from "../core/diff";
 import { completionText } from "../core/agent-message";
+import { approvalTimeLeft, formatTimeLeft, nextCountdownTick } from "../core/approval-clock";
 import { Bridge } from "../core/bridge";
 import { buildRecap } from "./recap";
 import { buildWardrobe } from "./wardrobe";
@@ -46,6 +48,7 @@ import { buildMailCard } from "./mail";
 import type { Outfit, OutfitSelection } from "../nubo/wardrobe";
 import { language, t, tl, type Msg } from "../i18n/i18n";
 import type { ViewCommand } from "../island/shortcuts";
+import { approvalKeys } from "../core/shortcuts";
 
 export interface ViewActions {
   setPinned(on: boolean): void;
@@ -65,6 +68,8 @@ export interface ViewActions {
   answer(answers: Record<string, string | string[]>): void;
   /** Hands the pending request back to the terminal. */
   answerInTerminal(): void;
+  /** Takes down a card whose time ran out (it already moved to the terminal). */
+  leaveExpired?(): void;
   toggleSound(): void;
   setVolume(v: number): void;
   setAutoClose(seconds: number): void;
@@ -422,6 +427,10 @@ function buildOverview(actions: ViewActions): ViewHost {
         if (atWork > 1) {
           who.append(h("span", { class: "at-work", text: String(atWork), title: t("{n} sessions working", { n: atWork }) }));
         }
+        const helpers = task.state === "working" || task.state === "thinking" ? Sessions.subagentCount(task.id, task.sessionId) : 0;
+        if (helpers > 0) {
+          who.append(h("span", { class: "subagents", text: `+${helpers}`, title: t("{n} subagents working", { n: helpers }) }));
+        }
         if (task.steps.length > 1) {
           who.append(h("span", {
             class: "count",
@@ -623,16 +632,59 @@ function clickGuard() {
 }
 
 /**
+ * "0:25 left" beside who is asking, in the last seconds before the terminal
+ * takes over (core/approval-clock.ts), also on a card the island keeps pinned.
+ * Redraws itself each second while it counts.
+ */
+function countdown() {
+  const el = h("span", { class: "time-left" });
+  let timer: number | undefined;
+  let forRequest: string | null = null;
+  return {
+    el,
+    sync() {
+      const request = State.pendingApproval;
+      const now = performance.now();
+      const left = request && !request.expired ? approvalTimeLeft(request.arrivedAt, now) : null;
+      const text = left == null ? "" : t("{time} left", { time: formatTimeLeft(left) });
+      if (el.textContent !== text) el.textContent = text;
+      el.hidden = left == null;
+      const next = request && !request.expired ? nextCountdownTick(request.arrivedAt, now) : null;
+      if (forRequest === (request?.requestId ?? null) && timer != null && next != null) return;
+      window.clearTimeout(timer);
+      timer = undefined;
+      forRequest = request?.requestId ?? null;
+      if (next != null) timer = window.setTimeout(() => { timer = undefined; State.notify(); }, next + 20);
+    },
+  };
+}
+
+/**
  * The ⌃ in the corner of a waiting card: folds the island to its compact size
  * and leaves the request waiting — nothing is answered (Mac #290). Opening the
  * island again brings the card back.
  */
 function foldButton(actions: ViewActions): HTMLElement {
-  return h(
+  const button = h(
     "button",
-    { class: "icon-btn fold", title: tl("Later — keep it waiting"), onclick: () => actions.foldApproval() },
+    { class: "icon-btn", title: tl("Later — keep it waiting"), onclick: () => actions.foldApproval() },
     svg(ICONS.chevronUp, 8, { stroke: 2.4 }),
   );
+  // Beside it, the user's own key for coming back (goToAlert), when it works.
+  const keys = h("span", { class: "fold-keys" });
+  return h("div", { class: "fold" }, keys, button);
+}
+
+/** Puts the key that brings the card back on the fold corner, or takes it off. */
+function syncFoldKeys(fold: HTMLElement) {
+  const keys = alertShortcut();
+  const label = fold.querySelector(".fold-keys") as HTMLElement;
+  const button = fold.querySelector(".icon-btn") as HTMLElement;
+  const text = keys ? t("Back with {keys}", { keys }) : "";
+  if (label.textContent !== text) label.textContent = text;
+  label.hidden = !keys;
+  const title = keys ? `${t("Later — keep it waiting")} · ${t("{keys} brings the card back", { keys })}` : t("Later — keep it waiting");
+  if (button.title !== title) button.title = title;
 }
 
 export function buildApproval(actions: ViewActions): ViewHost {
@@ -640,39 +692,68 @@ export function buildApproval(actions: ViewActions): ViewHost {
   // Focusable, so a long command can be scrolled from the keyboard too.
   const code = h("div", { class: "code command", tabindex: "0" });
   const row = h("div", { class: "actions" });
+  const fold = foldButton(actions);
   const el = h("div", { class: "view" },
-    card("amber", stack(116, 16, who, code, row), foldButton(actions)));
+    card("amber", stack(116, 16, who, code, row), fold));
   let rowKey = "";
   const guard = clickGuard();
   let shownFor: string | null = null;
   // The next request can take over between two frames: the text on the card must
   // be that of the request being answered.
   const acceptingClicks = () => guard.accepts() && (State.pendingApproval?.requestId ?? null) === shownFor;
-  // No keyboard shortcut for these: a stray key must never grant a permission.
+  // Y and N (island/shortcuts.ts) come through `command` and wait like a click:
+  // a key pressed as the card pops up must never grant a permission.
   const guarded = (d: "allow" | "deny") => () => {
     if (!acceptingClicks()) return;
     actions.decide(d);
+  };
+  /** The letter that answers from the keyboard, shown on its button. */
+  const keyed = (button: HTMLElement, key: string) => {
+    button.setAttribute("aria-keyshortcuts", key);
+    button.append(h("kbd", { class: "btn-key", text: key, "aria-hidden": "true" }));
+    return button;
   };
   const inTerminal = () => {
     if (!acceptingClicks()) return;
     actions.answerInTerminal();
   };
+  const clock = countdown();
   return {
     el,
     sync() {
       shownFor = State.pendingApproval?.requestId ?? null;
       guard.shows(shownFor);
       clear(who);
-      who.append(agentWho(State.focusTask, t("needs permission")));
+      const expired = State.pendingApproval?.expired === true;
+      clock.sync();
+      const asking = agentWho(State.focusTask, expired ? t("is waiting in the terminal") : t("needs permission"));
+      if (!expired) asking.append(clock.el);
+      who.append(asking);
       // The whole point of approving here rather than in the terminal: this line
       // is the command, the file path or the URL being authorised, not just the
       // name of the tool asking.
       const command = State.pendingApproval?.command || State.pendingApproval?.tool || "…";
       if (shownFor) announce(`approval/${shownFor}`, `${whoIs(t("needs permission"))}: ${spoken(command)}`);
+      syncFoldKeys(fold);
       if (code.textContent !== command) {
         code.textContent = command;
         code.title = command;
         code.scrollTop = 0;
+      }
+      // Its time ran out: the terminal asks now. The way there, and why, in
+      // place of the buttons that could no longer answer.
+      if (expired) {
+        if (rowKey === "expired") return;
+        rowKey = "expired";
+        clear(row);
+        row.append(
+          btn(openSessionLabel(State.focusTask), "primary", () => {
+            actions.openTerminal();
+            actions.leaveExpired?.();
+          }),
+          h("div", { class: "sub", text: tl("Moved to the terminal.") }),
+        );
+        return;
       }
       // Two buttons, built once per kind of card. Rebuilding them between a
       // mouse-down and a mouse-up would swallow the click. "Always" is gone until
@@ -681,24 +762,30 @@ export function buildApproval(actions: ViewActions): ViewHost {
       // where its "Always allow" lives (as on the Mac).
       const agy = State.pendingApproval?.pillId === "agent_antigravity";
       const cut = State.pendingApproval?.commandCut === true;
-      const key = cut ? "cut" : agy ? "agy" : "built";
+      const keys = approvalKeys(language());
+      const key = `${cut ? "cut" : agy ? "agy" : "built"}/${keys.allow}${keys.deny}`;
       if (rowKey === key) return;
       rowKey = key;
       clear(row);
       // The end of this one never reached the island: no Allow for text nobody can read.
       if (cut) {
         row.append(
-          btn(tl("Deny"), "secondary", guarded("deny")),
+          keyed(btn(tl("Deny"), "secondary", guarded("deny")), keys.deny),
           btn(tl("Reply in terminal"), "primary", inTerminal),
           h("div", { class: "sub", text: tl("Too long to show in full here.") }),
         );
         return;
       }
       row.append(
-        btn(tl("Deny"), "secondary", guarded("deny")),
-        btn(tl("Allow"), "primary", guarded("allow")),
+        keyed(btn(tl("Deny"), "secondary", guarded("deny")), keys.deny),
+        keyed(btn(tl("Allow"), "primary", guarded("allow")), keys.allow),
       );
       if (agy) row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
+    },
+    command(command) {
+      // Only what a button on the card offers: no Allow for a command cut short.
+      if (command === "deny") guarded("deny")();
+      else if (command === "allow" && State.pendingApproval?.commandCut !== true) guarded("allow")();
     },
   };
 }
@@ -710,6 +797,7 @@ export function buildQuestion(actions: ViewActions): ViewHost {
   const title = h("div", { class: "title question-text" });
   const row = h("div", { class: "actions options" });
   const fold = foldButton(actions);
+  const clock = countdown();
   const el = h("div", { class: "view" }, card("cyan", stack(116, 16, who, title, row), fold));
 
   // Where we are in the request on screen: which question, what is answered so
@@ -744,9 +832,11 @@ export function buildQuestion(actions: ViewActions): ViewHost {
       clear(who);
       // Only a request that is waiting can be folded away and come back.
       fold.style.display = State.pendingApproval ? "" : "none";
+      if (State.pendingApproval) syncFoldKeys(fold);
 
       // A question that arrived as a notification has nothing to pick from.
       if (!questions) {
+        clock.sync();
         who.append(agentWho(State.focusTask, t("is asking a question")));
         const task = State.focusTask;
         if (task?.inputQuestion) {
@@ -784,7 +874,10 @@ export function buildQuestion(actions: ViewActions): ViewHost {
       const asking = questions.length > 1
         ? t("is asking ({index} of {total})", { index: index + 1, total: questions.length })
         : t("is asking");
-      who.append(agentWho(State.focusTask, asking));
+      clock.sync();
+      const askingRow = agentWho(State.focusTask, asking);
+      askingRow.append(clock.el);
+      who.append(askingRow);
       title.textContent = q.question;
       title.title = q.question;
       announce(`question/${requestId}/${index}`,

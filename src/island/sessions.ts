@@ -19,6 +19,8 @@ export interface AgentSession {
   step: string | null;
   /** Tool calls that have started and not come back. */
   tools: Set<string>;
+  /** Subagents started in this turn and not stopped yet (Claude Code's own helpers never count). */
+  subagents: number;
   timer?: number;
 }
 
@@ -33,8 +35,11 @@ const MAX_TOOLS = 32;
 const sessions = new Map<string, AgentSession>();
 const keyOf = (agent: string, id: string) => `${agent}/${id}`;
 
-/** Told when an open turn has been silent for too long. The session is already closed. */
-let onQuiet: (session: AgentSession) => void = () => {};
+/**
+ * Told when an open turn has been silent for too long. The session is already
+ * closed; `hadTools` says whether a tool was still running (the long wait).
+ */
+let onQuiet: (session: AgentSession, hadTools: boolean) => void = () => {};
 
 function disarm(s: AgentSession) {
   if (s.timer != null) window.clearTimeout(s.timer);
@@ -44,18 +49,20 @@ function disarm(s: AgentSession) {
 function arm(s: AgentSession) {
   disarm(s);
   if (!s.busy) return;
+  const hadTools = s.tools.size > 0;
   s.timer = window.setTimeout(() => {
     s.timer = undefined;
     s.busy = false;
     s.tools.clear();
-    onQuiet(s);
-  }, s.tools.size > 0 ? QUIET_TOOL_MS : QUIET_MS);
+    s.subagents = 0;
+    onQuiet(s, hadTools);
+  }, hadTools ? QUIET_TOOL_MS : QUIET_MS);
   // The tests run this in Node: the timer must not keep them alive.
   (s.timer as unknown as { unref?: () => void }).unref?.();
 }
 
 export const Sessions = {
-  onQuiet(handler: (session: AgentSession) => void) {
+  onQuiet(handler: (session: AgentSession, hadTools: boolean) => void) {
     onQuiet = handler;
   },
 
@@ -67,7 +74,7 @@ export const Sessions = {
   seen(agent: string, id: string, name: string, cwd: string): AgentSession {
     const key = keyOf(agent, id);
     const s = sessions.get(key) ??
-      { agent, id, busy: false, state: "working" as const, name, cwd, step: null, tools: new Set<string>() };
+      { agent, id, busy: false, state: "working" as const, name, cwd, step: null, tools: new Set<string>(), subagents: 0 };
     if (cwd) {
       s.name = name;
       s.cwd = cwd;
@@ -85,7 +92,10 @@ export const Sessions = {
 
   /** The session is at work. A new prompt forgets the tools of the turn before. */
   work(s: AgentSession, state: AgentSession["state"]) {
-    if (state === "thinking" || !s.busy) s.tools.clear();
+    if (state === "thinking" || !s.busy) {
+      s.tools.clear();
+      s.subagents = 0;
+    }
     s.busy = true;
     s.state = state;
     arm(s);
@@ -100,6 +110,20 @@ export const Sessions = {
   toolEnded(s: AgentSession, tool: string) {
     s.tools.delete(tool);
     arm(s);
+  },
+
+  subagentStarted(s: AgentSession) {
+    s.subagents = Math.min(s.subagents + 1, MAX_TOOLS);
+  },
+
+  /** A real subagent is done; a stop without its start (after a restart) is not below zero. */
+  subagentEnded(s: AgentSession) {
+    s.subagents = Math.max(0, s.subagents - 1);
+  },
+
+  /** Subagents at work in the session, 0 when it is not known. */
+  subagentCount(agent: string, id: string | null | undefined): number {
+    return id ? sessions.get(keyOf(agent, id))?.subagents ?? 0 : 0;
   },
 
   /** The turn is over. Its unfinished tools are kept, to know a late result by. */

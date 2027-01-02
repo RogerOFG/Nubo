@@ -3,11 +3,12 @@
 // Claude to answer from. Port of the Mac's VoiceTools pills and service_info.
 
 import { invoke } from "@tauri-apps/api/core";
-import { Bridge, IS_TAURI, onEvent } from "../core/bridge";
+import { IS_TAURI, onEvent } from "../core/bridge";
 import { MAX_DECLARED, availablePills, chooseMainPill, pillDefinition, sanitizeDeclared, toggleDeclared } from "../core/pills";
 import { Spotify } from "../core/spotify";
 import { State } from "../core/state";
 import { serviceCards } from "./phone-services";
+import { saveSettings } from "../core/settings-save";
 
 interface Ask {
   id: number;
@@ -84,7 +85,7 @@ function pills(input: Ask["input"]): string {
     const previousMain = State.mainPillId;
     State.loadIntegrationTasks();
     if (State.mainPillId !== previousMain) State.setFocus(State.mainPillId);
-    void Bridge.saveSettings(State.settings);
+    void saveSettings();
   }
   return JSON.stringify({ done, failed, now: JSON.parse(describe()) });
 }

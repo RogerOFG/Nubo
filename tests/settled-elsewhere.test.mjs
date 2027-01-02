@@ -73,7 +73,7 @@ test("the very tool call running means it was allowed in the terminal", () => {
   hook({ hook_event_name: "PostToolUse", session_id: "s1", cwd: "C:\\p\\proj", tool_name: "Bash", tool_input: { command: "npm test" } });
   assert.equal(State.pendingApproval, null);
   // The relay may still be waiting: it is released.
-  assert.deepEqual(sent("approval_decline"), [{ requestId: "r1" }]);
+  assert.deepEqual(sent("approval_decline"), [{ requestId: "r1", reason: "settled" }]);
 });
 
 test("another call's result (a subagent alongside) or another session's never counts", () => {
@@ -93,7 +93,7 @@ test("a resolved Copilot approval is removed from the queue by its tool call ID"
   ask("still-pending", { ...copilot, tool_use_id: "call-2" });
   hook({ ...copilot, hook_event_name: "PostToolUse", session_id: "s1", tool_name: "Bash", tool_input: { command: "npm test" } });
   assert.deepEqual(State.approvalQueue.map((x) => x.requestId), ["still-pending"]);
-  assert.deepEqual(sent("approval_decline"), [{ requestId: "resolved" }]);
+  assert.deepEqual(sent("approval_decline"), [{ requestId: "resolved", reason: "settled" }]);
   emit("approval-expired", "visible");
   assert.equal(State.pendingApproval?.requestId, "still-pending");
 });

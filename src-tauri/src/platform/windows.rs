@@ -486,12 +486,13 @@ pub fn disable_island_frame(win: &WebviewWindow) {
         )
     };
     match result {
-        Ok(()) => crate::log::line("island: native non-client rendering disabled"),
-        Err(err) => crate::log::line(format!("island: native non-client policy unavailable: {err}")),
+        Ok(()) => crate::log::event("island", crate::log::Level::Ok, "nc_rendering_off", &[]),
+        // Nubo draws without it: not a failure.
+        Err(err) => crate::log::event("island", crate::log::Level::Warn, "nc_rendering_unavailable", &[("err", &err)]),
     }
     unsafe {
         if !SetWindowSubclass(hwnd, Some(island_frame_proc), 1, 0).as_bool() {
-            crate::log::line("island: could not install native frame handler");
+            crate::log::event("island", crate::log::Level::Error, "frame_handler_failed", &[]);
         }
         let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
         let bare = island_frame_style(style);
@@ -518,8 +519,9 @@ pub fn disable_island_frame(win: &WebviewWindow) {
         )
     };
     match result {
-        Ok(()) => crate::log::line("island: native window border suppressed"),
-        Err(err) => crate::log::line(format!("island: native border option unavailable: {err}")),
+        Ok(()) => crate::log::event("island", crate::log::Level::Ok, "border_suppressed", &[]),
+        // Older Windows has no border colour: nothing to suppress.
+        Err(err) => crate::log::event("island", crate::log::Level::Warn, "border_unavailable", &[("err", &err)]),
     }
 }
 
@@ -945,12 +947,55 @@ fn recover_session_owners(session: &str) -> Option<(Vec<u32>, bool)> {
     None
 }
 
+/// Whether the session's own Claude Code process still runs: its session file
+/// names a claude.exe or node.exe of the user's, started when the file says.
+pub fn session_process_alive(session: &str) -> bool {
+    if !session_window::valid_session(session) { return false; }
+    let dir = super::home_dir().join(".claude").join("sessions");
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
+    let procs = process_table();
+    entries.take(256).flatten().any(|entry| {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") { return false; }
+        if !entry.metadata().is_ok_and(|meta| meta.is_file() && meta.len() <= 65536) { return false; }
+        let Ok(raw) = std::fs::read_to_string(path) else { return false };
+        let Some((pid, started)) = session_window::session_process(&raw, session) else { return false };
+        procs.get(&pid).is_some_and(|proc| ["claude.exe", "node.exe"].contains(&proc.exe.to_ascii_lowercase().as_str()))
+            && process_creation_time(pid) == Some(started) && same_user_process(pid)
+    })
+}
+
 pub fn recover_session_window(session: &str, folder: &str) -> bool {
     let Some((owners, warp)) = recover_session_owners(session) else { return false };
     let opened = if warp { focus_warp_window(&owners, folder, "", true) }
         else { focus_session_window(&owners, folder) };
     if opened { session_window::remember(session, owners, warp); }
     opened
+}
+
+/// A process's creation time, when it is alive and the user's: what tells the
+/// same process from a newer one with its PID (session_window.rs keeps the
+/// sessions' windows across restarts with it).
+pub fn process_identity(pid: u32) -> Option<u64> {
+    if !same_user_process(pid) { return None; }
+    process_creation_time(pid)
+}
+
+/// The window still exists and still belongs to `pid`.
+pub fn window_alive(hwnd: isize, pid: u32) -> bool {
+    let hwnd = HWND(hwnd as *mut _);
+    let mut actual = 0;
+    unsafe {
+        if !IsWindow(Some(hwnd)).as_bool() { return false; }
+        GetWindowThreadProcessId(hwnd, Some(&mut actual));
+    }
+    actual == pid
+}
+
+/// The kind of terminal the first of `pids` still running is, for the log; "gone" when none is.
+pub fn terminal_of(pids: &[u32]) -> &'static str {
+    let procs = process_table();
+    pids.iter().find_map(|pid| procs.get(pid)).map_or("gone", |proc| session_window::terminal_kind(&proc.exe))
 }
 
 fn same_user_process(pid: u32) -> bool {
@@ -1487,7 +1532,7 @@ pub fn repair_island_order(win: &WebviewWindow) {
             )
             .is_ok()
             {
-                crate::log::line("island: requested stacking order repair");
+                crate::log::event("island", crate::log::Level::Ok, "stacking_repair", &[]);
             }
             break;
         }

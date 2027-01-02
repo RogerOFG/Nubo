@@ -3,7 +3,7 @@
 // src/island/spotify.ts and the views in src/views/spotify.ts. The MPRIS side —
 // metadata, position, the bus itself — is tested in src-tauri/src/spotify.rs.
 
-import { beforeEach, test } from "node:test";
+import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { emit, sent } from "./tauri.mjs";
 import { installFakeDom } from "./fakedom.mjs";
@@ -15,6 +15,7 @@ import { BotEngine, danceTransform, stepDanceLevel } from "../src/nubo/engine.ts
 import { registerSpotifyHandlers } from "../src/island/spotify.ts";
 import { buildSpotifyCard, buildSpotifyPill } from "../src/views/spotify.ts";
 import { Bridge } from "../src/core/bridge.ts";
+import { CompactLyricLabel, EQ_DECAY, EQ_READ_MS } from "../src/island/compact-lyric-label.ts";
 import { currentLyricCredits, currentLyricWindow, setLyricsView, syncLyrics } from "../src/core/lyrics.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
 import { lookup, setLanguage } from "../src/i18n/i18n.ts";
@@ -439,4 +440,34 @@ test("the pill shows play/pause and next on hover, only with a track", () => {
   assert.equal(Spotify.state.playing, false);
   pill.el.fire("mouseleave");
   assert.ok(!pill.el.classList.contains("controls"));
+});
+
+// ── Sound bars ────────────────────────────────────────────────────────────────
+
+test("the sound bars read Spotify's level about five times a second, and fall away as fast as before", async () => {
+  const level = Bridge.spotifyLevel;
+  let reads = 0;
+  Bridge.spotifyLevel = async () => { reads++; return 0.5; };
+  mock.timers.enable({ apis: ["setInterval"] });
+  try {
+    const span = document.createElement("span");
+    span.isConnected = true;
+    const label = new CompactLyricLabel();
+    label.setLabel(span, "♪");
+    for (let ms = 0; ms < 2000; ms += 50) {
+      mock.timers.tick(50);
+      await new Promise(setImmediate);
+    }
+    assert.equal(reads, 2000 / EQ_READ_MS);
+    assert.ok(span.children[2].style.transform.startsWith("scaleY("), "the bars follow the level");
+    label.setLabel(span, "A line");
+    mock.timers.tick(1000);
+    await new Promise(setImmediate);
+    assert.equal(reads, 2000 / EQ_READ_MS, "a line stops the reads");
+    // The same fall per second as 0.78 every 90 ms.
+    assert.ok(Math.abs(Math.pow(EQ_DECAY, 1000 / EQ_READ_MS) - Math.pow(0.78, 1000 / 90)) < 1e-9);
+  } finally {
+    mock.timers.reset();
+    Bridge.spotifyLevel = level;
+  }
 });

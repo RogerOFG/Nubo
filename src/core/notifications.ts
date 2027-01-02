@@ -17,14 +17,15 @@ export interface Notice {
   view?: IslandViewName;
   pill?: string;
   request?: string;
-  target?: "alarm" | "tasks" | "update" | "recap" | "whatsNew" | "approval";
+  /** "terminal": the request moved there; opening it opens the session's terminal. */
+  target?: "alarm" | "tasks" | "update" | "recap" | "whatsNew" | "approval" | "terminal";
 }
 
 const KEY = "nubo.notifications.v1";
 const LIMIT = 200;
 const RETENTION = 30 * 86400_000;
 const KINDS = new Set(["agents", "reminders", "updates", "integrations", "nubo"]);
-const TARGETS = new Set(["alarm", "tasks", "update", "recap", "whatsNew", "approval"]);
+const TARGETS = new Set(["alarm", "tasks", "update", "recap", "whatsNew", "approval", "terminal"]);
 const VIEWS = new Set(["alarm", "overview", "finished", "error", "question", "approval", "note", "tasks", "recap", "update", "whatsNew"]);
 
 function read(): Notice[] {
@@ -105,6 +106,8 @@ export const Notices = {
   get items(): readonly Notice[] { return items; },
   get revision() { return revision; },
   get unread() { return items.filter((item) => !item.read && !presented.has(item.id)).length; },
+  /** What the agents said that nobody has seen yet: the closed and compact island count it. */
+  get unreadAgents() { return items.filter((item) => item.kind === "agents" && !item.read && !presented.has(item.id)).length; },
   isUnread(item: Notice) { return !item.read && !presented.has(item.id); },
   present(view: IslandViewName, pill?: string | null, request?: string, noticeId?: string) {
     const item = noticeId ? items.find((entry) => entry.id === noticeId) : forView(view, pill, request);

@@ -32,6 +32,14 @@ const hook = (payload) => emit("hook", payload);
 const task = (id = CLAUDE) => State.tasks.find((t) => t.id === id);
 const seconds = (n) => mock.timers.tick(n * 1000);
 
+
+/** The request on the card, without the moment it arrived (which the clock decides). */
+function card() {
+  const { arrivedAt, ...rest } = State.pendingApproval ?? {};
+  assert.equal(typeof arrivedAt, "number");
+  return rest;
+}
+
 test("a completion in the foreground uses a compact hint and preserves its history",async context=>{
   context.mock.method(Bridge,"completionInForeground",async()=>true);
   island.showCompactCompletion=(id,text,notice)=>asked.push(`compact:${text}`);
@@ -39,6 +47,19 @@ test("a completion in the foreground uses a compact hint and preserves its histo
   await new Promise(setImmediate);
   assert.deepEqual(asked,["compact:Ready here"]);
   assert.ok(Notices.items.some(item=>item.detail==="Ready here"));
+});
+test("an end seen in the terminal already in front makes no chime; one behind it does",async context=>{
+  const sounds=context.mock.method(Sound,"play",()=>{});
+  let front=true;
+  context.mock.method(Bridge,"completionInForeground",async()=>front);
+  island.showCompactCompletion=()=>{};
+  hook({hook_event_name:"Stop",session_id:"chime-front",message:"Seen there"});
+  await new Promise(setImmediate);
+  assert.equal(sounds.mock.calls.filter(c=>c.arguments[0]==="finish").length,0);
+  front=false;
+  hook({hook_event_name:"Stop",session_id:"chime-behind",message:"Not seen"});
+  await new Promise(setImmediate);
+  assert.equal(sounds.mock.calls.filter(c=>c.arguments[0]==="finish").length,1);
 });
 test("a failed foreground lookup retains the normal completion alert",async context=>{
   context.mock.method(Bridge,"completionInForeground",async()=>{throw Error("unavailable")});
@@ -117,7 +138,7 @@ test("a completion into an already open island stays pending until missed or ack
 test("a paused island hands a permission request straight back to the terminal", () => {
   State.paused = true;
   hook({ hook_event_name: "PermissionRequest", request_id: "r1", tool_name: "Bash" });
-  assert.deepEqual(sent("approval_decline"), [{ requestId: "r1" }]);
+  assert.deepEqual(sent("approval_decline"), [{ requestId: "r1", reason: "paused" }]);
   assert.deepEqual(sent("approval_ack"), []);
   assert.equal(State.pendingApproval, null);
   assert.equal(task().state, "idle");
@@ -428,7 +449,7 @@ test("an agent's permission request is declined, never shown as Claude Code's", 
   for (const agent of ["gemini", "antigravity", "cursor", "amp", "hermes", "my-tool"]) {
     calls.length = 0;
     hook({ hook_event_name: "PermissionRequest", request_id: "r1", nubo_agent: agent, tool_name: "Bash" });
-    assert.deepEqual(sent("approval_decline"), [{ requestId: "r1" }], agent);
+    assert.deepEqual(sent("approval_decline"), [{ requestId: "r1", reason: "unsupported" }], agent);
     assert.deepEqual(sent("approval_ack"), [], agent);
     assert.equal(State.pendingApproval, null, agent);
   }
@@ -444,7 +465,7 @@ test("an Antigravity command Nubo puts on the card waits there on its own pill",
   hook({ ...payload, hook_event_name: "PreToolUse" });
   assert.equal(State.pendingApproval, null);
   hook({ ...payload, hook_event_name: "PermissionRequest", request_id: "a1" });
-  assert.deepEqual(State.pendingApproval, {
+  assert.deepEqual(card(), {
     requestId: "a1", sessionId: "s1", pillId: "agent_antigravity", tool: "run_command",
     command: "run_command · npm install",
   });
@@ -464,7 +485,7 @@ test("a legacy Codex permission request releases the relay without an alert or s
     hook_event_name: "PermissionRequest", request_id: "old-codex-request", session_id: "s1",
     nubo_agent: "codex", tool_name: "Bash", tool_input: { command: "npm test" },
   });
-  assert.deepEqual(sent("approval_decline"), [{ requestId: "old-codex-request" }]);
+  assert.deepEqual(sent("approval_decline"), [{ requestId: "old-codex-request", reason: "unsupported" }]);
   assert.deepEqual(sent("approval_ack"), []);
   assert.equal(State.pendingApproval, null);
   assert.equal(State.focusId, CLAUDE);
@@ -483,7 +504,7 @@ test("Copilot CLI, Muse Code and OpenCode get the card on their own pill", () =>
       nubo_agent: agent, tool_name: "Bash", tool_input: { command: "npm publish" },
     });
     const id = `agent_${agent}`;
-    assert.deepEqual(State.pendingApproval, {
+    assert.deepEqual(card(), {
       requestId: `r-${agent}`, sessionId: "s1", pillId: id, tool: "Bash", command: "Bash · npm publish",
     });
     assert.deepEqual(sent("approval_ack"), [{ requestId: `r-${agent}` }]);
@@ -544,7 +565,7 @@ test("the end of the turn takes a waiting card down and releases the relay", () 
     hook({ hook_event_name: end, session_id: "s1", nubo_agent: "copilot" });
     if (end === "Stop") seconds(2);
     assert.equal(State.pendingApproval, null, end);
-    assert.deepEqual(sent("approval_decline"), [{ requestId: "r1" }], end);
+    assert.deepEqual(sent("approval_decline"), [{ requestId: "r1", reason: "settled" }], end);
     mock.timers.runAll();
   }
 });
@@ -692,7 +713,7 @@ test("a background session and a legacy permission event cannot cancel a Codex r
   assert.deepEqual(asked, ["alert:finished"]);
   await new Promise(setImmediate);
 
-  assert.deepEqual(sent("approval_decline"), [{ requestId: "late-permission" }]);
+  assert.deepEqual(sent("approval_decline"), [{ requestId: "late-permission", reason: "unsupported" }]);
   await new Promise(setImmediate);
 
   assert.equal(task("agent_codex").sessionId, "s1");
@@ -863,7 +884,7 @@ const ask = (request_id, extra = {}) =>
 
 test("a permission request puts the card up, says exactly what it authorises, and acknowledges", () => {
   ask("r1");
-  assert.deepEqual(State.pendingApproval, {
+  assert.deepEqual(card(), {
     requestId: "r1",
     sessionId: "s1",
     pillId: CLAUDE,
@@ -978,7 +999,7 @@ test("a second request is queued in line: it waits for the first card to finish 
   ask("r3"); ask("r4"); ask("r5"); ask("r6");
   assert.equal(State.approvalQueue.length, 4); // r2 active + r3..r6 queued = 5 total
   ask("r7");
-  assert.deepEqual(sent("approval_decline"), [{ requestId: "r7" }]);
+  assert.deepEqual(sent("approval_decline"), [{ requestId: "r7", reason: "queue_full" }]);
 });
 
 test("a request waiting in line leaves the card on screen as it is, and sounds once", (context) => {
@@ -1019,7 +1040,7 @@ test("a turn that ends takes its requests out of the line and releases them", ()
   ask("r3", { session_id: "s2", tool_name: "Bash", tool_input: { command: "pwd" } });
   hook({ hook_event_name: "Stop", session_id: "s2" });
   assert.deepEqual(State.approvalQueue, []);
-  assert.deepEqual(sent("approval_decline"), [{ requestId: "r2" }, { requestId: "r3" }]);
+  assert.deepEqual(sent("approval_decline"), [{ requestId: "r2", reason: "settled" }, { requestId: "r3", reason: "settled" }]);
   assert.equal(State.pendingApproval.requestId, "r1");
   // And when the card's own turn ends, nothing of it is left to come up.
   ask("r4", { tool_name: "Bash", tool_input: { command: "ls" } });
@@ -1042,8 +1063,40 @@ test("an expired permission returns to the weekly recap instead of the timed ove
   State.view = "approval";
   asked = [];
   seconds(110);
+  // On screen, it says for a few seconds that it moved to the terminal.
+  assert.equal(State.pendingApproval?.expired, true);
+  assert.deepEqual(asked, []);
+  seconds(8);
   assert.equal(State.pendingApproval, null);
   assert.deepEqual(asked, ["dropPin", "setView:recap"]);
+});
+
+test("a request that runs out of time says it is pending in the terminal, and its pill stays amber", () => {
+  ask("r-late");
+  const before = Notices.items.find((item) => item.key === "request/r-late");
+  assert.equal(before.title, "Permission required");
+  Notices.markRead(before.id);
+  seconds(110);
+  const after = Notices.items.find((item) => item.key === "request/r-late");
+  assert.equal(after.title, "Pending in the terminal");
+  assert.equal(after.target, "terminal");
+  assert.equal(after.pill, CLAUDE);
+  assert.equal(Notices.isUnread(after), true);
+  assert.equal(task().state, "approval");
+  // Answered in the terminal: the agent carries on, and so does its pill.
+  hook({ hook_event_name: "PostToolUse", tool_name: "Write", tool_input: { file_path: "C:\\Users\\me\\proj\\.env" } });
+  assert.equal(task().state, "working");
+});
+
+test("the card that says it moved makes way at once for the next request", () => {
+  State.mode = "expanded";
+  ask("r-old");
+  State.view = "approval";
+  seconds(110);
+  assert.equal(State.pendingApproval?.expired, true);
+  ask("r-new");
+  assert.notEqual(State.pendingApproval?.requestId, "r-old");
+  assert.ok(State.pendingApproval?.requestId === "r-new" || State.approvalQueue.some((x) => x.requestId === "r-new"));
 });
 
 test("an unanswered card is withdrawn after 110 s", () => {
@@ -1055,7 +1108,8 @@ test("an unanswered card is withdrawn after 110 s", () => {
   seconds(1);
   assert.equal(State.pendingApproval, null);
   assert.equal(State.isPinned, false);
-  assert.equal(task().state, "working");
+  // Claude Code asks in the terminal now: the pill stays amber until it carries on.
+  assert.equal(task().state, "approval");
   assert.equal(task().pillBadge, null);
   assert.deepEqual(asked, ["dropPin", "setView:overview"]);
 });
@@ -1221,7 +1275,7 @@ test("a declined permission request leaves the stop timer running", () => {
   // So is a request from an agent that doesn't take approvals.
   ask("r1");
   afterStop(() => hook({ hook_event_name: "PermissionRequest", request_id: "r2", nubo_agent: "gemini", tool_name: "Bash" }));
-  assert.deepEqual(sent("approval_decline"), [{ requestId: "r1" }, { requestId: "r2" }]);
+  assert.deepEqual(sent("approval_decline"), [{ requestId: "r1", reason: "unsupported" }, { requestId: "r2", reason: "unsupported" }]);
   assert.equal(task().state, "idle");
 });
 

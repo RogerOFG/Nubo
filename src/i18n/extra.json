@@ -64,6 +64,51 @@
       "bn": "সময় হয়েছে",
       "ar": "حان الوقت"
     },
+    "Resume in a new terminal": {
+      "es": "Reanudar en una terminal nueva",
+      "fr": "Reprendre dans un nouveau terminal",
+      "de": "In neuem Terminal fortsetzen",
+      "pt-BR": "Retomar em um novo terminal",
+      "ru": "Продолжить в новом терминале",
+      "tr": "Yeni bir terminalde sürdür",
+      "id": "Lanjutkan di terminal baru",
+      "ja": "新しいターミナルで再開",
+      "ko": "새 터미널에서 이어서 하기",
+      "zh-Hans": "在新终端中继续",
+      "hi": "नए टर्मिनल में फिर से शुरू करें",
+      "bn": "নতুন টার্মিনালে আবার চালু করুন",
+      "ar": "الاستئناف في طرفية جديدة"
+    },
+    "This session's terminal is closed. Resume it in a new terminal?": {
+      "es": "La terminal de esta sesión está cerrada. ¿Reanudarla en una terminal nueva?",
+      "fr": "Le terminal de cette session est fermé. La reprendre dans un nouveau terminal ?",
+      "de": "Das Terminal dieser Sitzung ist geschlossen. In einem neuen Terminal fortsetzen?",
+      "pt-BR": "O terminal desta sessão está fechado. Retomá-la em um novo terminal?",
+      "ru": "Терминал этой сессии закрыт. Продолжить её в новом терминале?",
+      "tr": "Bu oturumun terminali kapalı. Yeni bir terminalde sürdürülsün mü?",
+      "id": "Terminal sesi ini sudah ditutup. Lanjutkan di terminal baru?",
+      "ja": "このセッションのターミナルは閉じています。新しいターミナルで再開しますか？",
+      "ko": "이 세션의 터미널이 닫혀 있습니다. 새 터미널에서 이어서 할까요?",
+      "zh-Hans": "此会话的终端已关闭。要在新终端中继续吗？",
+      "hi": "इस सत्र का टर्मिनल बंद है। क्या इसे नए टर्मिनल में फिर से शुरू करें?",
+      "bn": "এই সেশনের টার্মিনাল বন্ধ। নতুন টার্মিনালে আবার চালু করবেন?",
+      "ar": "طرفية هذه الجلسة مغلقة. هل تريد استئنافها في طرفية جديدة؟"
+    },
+    "Couldn't open a terminal in the project's folder.": {
+      "es": "No se pudo abrir una terminal en la carpeta del proyecto.",
+      "fr": "Impossible d’ouvrir un terminal dans le dossier du projet.",
+      "de": "Im Projektordner konnte kein Terminal geöffnet werden.",
+      "pt-BR": "Não foi possível abrir um terminal na pasta do projeto.",
+      "ru": "Не удалось открыть терминал в папке проекта.",
+      "tr": "Proje klasöründe terminal açılamadı.",
+      "id": "Tidak dapat membuka terminal di folder proyek.",
+      "ja": "プロジェクトのフォルダーでターミナルを開けませんでした。",
+      "ko": "프로젝트 폴더에서 터미널을 열 수 없습니다.",
+      "zh-Hans": "无法在项目文件夹中打开终端。",
+      "hi": "प्रोजेक्ट फ़ोल्डर में टर्मिनल नहीं खुल सका।",
+      "bn": "প্রজেক্ট ফোল্ডারে টার্মিনাল খোলা যায়নি।",
+      "ar": "تعذّر فتح طرفية في مجلد المشروع."
+    },
     "Choose the window for this session. Nubo will remember it while it remains open.": {
       "es": "Elige la ventana de esta sesión. Nubo la recordará mientras siga abierta.",
       "fr": "Choisissez la fenêtre de cette session. Nubo la mémorisera tant qu’elle reste ouverte.",
@@ -423,6 +468,66 @@
       "tr": "İzin gerekiyor",
       "ko": "권한 필요",
       "ja": "許可が必要です"
+    },
+    "Pending in the terminal": {
+      "es": "Pendiente en la terminal",
+      "fr": "En attente dans le terminal",
+      "de": "Wartet im Terminal",
+      "pt-BR": "Pendente no terminal",
+      "ru": "Ожидает в терминале",
+      "tr": "Terminalde bekliyor",
+      "id": "Menunggu di terminal",
+      "ja": "ターミナルで待機中",
+      "ko": "터미널에서 대기 중",
+      "zh-Hans": "在终端中等待",
+      "hi": "टर्मिनल में बाकी",
+      "bn": "টার্মিনালে অপেক্ষমাণ",
+      "ar": "بانتظارك في الطرفية"
+    },
+    "{time} left": {
+      "es": "quedan {time}",
+      "fr": "encore {time}",
+      "de": "noch {time}",
+      "pt-BR": "faltam {time}",
+      "ru": "осталось {time}",
+      "tr": "{time} kaldı",
+      "id": "sisa {time}",
+      "ja": "残り {time}",
+      "ko": "{time} 남음",
+      "zh-Hans": "剩余 {time}",
+      "hi": "{time} बाकी",
+      "bn": "{time} বাকি",
+      "ar": "متبقٍ {time}"
+    },
+    "is waiting in the terminal": {
+      "es": "te espera en la terminal",
+      "fr": "vous attend dans le terminal",
+      "de": "wartet im Terminal auf dich",
+      "pt-BR": "espera por você no terminal",
+      "ru": "ждёт вас в терминале",
+      "tr": "terminalde seni bekliyor",
+      "id": "menunggu Anda di terminal",
+      "ja": "ターミナルで待っています",
+      "ko": "터미널에서 기다리는 중",
+      "zh-Hans": "正在终端中等你",
+      "hi": "टर्मिनल में आपका इंतज़ार कर रहा है",
+      "bn": "টার্মিনালে আপনার অপেক্ষায়",
+      "ar": "ينتظرك في الطرفية"
+    },
+    "Moved to the terminal.": {
+      "es": "Pasó a la terminal.",
+      "fr": "Passé au terminal.",
+      "de": "Ins Terminal verschoben.",
+      "pt-BR": "Passou para o terminal.",
+      "ru": "Перешло в терминал.",
+      "tr": "Terminale geçti.",
+      "id": "Pindah ke terminal.",
+      "ja": "ターミナルに移りました。",
+      "ko": "터미널로 넘어갔어요.",
+      "zh-Hans": "已转到终端。",
+      "hi": "टर्मिनल में चला गया।",
+      "bn": "টার্মিনালে চলে গেছে।",
+      "ar": "انتقل إلى الطرفية."
     },
     "New message": {
       "zh-Hans": "新消息",
@@ -2508,6 +2613,36 @@
       "tr": "Daha sonra — beklet",
       "ko": "나중에 — 기다리게 두기",
       "ja": "あとで — 待たせておく"
+    },
+    "Back with {keys}": {
+      "es": "Vuelve con {keys}",
+      "fr": "Revenir avec {keys}",
+      "de": "Zurück mit {keys}",
+      "pt-BR": "Volte com {keys}",
+      "ru": "Вернуться: {keys}",
+      "tr": "Geri dönmek için {keys}",
+      "id": "Kembali dengan {keys}",
+      "ja": "{keys} で戻る",
+      "ko": "{keys}로 돌아오기",
+      "zh-Hans": "按 {keys} 返回",
+      "hi": "{keys} से वापस आएँ",
+      "bn": "{keys} দিয়ে ফিরে আসুন",
+      "ar": "العودة بـ {keys}"
+    },
+    "{keys} brings the card back": {
+      "es": "{keys} vuelve a mostrar la tarjeta",
+      "fr": "{keys} fait revenir la carte",
+      "de": "{keys} holt die Karte zurück",
+      "pt-BR": "{keys} traz o cartão de volta",
+      "ru": "{keys} вернёт карточку",
+      "tr": "{keys} kartı geri getirir",
+      "id": "{keys} memunculkan kartu lagi",
+      "ja": "{keys} でカードを再表示",
+      "ko": "{keys}로 카드를 다시 표시",
+      "zh-Hans": "按 {keys} 重新显示卡片",
+      "hi": "{keys} से कार्ड वापस आता है",
+      "bn": "{keys} চাপলে কার্ডটি ফিরে আসে",
+      "ar": "{keys} يعيد البطاقة"
     },
     "Launch at startup": {
       "zh-Hans": "开机时启动",
@@ -9427,6 +9562,21 @@
       "bn": "বাকিটা কার্ডে আছে।",
       "ar": "البقية على البطاقة."
     },
+    "{n} subagents working": {
+      "es": "{n} subagentes trabajando",
+      "fr": "{n} sous-agents au travail",
+      "de": "{n} Subagenten arbeiten",
+      "pt-BR": "{n} subagentes trabalhando",
+      "ru": "Работает субагентов: {n}",
+      "tr": "{n} alt ajan çalışıyor",
+      "id": "{n} subagen sedang bekerja",
+      "ja": "{n} 件のサブエージェントが作業中",
+      "ko": "하위 에이전트 {n}개 작업 중",
+      "zh-Hans": "{n} 个子代理正在工作",
+      "hi": "{n} सब-एजेंट काम कर रहे हैं",
+      "bn": "{n}টি সাব-এজেন্ট কাজ করছে",
+      "ar": "وكلاء فرعيون قيد العمل: {n}"
+    },
     "{n} sessions working": {
       "es": "{n} sesiones trabajando",
       "fr": "{n} sessions au travail",
@@ -9502,6 +9652,21 @@
       "bn": "আপনার রিমাইন্ডার সংরক্ষণ করা যায়নি: যেটি আগেই বেজেছে, Nubo আবার চালু হলে সেটি আবার বাজতে পারে।",
       "ar": "تعذّر حفظ تذكيراتك: قد يرنّ تذكير سبق أن رنّ مرة أخرى عند إعادة تشغيل Nubo."
     },
+    "Your change could not be saved: it will be lost when Nubo restarts. Try again.": {
+      "es": "No se pudo guardar tu cambio: se perderá al reiniciar Nubo. Inténtalo de nuevo.",
+      "fr": "Votre modification n'a pas pu être enregistrée : elle sera perdue au redémarrage de Nubo. Réessayez.",
+      "de": "Deine Änderung konnte nicht gespeichert werden: Sie geht beim Neustart von Nubo verloren. Versuche es erneut.",
+      "pt-BR": "Não foi possível salvar sua alteração: ela será perdida quando o Nubo reiniciar. Tente de novo.",
+      "ru": "Не удалось сохранить изменение: оно пропадёт после перезапуска Nubo. Попробуйте ещё раз.",
+      "tr": "Değişikliğin kaydedilemedi: Nubo yeniden başlayınca kaybolacak. Tekrar dene.",
+      "id": "Perubahan Anda tidak dapat disimpan: akan hilang saat Nubo dimulai ulang. Coba lagi.",
+      "ja": "変更を保存できませんでした。Nubo を再起動すると失われます。もう一度お試しください。",
+      "ko": "변경 사항을 저장하지 못했습니다. Nubo를 다시 시작하면 사라집니다. 다시 시도하세요.",
+      "zh-Hans": "无法保存你的更改：Nubo 重启后将会丢失。请重试。",
+      "hi": "आपका बदलाव सहेजा नहीं जा सका: Nubo के दोबारा शुरू होने पर यह खो जाएगा। फिर से कोशिश करें।",
+      "bn": "আপনার পরিবর্তন সংরক্ষণ করা যায়নি: Nubo আবার চালু হলে এটি হারিয়ে যাবে। আবার চেষ্টা করুন।",
+      "ar": "تعذّر حفظ تغييرك: سيضيع عند إعادة تشغيل Nubo. حاول مرة أخرى."
+    },
     "Outdated hooks ({n} missing): some of what your sessions do does not reach Nubo. Update them to fix it.": {
       "es": "Hooks desactualizados (faltan: {n}): parte de lo que hacen tus sesiones no llega a Nubo. Actualízalos para arreglarlo.",
       "fr": "Hooks obsolètes (manquants : {n}) : une partie de ce que font vos sessions n'arrive pas à Nubo. Mettez-les à jour pour corriger cela.",
@@ -9546,6 +9711,21 @@
       "hi": "यह रिले इंस्टॉल होने पर, बिना प्लान के भी हर सत्र का कार्ड उसकी लागत, मॉडल और कॉन्टेक्स्ट दिखाता है।",
       "bn": "এই রিলে ইনস্টল থাকলে, প্ল্যান না থাকলেও প্রতিটি সেশনের কার্ডে তার খরচ, মডেল ও কনটেক্সট দেখা যায়।",
       "ar": "مع تثبيت هذا المرحّل، تعرض بطاقة كل جلسة تكلفتها ونموذجها وسياقها أيضًا، حتى من دون خطة."
+    },
+    "Allow or deny the permission on screen": {
+      "es": "Permitir o denegar el permiso en pantalla",
+      "fr": "Autoriser ou refuser la demande affichée",
+      "de": "Angezeigte Berechtigung zulassen oder ablehnen",
+      "pt-BR": "Permitir ou negar a permissão na tela",
+      "ru": "Разрешить или отклонить запрос на экране",
+      "tr": "Ekrandaki izni ver veya reddet",
+      "id": "Izinkan atau tolak izin di layar",
+      "ja": "表示中の許可リクエストを許可または拒否",
+      "ko": "화면의 권한 요청 허용 또는 거부",
+      "zh-Hans": "允许或拒绝屏幕上的权限请求",
+      "hi": "स्क्रीन पर दिख रही अनुमति दें या अस्वीकार करें",
+      "bn": "স্ক্রিনে থাকা অনুমতি দিন বা প্রত্যাখ্যান করুন",
+      "ar": "السماح بالإذن المعروض أو رفضه"
     }
   }
 }

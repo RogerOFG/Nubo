@@ -24,8 +24,9 @@ import { dockAnchor, dockRect, lateralEdge, type DockFrame, type IslandEdge } fr
 import { HOST_OS } from "../core/pills";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
-import { sessionTarget, openSingleSessionChoice, projectWindows } from "../core/session-target";
+import { RESUME_CHOICE, canResume, fallbackChoices, sessionTarget, openSingleSessionChoice, projectWindows } from "../core/session-target";
 import { hasPendingReminders } from "../core/todos";
+import { alertShortcut, firstFoldHint } from "./alert-shortcut";
 import { pendingAlarms } from "../core/alarms";
 import { buildCompactAlarm } from "../views/alarm";
 import { AlarmTimeout, ALARM_TIMEOUT_MS } from "./alarm-timeout";
@@ -46,12 +47,13 @@ import { buildSessionDropList, type SessionDropList } from "../views/session-dro
 import { DROP_TEXT_RIGHT_WITH_LIST, dropTargetAt, dropTargets } from "../core/launch";
 import { alertCloseDelay, alertNeedsResponse, IslandStateMachine } from "./fsm";
 import { refreshHookPills } from "./integrations";
-import { restoreAlertFocus } from "./hooks";
+import { leaveExpiredCard, restoreAlertFocus } from "./hooks";
 import { DesktopLink } from "./desktop";
 import type { ViewCommand } from "./shortcuts";
 import { DRAG_THRESHOLD } from "../nubo/desktop-logic";
 import { Updates } from "./update";
 import { UPDATE_BLUE, showsUpdateHint } from "../whats-new/whats-new";
+import { saveSettings } from "../core/settings-save";
 
 const BOT_OVERHANG = 40;
 const UPDATE_BLUE_RGB = hexToRGB(UPDATE_BLUE);
@@ -94,10 +96,53 @@ export class Island {
   private completionTimer: number | undefined;
   showCompactCompletion(agentId: string, text: string, noticeId: string, snapshot?: NonNullable<typeof State.focusTask>) {
     if (State.pendingApproval || hasPendingReminders() || State.mode === "expanded") return;
-    this.completionChip?.remove();
-    window.clearTimeout(this.completionTimer);
     const task = snapshot ?? State.tasks.find((t) => t.id === agentId);
     State.setFocus(agentId);
+    this.showCompactChip({
+      title: text,
+      color: task && /^#[0-9a-f]{6}$/i.test(task.color) ? task.color : null,
+      content: [
+        h("span", { class: "completion-check" }, svg(ICONS.check, 13, { stroke: 2.6 })),
+        h("span", { class: "completion-dot" }),
+        h("strong", { text: task?.name ?? "Nubo" }),
+        h("span", { class: "completion-preview", text }),
+      ],
+      ms: 5720,
+      onClick: () => {
+        State.setFocus(agentId);
+        if (task) State.completionCard = { id: noticeId, task };
+        this.alert(task ? "finished" : "notifications");
+        if (task) Notices.present("finished", agentId, undefined, noticeId);
+        Notices.markRead(noticeId);
+      },
+    });
+  }
+
+  /**
+   * Once, after the first fold of a waiting card: the compact island says which
+   * keys bring it back. A click on it brings the card back too.
+   */
+  private showFoldHint(keys: string) {
+    if (!State.pendingApproval || hasPendingReminders() || State.mode !== "compact") return;
+    const text = t("{keys} brings the card back", { keys });
+    this.showCompactChip({
+      title: text,
+      color: "#f5b94a",
+      content: [h("span", { class: "completion-preview", text })],
+      ms: 4500,
+      onClick: () => {
+        const pending = State.pendingApproval;
+        if (!pending) return;
+        State.setFocus(pending.pillId);
+        this.alert(pending.questions ? "question" : "approval");
+      },
+    });
+  }
+
+  /** A short line across the compact island for `ms`, gone early on a click. */
+  private showCompactChip(opts: { title: string; color: string | null; content: Node[]; ms: number; onClick: () => void }) {
+    this.completionChip?.remove();
+    window.clearTimeout(this.completionTimer);
     const finalize = () => {
       window.clearTimeout(this.completionTimer);
       chip.remove();
@@ -120,28 +165,21 @@ export class Island {
       {
         class: "compact-completion",
         type: "button",
-        title: text,
+        title: opts.title,
         onmousedown: (event: Event) => event.stopPropagation(),
         onclick: (event: Event) => {
           event.stopPropagation();
           clear(false);
-          State.setFocus(agentId);
-          if (task) State.completionCard = { id: noticeId, task };
-          this.alert(task ? "finished" : "notifications");
-          if (task) Notices.present("finished", agentId, undefined, noticeId);
-          Notices.markRead(noticeId);
+          opts.onClick();
         },
       },
-      h("span", { class: "completion-check" }, svg(ICONS.check, 13, { stroke: 2.6 })),
-      h("span", { class: "completion-dot" }),
-      h("strong", { text: task?.name ?? "Nubo" }),
-      h("span", { class: "completion-preview", text }),
+      ...opts.content,
     );
     this.completionChip = chip;
     State.compactNotice = true;
-    if (task && /^#[0-9a-f]{6}$/i.test(task.color)) chip.style.setProperty("--completion-color", task.color);
+    if (opts.color) chip.style.setProperty("--completion-color", opts.color);
     this.islandEl.append(chip);
-    this.completionTimer = window.setTimeout(() => clear(true), 5720);
+    this.completionTimer = window.setTimeout(() => clear(true), opts.ms);
     this.reveal();
     State.notify();
   }
@@ -189,6 +227,8 @@ export class Island {
   });
   private showingPendingTasks = false;
   private closedDot!: HTMLElement;
+  /** How many agent notices wait unseen, on the compact and the closed island. */
+  private unreadBadge!: HTMLButtonElement;
   private closedText!: HTMLElement;
   private closedKey = "";
   /** Width of the closed island for what it shows now. */
@@ -207,6 +247,7 @@ export class Island {
   private wakeStrip!: HTMLElement;
 
   private header!: ViewHost;
+  private openTerminalAction: (() => void) | null = null;
   private views!: Map<IslandViewName, ViewHost>;
   private uploadCanvas!: UploadCanvas;
   /** The sessions listed on the drop card while a file is over it. */
@@ -323,6 +364,9 @@ export class Island {
     State.isPinned = true;
     this.fsm.pinned = true;
     this.fsm.forcePetit();
+    // The first time only: how to get the card back without the mouse.
+    const keys = alertShortcut();
+    if (keys && firstFoldHint()) this.showFoldHint(keys);
   }
 
   // ── DOM ─────────────────────────────────────────────────────────────────────
@@ -369,8 +413,14 @@ export class Island {
             const hosts = target.sessionId && task?.id !== CLAUDE_DESKTOP_ID && task?.id !== "agent_codex" && task?.id !== "agent_antigravity"
               ? await Bridge.sessionWindowChoices() : [];
             if (State.view !== view || State.focusId !== focus) return;
-            const choices = projectWindows.agentFirst(task?.id, projectWindows.candidates(projectKey, hosts ?? []));
-            if (choices.length && target.sessionId) {
+            // A Claude Code session whose process has ended can be resumed in a
+            // new terminal; a live one only gets its windows, never a second copy.
+            const resumable = canResume(task?.id, target);
+            const alive = resumable ? await Bridge.sessionAlive(target.sessionId!) : null;
+            if (State.view !== view || State.focusId !== focus) return;
+            const offer = fallbackChoices(projectWindows.agentFirst(task?.id, projectWindows.candidates(projectKey, hosts ?? [])), alive ?? null, resumable);
+            const choices = offer.windows;
+            if (choices.length && target.sessionId && !offer.resume) {
               const single = await openSingleSessionChoice(choices, (id) => Bridge.selectSessionWindow(target.sessionId!, id));
               if (single !== null) {
                 if (single) accepted();
@@ -382,15 +432,22 @@ export class Island {
                 return;
               }
               if (State.view !== view || State.focusId !== focus) return;
-              const picker = { choices, choose: async (id: string | null) => {
+            }
+            if ((choices.length && target.sessionId) || offer.resume) {
+              const resumeLabel = t("Resume in a new terminal");
+              const picker = { choices: offer.resume ? [...choices, { id: RESUME_CHOICE, label: resumeLabel }] : choices,
+                choose: async (id: string | null) => {
                 if (State.sessionWindowPicker !== picker || State.view !== "note") return;
                 if (id === null) {
                   State.sessionWindowPicker = null;
                   this.setView(view);
                   return;
                 }
-                const selected = await Bridge.selectSessionWindow(target.sessionId!, id);
-                if (selected) {
+                const resuming = id === RESUME_CHOICE;
+                const selected = resuming
+                  ? await Bridge.resumeSession(target.sessionId!, target.path!)
+                  : await Bridge.selectSessionWindow(target.sessionId!, id);
+                if (selected && !resuming) {
                   projectWindows.remember(projectKey, id);
                   projectWindows.rememberAgent(task?.id, id);
                 }
@@ -400,12 +457,18 @@ export class Island {
                   State.sessionWindowPicker = null;
                   this.setView(view);
                 } else {
-                  State.noteMessage = t("Couldn't locate the source window. Open the agent's app or terminal to respond.");
+                  State.noteMessage = resuming
+                    ? t("Couldn't open a terminal in the project's folder.")
+                    : t("Couldn't locate the source window. Open the agent's app or terminal to respond.");
                   State.notify();
                 }
               } };
+              // Counted in the log: how often a way out is offered (resume used is logged by Rust).
+              if (offer.resume) void Bridge.event("agents", "ok", "resume_offered", { alive: alive ?? "unknown", windows: choices.length });
               State.sessionWindowPicker = picker;
-              State.noteMessage = t("Choose the window for this session. Nubo will remember it while it remains open.");
+              State.noteMessage = choices.length
+                ? t("Choose the window for this session. Nubo will remember it while it remains open.")
+                : t("This session's terminal is closed. Resume it in a new terminal?");
               this.alert("note");
               return;
             }
@@ -420,7 +483,6 @@ export class Island {
         Notices.acknowledge(State.view, State.focusId, State.pendingApproval?.requestId);
         const task = State.focusTask;
         if (!task) return;
-        const target = sessionTarget(task, State.view, State.pendingApproval);
         const urls: Record<string, string> = {
           integration_resend: "https://resend.com/emails",
           integration_vercel: "https://vercel.com/dashboard",
@@ -431,9 +493,9 @@ export class Island {
         };
         if (task.id === CLAUDE_DESKTOP_ID) void Bridge.openClaudeDesktop();
         else if (task.id === "agent_codex") void Bridge.openCodexDesktop(task.sessionId ?? null);
-        else if (task.id === "integration_claude" || task.sessionId) {
-          void Bridge.openSession(target.sessionId, target.path, target.projectName);
-        } else if (task.id === "integration_n8n") void Bridge.openN8n();
+        // The same as "Open terminal": the session's window, or a way out when it is gone.
+        else if (task.id === "integration_claude" || task.sessionId) actions.openTerminal();
+        else if (task.id === "integration_n8n") void Bridge.openN8n();
         // WhatsApp Desktop at the open conversation; WhatsApp Web when it isn't installed.
         else if (task.id === "integration_whatsapp") void Bridge.whatsappOpenApp();
         else if (task.id === "integration_gitea") void Bridge.openGitea();
@@ -446,8 +508,9 @@ export class Island {
       },
       decide: (d) => {
         const req = State.pendingApproval;
-        void Bridge.log(`decide ${d} req=${req?.requestId ?? "none"}`);
-        if (!req) return;
+        void Bridge.event("permission", "ok", "decide", { decision: d, id: req?.requestId ?? "none" });
+        // One whose time ran out is the terminal's now.
+        if (!req || req.expired) return;
         // Only what is on screen can be decided: never a card behind another view.
         if (State.mode !== "expanded" || State.view !== "approval") return;
         // Nobody could read all of it here: only the terminal may allow it.
@@ -463,29 +526,30 @@ export class Island {
         void Bridge.approvalAnswer(req.requestId, answers);
         this.closeApproval();
       },
+      leaveExpired: () => leaveExpiredCard(this),
       answerInTerminal: () => {
         const req = State.pendingApproval;
         if (!req) return;
         Sound.play("blip");
-        void Bridge.approvalDecline(req.requestId);
+        void Bridge.approvalDecline(req.requestId, "terminal_button");
         this.closeApproval();
       },
       toggleSound: () => {
         State.settings.soundEnabled = !State.settings.soundEnabled;
         Sound.setEnabled(State.settings.soundEnabled);
-        void Bridge.saveSettings(State.settings);
+        void saveSettings();
         State.notify();
       },
       setVolume: (v) => {
         State.settings.soundVolume = v;
         Sound.setVolume(v);
-        void Bridge.saveSettings(State.settings);
+        void saveSettings();
         State.notify();
       },
       setAutoClose: (s) => {
         State.settings.autoCloseInterval = s;
         this.fsm.homeToPetitDelay = s;
-        void Bridge.saveSettings(State.settings);
+        void saveSettings();
         State.notify();
       },
       openSettingsWindow: () => void Bridge.openSettingsWindow(),
@@ -554,6 +618,14 @@ export class Island {
     this.lyricEl = h("div", { id: "island-lyric" }, this.lyricSpan);
     this.lyricProbe = h("span", { id: "island-lyric-probe" });
     this.countdown = h("div", { id: "countdown" });
+    this.unreadBadge = h("button", {
+      id: "unread-badge", type: "button", hidden: true,
+      onmousedown: (e: Event) => e.stopPropagation(),
+      onclick: (e: Event) => {
+        e.stopPropagation();
+        this.openUnread();
+      },
+    }) as HTMLButtonElement;
     this.dockGrip = h("button", { id: "dock-grip", title: tl("Move island"), hidden: true });
     this.compactPlanDot = h("i", { class: "compact-plan-dot" });
     this.compactPlanLabel = h("span", { class: "compact-plan-label" });
@@ -584,6 +656,7 @@ export class Island {
     new ResizeObserver(() => {
       if (!this.sideLyricsEl.hidden) this.paintSideLyrics();
     }).observe(this.sideLyricsEl);
+    this.openTerminalAction = actions.openTerminal;
     this.header = buildHeader(actions);
     this.header.el.querySelector(".header-actions")?.prepend(this.sidePin);
     this.header.el.append(this.dockGrip);
@@ -631,6 +704,7 @@ export class Island {
       this.closedEl,
       this.compactAlarm.el,
       this.countdown,
+      this.unreadBadge,
     );
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -987,6 +1061,11 @@ export class Island {
     this.desktop.flyOutOrHome();
   }
 
+  /** The terminal shortcut: "Open terminal", with its way out when the window is gone. */
+  openTerminal() {
+    this.openTerminalAction?.();
+  }
+
   /** Ctrl+O / Ctrl+E go to the view on screen. */
   viewCommand(command: ViewCommand) {
     this.views.get(State.view)?.command?.(command);
@@ -995,7 +1074,7 @@ export class Island {
   // ── File drop ───────────────────────────────────────────────────────────────
 
   private onDragDrop(e: DragDropPayload) {
-    if (e.type !== "over") void Bridge.log(`drag ${e.type} ${e.paths?.length ?? 0} file(s)`);
+    if (e.type !== "over") void Bridge.event("island", "ok", "drag", { type: e.type, files: e.paths?.length ?? 0 });
     if (State.paused || State.shelfDragging || this.dockMoving || State.pendingApproval) return;
     if (this.dragLeaveTimer != null && e.type !== "leave") {
       window.clearTimeout(this.dragLeaveTimer);
@@ -1087,7 +1166,7 @@ export class Island {
     this.setView(State.defaultView());
     this.collapse();
     if (!task?.sessionId) return;
-    void Bridge.log(`drop: ${paths.length} file(s) into ${task.name}`);
+    void Bridge.event("island", "ok", "drop", { files: paths.length, pill: task.id });
     void Bridge.dropIntoSession(task.sessionId, task.sessionCwd ?? null, paths).then((outcome) => {
       if (outcome === "pasted") {
         Sound.play("send");
@@ -1570,6 +1649,52 @@ export class Island {
    * song, the plan): a new width animates the island and, once folded,
    * resizes the window to it.
    */
+  /**
+   * The unseen count shows while the island is compact or closed, and nothing
+   * else on it already calls for the user: not over a waiting request or a
+   * completion line, nor while paused.
+   */
+  private unreadBadgeShows(): boolean {
+    if (State.paused || State.pendingApproval || this.completionChip || Notices.unreadAgents === 0) return false;
+    return State.mode === "compact" || (State.mode === "hidden" && this.closedShows);
+  }
+
+  private unreadBadgeShown = false;
+
+  /** The badge's number and place: beside Nubo, or at the end of a closed island that shows text. */
+  private syncUnreadBadge() {
+    const show = this.unreadBadgeShows();
+    const badge = this.unreadBadge;
+    badge.hidden = !show;
+    if (show !== this.unreadBadgeShown) {
+      this.unreadBadgeShown = show;
+      // The closed island makes room for it, or gives that room back.
+      if (State.mode === "hidden") this.updateClosed();
+    }
+    if (!show) return;
+    const count = Notices.unreadAgents;
+    const text = count > 9 ? "9+" : String(count);
+    if (badge.textContent !== text) badge.textContent = text;
+    const label = `${t("Notifications")} · ${count}`;
+    if (badge.title !== label) {
+      badge.title = label;
+      badge.setAttribute("aria-label", label);
+    }
+    const besideNubo = State.mode === "compact" || closedIsland(State.settings.closedIsland) === "nubo";
+    badge.classList.toggle("at-end", !besideNubo);
+    const left = besideNubo ? `${Math.round(this.botCx.value + 5)}px` : "";
+    const top = besideNubo ? `${Math.max(1, Math.round(this.botCy.value - 15))}px` : "";
+    if (badge.style.left !== left) badge.style.left = left;
+    if (badge.style.top !== top) badge.style.top = top;
+  }
+
+  /** The badge pressed: the notices, on the agents' unread ones. */
+  private openUnread() {
+    State.settings = { ...State.settings, notificationFilter: "agents", notificationUnread: true };
+    void saveSettings();
+    this.alert("notifications");
+  }
+
   private updateClosed() {
     const style = closedIsland(State.settings.closedIsland);
     const track = Spotify.state.track;
@@ -1581,17 +1706,19 @@ export class Island {
         music: State.spotifyPlaying && track ? { title: track.title, artist: track.artist } : null,
       })
       : null;
-    const key = content ? `${style}|${content.text}|${content.dot ?? ""}|${content.note}` : style;
+    const badge = this.unreadBadgeShows();
+    const key = (content ? `${style}|${content.text}|${content.dot ?? ""}|${content.note}` : style) + (badge ? "|unread" : "");
     const shown = State.mode === "hidden" && this.closedShows;
     this.closedEl.classList.toggle("on", shown && content != null);
     if (key === this.closedKey) return;
     this.closedKey = key;
     this.closedText.textContent = content?.text ?? "";
     this.closedEl.classList.toggle("note", content?.note === true);
+    this.closedEl.classList.toggle("with-badge", badge && content != null);
     this.closedDot.style.display = content?.dot ? "" : "none";
     if (content?.dot) this.closedDot.style.background = content.dot;
     // Measured as drawn: the font and the language decide the width.
-    const extras = (content?.dot ? 12 : 0) + (content?.note ? 16 : 0);
+    const extras = (content?.dot ? 12 : 0) + (content?.note ? 16 : 0) + (badge ? 16 : 0);
     const w = closedWidth(content ? this.closedText.scrollWidth : 0, extras);
     if (w !== this.closedW) {
       this.closedW = w;
@@ -1943,7 +2070,7 @@ export class Island {
       this.running = false;
       this.dirty = true;
       if (this.frameRecovery.failed(() => this.ensureRunning())) {
-        void Bridge.log(`island frame failed: ${uiFailureLocation(error)}`);
+        void Bridge.event("island", "error", "frame_failed", { at: uiFailureLocation(error) });
       }
     }
   };
@@ -2254,6 +2381,7 @@ export class Island {
 
   private shimmer = new Shimmer();
   private syncDom() {
+    this.syncUnreadBadge();
     const expanded = State.mode === "expanded";
     const greetingActive = expanded && State.view === "greeting";
     const holdingResponseAlert = expanded && alertNeedsResponse(State.view);

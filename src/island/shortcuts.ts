@@ -9,10 +9,12 @@
 
 import { Bridge, onEvent } from "../core/bridge";
 import type { BotEmoteName, IslandViewName } from "../core/layout";
-import { cyclePill, islandKeyAction, navigate, pillByNumber, type IslandKeyAction } from "../core/shortcuts";
+import { approvalKeyAction, cyclePill, islandKeyAction, navigate, pillByNumber, type IslandKeyAction } from "../core/shortcuts";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { sessionTarget } from "../core/session-target";
+import { language } from "../i18n/i18n";
+import { saveSettings } from "../core/settings-save";
 
 const CLAUDE_DESKTOP_ID = "agent_claude-desktop";
 
@@ -31,12 +33,14 @@ export interface ShortcutHost {
   canLeaveIsland(): boolean;
   /** Nubo out to the desktop, or home (DesktopNuboController.flyOutOrHome). */
   flyOutOrHome(): void;
-  /** Hands Ctrl+O / Ctrl+E to the view on screen (the Mac posts notifications). */
+  /** Hands Ctrl+O / Ctrl+E, and Y / N on a permission card, to the view on screen (the Mac posts notifications). */
   viewCommand(command: ViewCommand): void;
+  /** "Open terminal" as the button does it, with its way out when the window is gone. */
+  openTerminal?(): void;
 }
 
-/** What the open view is asked to do: open the highlighted item, toggle the diff. */
-export type ViewCommand = "openSelection" | "toggleDiff";
+/** What the open view is asked to do: open the highlighted item, toggle the diff, answer a permission. */
+export type ViewCommand = "openSelection" | "toggleDiff" | "allow" | "deny";
 
 function focusPill(host: ShortcutHost, id: string | null, open: boolean) {
   if (!id) return;
@@ -94,7 +98,10 @@ export function runGlobalShortcut(host: ShortcutHost, action: string, resume: ()
     case "jumpToTerminal": {
       const task = State.focusTask;
       const target = sessionTarget(task, State.view, State.pendingApproval);
-      if (task?.id === CLAUDE_DESKTOP_ID) void Bridge.openClaudeDesktop();
+      // The island's own "Open terminal": a window not found says so, and
+      // offers the picker or "Resume in a new terminal", which opens the island again.
+      if (host.openTerminal) host.openTerminal();
+      else if (task?.id === CLAUDE_DESKTOP_ID) void Bridge.openClaudeDesktop();
       else if (task?.id === "agent_codex") void Bridge.openCodexDesktop(target.sessionId);
       else void Bridge.openSession(target.sessionId, target.path, target.projectName);
       if (State.mode === "expanded") host.collapse();
@@ -115,7 +122,7 @@ export function runGlobalShortcut(host: ShortcutHost, action: string, resume: ()
       const on = !State.settings.soundEnabled;
       State.settings.soundEnabled = on;
       Sound.setEnabled(on);
-      void Bridge.saveSettings(State.settings);
+      void saveSettings();
       if (on) Sound.play("tick");
       host.emote(on ? "happy" : "annoyed");
       State.notify();
@@ -203,6 +210,17 @@ export function registerShortcutHandlers(host: ShortcutHost, resume: () => void)
     "keydown",
     (e: KeyboardEvent) => {
       if (State.mode !== "expanded") return;
+      // Y / N on a permission card: the card itself decides whether it takes
+      // them yet (the same pause as its buttons, the same request on screen).
+      if (State.view === "approval" && State.pendingApproval && !State.pendingApproval.questions) {
+        const answer = approvalKeyAction(e, { inTextField: inTextField(e.target), language: language() });
+        if (answer) {
+          e.preventDefault();
+          e.stopPropagation();
+          host.viewCommand(answer);
+          return;
+        }
+      }
       const action = islandKeyAction(e, { view: State.view, inTextField: inTextField(e.target) });
       if (!action) return;
       e.preventDefault();

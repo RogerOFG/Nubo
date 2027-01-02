@@ -338,7 +338,7 @@ fn build_stream(source: &Source, mut sink: impl FnMut(&[f32]) + Send + 'static) 
             sink(&out);
         }
     };
-    let err_fn = |err: cpal::Error| crate::log::line(format!("audio: {err}"));
+    let err_fn = |err: cpal::Error| crate::log::event("audio", crate::log::Level::Error, "stream_error", &[("err", &err)]);
     let stream = match format {
         cpal::SampleFormat::F32 => device.build_input_stream::<f32, _, _>(
             config,

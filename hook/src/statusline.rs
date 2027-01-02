@@ -3,8 +3,8 @@
 //!
 //! Claude Code hands its status line command the session's JSON on stdin, and
 //! whatever that command prints becomes the status line. Nubo only wants the
-//! plan limits (`rate_limits`) out of it, and the session's cost, model and
-//! context use: they go on to the app in the background and nothing else of the
+//! plan limits (`rate_limits`) out of it, and the session's cost, model,
+//! context use and duration: they go on to the app in the background and nothing else of the
 //! input does (no folder, no file, no text of the user's). If the user had a status line
 //! of their own, it is run the way Claude Code runs it — `/bin/sh -c` on Linux,
 //! Git Bash's `bash -c` on Windows — with the same input, and what it prints is
@@ -74,7 +74,7 @@ pub fn run() -> ! {
 const MAX_MODEL: usize = 60;
 
 /// The one line the app gets from a status line call: the limits, which session
-/// they came from, and that session's cost, model and context use; nothing else
+/// they came from, and that session's cost, model, context use and duration; nothing else
 /// (no cwd, no transcript). Limits are missing for API-key users, the rest for
 /// old versions of Claude Code; with none of it there is nothing to send.
 pub fn payload(map: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
@@ -89,6 +89,7 @@ pub fn payload(map: &serde_json::Map<String, serde_json::Value>) -> Option<Strin
         ("nubo_model", model.map(Into::into)),
         ("nubo_cost_usd", number("cost", "total_cost_usd")),
         ("nubo_context_percent", number("context_window", "used_percentage")),
+        ("nubo_duration_ms", number("cost", "total_duration_ms")),
     ] {
         if let Some(found) = found {
             fields.insert(key.into(), found);
@@ -273,7 +274,8 @@ mod tests {
         assert_eq!(v["nubo_model"], "Sonnet");
         assert_eq!(v["nubo_cost_usd"], 0.42);
         assert_eq!(v["nubo_context_percent"], 68);
-        assert_eq!(v.as_object().unwrap().len(), 6);
+        assert_eq!(v["nubo_duration_ms"], 9000);
+        assert_eq!(v.as_object().unwrap().len(), 7);
         assert!(!line.contains("secret"));
     }
 

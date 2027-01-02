@@ -434,7 +434,14 @@ fn open_session_window(session_id: Option<String>, path: Option<String>, project
             log::line("open session: recovered live session process");
             return true;
         }
-        log::line("open session: origin window unavailable");
+        // Why, and in which terminal, so the log can tell which ones fail.
+        let window = session_id.as_deref().and_then(session_window::window);
+        let warp = session_id.as_deref().is_some_and(session_window::is_warp);
+        let reason = session_window::unavailable_reason(session_id.is_some(), owners.is_some(), window.is_some(), warp);
+        let mut pids = owners.unwrap_or_default();
+        pids.extend(window.map(|(_, pid)| pid));
+        let terminal = if warp { "warp" } else if pids.is_empty() { "unknown" } else { platform::terminal_of(&pids) };
+        log::line(format!("open session: origin window unavailable reason={reason} terminal={terminal}"));
         false
     }
     // Linux asks the display server, KWin or the terminal, which can take a
@@ -459,6 +466,18 @@ fn session_window_choices(window: tauri::WebviewWindow) -> Vec<session_window::W
     return platform::session_window_choices();
     #[cfg(not(windows))]
     Vec::new()
+}
+
+/// Whether the session's own Claude Code process still runs; None where this
+/// system cannot tell. "Open terminal" offers to resume only a session that
+/// has ended (launch.rs), never a second copy of a live one.
+#[tauri::command]
+async fn session_alive(window: tauri::WebviewWindow, session_id: String) -> Option<bool> {
+    if window.label() != island::WINDOW_LABEL { return None; }
+    #[cfg(windows)]
+    return tauri::async_runtime::spawn_blocking(move || Some(platform::session_process_alive(&session_id))).await.ok().flatten();
+    #[cfg(not(windows))]
+    { let _ = session_id; None }
 }
 
 #[tauri::command]
@@ -685,7 +704,7 @@ async fn codex_plan_usage() -> Option<serde_json::Value> {
 
 #[tauri::command]
 fn approval_decision(app: AppHandle, request_id: String, decision: String) {
-    recap::record_decision(&app, &request_id, &decision);
+    // The recap counts it once it has reached the relay (pipe.rs).
     pipe::answer(&app, &request_id, &decision);
 }
 
@@ -711,10 +730,11 @@ fn approval_ack(app: AppHandle, request_id: String) {
 
 /// Nobody can act on this request — the island is paused, or another card is
 /// already up. Claude Code falls back to asking in the terminal immediately.
+/// `reason` says why, for the log (an older island sends none).
 #[tauri::command]
-fn approval_decline(app: AppHandle, request_id: String) {
+fn approval_decline(app: AppHandle, request_id: String, reason: Option<String>) {
     recap::forget_request(&app, &request_id);
-    pipe::decline(&app, &request_id);
+    pipe::decline(&app, &request_id, reason.as_deref());
 }
 
 // ── Chat, files and secrets ───────────────────────────────────────────────────
@@ -911,13 +931,13 @@ fn github_refresh(section: String) {
     integrations::github_refresh_if_stale(&section);
 }
 
-/// Lets the island write to the same log as the Rust side.
+/// Lets the island write to the same log as the Rust side: an event as it is, other text as `ui.unknown`.
 #[tauri::command]
 fn log_line(message: String) {
     let message: String = message.chars().take(2048)
         .map(|c| if matches!(c, '\r' | '\n') { ' ' } else { c })
         .collect();
-    log::line(format!("ui  {message}"));
+    log::line(log::ui_line(&message));
 }
 
 // ── Global shortcuts ──────────────────────────────────────────────────────────
@@ -1203,6 +1223,8 @@ pub fn run() {
             completion_in_foreground,
             select_session_window,
             launch::launch_session,
+            launch::resume_session,
+            session_alive,
             launch::pick_folder,
             launch::drop_into_session,
             open_claude_desktop,
@@ -1428,6 +1450,8 @@ pub fn run() {
 
             log::line(format!("--- Nubo {} started ---", env!("CARGO_PKG_VERSION")));
             hooks::ensure_hook_exe(&handle);
+            // Before the relay: the sessions found before a restart come back first.
+            session_window::keep_across_restarts(settings::local_dir().join("session-windows.json"));
             pipe::start(handle.clone());
             phone_link::start_if_enabled(&handle);
             integrations::start(handle.clone());
@@ -1457,6 +1481,7 @@ pub fn run() {
                 phone_link::stop_on_exit(app);
                 notes::shutdown(app);
                 recap::flush(app);
+                pipe::flush_log();
                 // GOWA started by Nubo stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
             }

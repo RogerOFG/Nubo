@@ -39,6 +39,7 @@ export const SHORTCUT_TEXT = {
     newChat: N_("Start a new chat"),
     settings: N_("Open Settings"),
     pin: N_("Keep the island open"),
+    answer: N_("Allow or deny the permission on screen"),
     close: N_("Close the island"),
   },
 } as const;
@@ -304,6 +305,32 @@ export function activeKeys(stored: Bindings | undefined): [string, string][] {
     .map(([id, b]) => [id, b.keys]);
 }
 
+/** What Rust last said about each global shortcut (bridge.ts ShortcutsReport), as far as the island reads it. */
+export interface ShortcutsState {
+  actions: readonly { id: string; status: string; trigger?: string }[];
+}
+
+/**
+ * The keys that bring a folded permission card or question back (goToAlert),
+ * as the user reads them — their own keys, not the default. Null when that
+ * shortcut is off, has no key, shares its keys with another action, or Rust
+ * says it isn't working (taken by another app, types a character…).
+ */
+export function goToAlertKeys(stored: Bindings | undefined, report?: ShortcutsState | null): string | null {
+  const d = SHORTCUTS.find((x) => x.id === "goToAlert");
+  if (!d) return null;
+  const binding = effective(d, stored);
+  if (!binding.enabled || !parseKeys(binding.keys)) return null;
+  if (duplicates(activeKeys(stored)).has(d.id)) return null;
+  if (report) {
+    const status = report.actions.find((a) => a.id === d.id);
+    if (status?.status !== "active") return null;
+    // Wayland: the desktop's own words for the keys it gave it.
+    if (status.trigger) return status.trigger;
+  }
+  return displayKeys(binding.keys);
+}
+
 /**
  * What AltGr (= Ctrl+Alt on Windows) types on the keys of the layouts the
  * defaults were checked against: letters and digits only, the keys a shortcut
@@ -352,6 +379,37 @@ export function pillByNumber(ids: readonly string[], n: number): string | null {
   return n >= 1 && n <= ids.length ? ids[n - 1] : null;
 }
 
+// ── Answering a permission card ───────────────────────────────────────────────
+
+/** "Yes" and "no" in the languages where they don't start with Y and N. Y and N work in every language. */
+const ALLOW_LETTERS: Partial<Record<string, string>> = { es: "s", "pt-BR": "s", fr: "o", de: "j", tr: "e" };
+const DENY_LETTERS: Partial<Record<string, string>> = { tr: "h" };
+
+/** The letters a permission card shows on its Allow and Deny buttons, in `language`. */
+export function approvalKeys(language: string): { allow: string; deny: string } {
+  return { allow: (ALLOW_LETTERS[language] ?? "y").toUpperCase(), deny: (DENY_LETTERS[language] ?? "n").toUpperCase() };
+}
+
+/**
+ * A key pressed on an open permission card → its answer, or null. Only a bare
+ * letter, pressed once, outside a text field: a held key, a shortcut or text
+ * being composed never answers. The card still ignores it in its first moments,
+ * like a click (views.ts, clickGuard).
+ */
+export function approvalKeyAction(
+  e: KeyPress & { repeat?: boolean; isComposing?: boolean },
+  ctx: { inTextField: boolean; language: string },
+): "allow" | "deny" | null {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.repeat || e.isComposing || ctx.inTextField) return null;
+  // Letters follow the layout; on a layout without Latin letters, the key's position.
+  const letter = /^[a-z]$/i.test(e.key) ? e.key.toLowerCase()
+    : [...e.key].length === 1 && !/^[\x00-\x7f]$/.test(e.key) ? /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase() : undefined;
+  if (!letter) return null;
+  if (letter === "y" || letter === ALLOW_LETTERS[ctx.language]) return "allow";
+  if (letter === "n" || letter === DENY_LETTERS[ctx.language]) return "deny";
+  return null;
+}
+
 /** Shown read-only in Settings, like ShortcutLogic.islandShortcuts, in its order. */
 export const ISLAND_SHORTCUTS: readonly { keys: string; description: string }[] = [
   { keys: "Ctrl+→ / Ctrl+←", description: SHORTCUT_TEXT.island.nextPrev },
@@ -363,6 +421,7 @@ export const ISLAND_SHORTCUTS: readonly { keys: string; description: string }[] 
   { keys: "Ctrl+K", description: SHORTCUT_TEXT.island.newChat },
   { keys: "Ctrl+,", description: SHORTCUT_TEXT.island.settings },
   { keys: "Ctrl+P", description: SHORTCUT_TEXT.island.pin },
+  { keys: "Y / N", description: SHORTCUT_TEXT.island.answer },
   { keys: "Esc", description: SHORTCUT_TEXT.island.close },
 ];
 

@@ -89,6 +89,7 @@ test("the sorting switch goes back when it could not be saved", async () => {
 
 test("the island's saves never reject: nobody waits for them", async () => {
   full = true;
-  assert.equal(await Bridge.saveSettings({}), null);
+  // It says it failed (core/settings-save.ts tells the user), without rejecting.
+  assert.equal(await Bridge.saveSettings({}), false);
   assert.equal(await FlowBridge.setPrefs({}), null);
 });
