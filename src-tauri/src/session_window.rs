@@ -259,10 +259,23 @@ pub fn remember(session: &str, mut owners: Vec<u32>, warp: bool) {
     list.drain(..excess);
 }
 
-/// Windows retries if an early hook failed to find a window.
+/// Windows retries if an early hook failed to find a window — but not for a
+/// session in Warp, whose shells run under a detached daemon: no owner is
+/// found by looking again, and its window is found by Warp's own (focus_warp_window).
 pub fn known(session: &str) -> bool {
     let list = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
-    list.iter().any(|entry| entry.id == session && (!cfg!(windows) || !entry.owners.is_empty()))
+    list.iter().any(|entry| entry.id == session && (!cfg!(windows) || !entry.owners.is_empty() || entry.warp))
+}
+
+/// Whether what was just found for the session (its owners, Warp, a console
+/// window) is not what is kept for it already: only then is it worth a line in the log.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn differs(session: &str, owners: &[u32], warp: bool, console: bool) -> bool {
+    let list = SESSIONS.lock().unwrap_or_else(|e| e.into_inner());
+    list.iter().find(|entry| entry.id == session).is_none_or(|entry| {
+        entry.owners.as_slice() != &owners[..owners.len().min(MAX_DEPTH)]
+            || entry.warp != warp || entry.window.is_some() != console
+    })
 }
 
 /// The processes that may own the session's window, nearest first, if any.
@@ -335,6 +348,168 @@ pub fn is_warp(session: &str) -> bool {
     list.iter().any(|entry| entry.id == session && entry.warp)
 }
 
+// ── Kept across restarts ──────────────────────────────────────────────────────
+//
+// After Nubo restarts (or updates), the sessions it had found are still open in
+// their terminals, but their events may not come again for a while: "Open
+// terminal" had nothing to go on. The last MAX_SESSIONS entries are written to
+// session-windows.json in Nubo's local folder, each process with its creation
+// time, and read back at launch. An entry is used again only when each process
+// is still the same one (same creation time, so a reused PID never matches),
+// belongs to the user, and its window is still that process's. Nothing else
+// is in the file: no folder, title or text of the session.
+
+/// One session as the file keeps it.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
+pub struct SavedWindow {
+    pub id: String,
+    /// (process, its creation time), nearest first.
+    pub owners: Vec<(u32, u64)>,
+    pub warp: bool,
+    /// (window, its process, the process's creation time): a console's window.
+    #[serde(default)]
+    pub window: Option<(isize, u32, u64)>,
+}
+
+/// One entry of the list: (session, owners, Warp, console window).
+type Entry = (String, Vec<u32>, bool, Option<(isize, u32)>);
+
+/// What the list holds now, for telling whether the file is out of date.
+pub(crate) fn fingerprint() -> Vec<Entry> {
+    entries(&SESSIONS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+fn entries(list: &[SessionWindow]) -> Vec<Entry> {
+    list.iter().map(|entry| (entry.id.clone(), entry.owners.clone(), entry.warp, entry.window)).collect()
+}
+
+/// The list as the file keeps it. `identity` is a process's creation time when
+/// it is alive and the user's; a process it does not know is left out, and so
+/// is an entry left with nothing.
+pub(crate) fn saved(list: Vec<Entry>, mut identity: impl FnMut(u32) -> Option<u64>) -> Vec<SavedWindow> {
+    list.into_iter()
+        .filter_map(|(id, owners, warp, window)| {
+            let owners: Vec<(u32, u64)> = owners.into_iter().filter_map(|pid| Some((pid, identity(pid)?))).collect();
+            let window = window.and_then(|(hwnd, pid)| Some((hwnd, pid, identity(pid)?)));
+            (!owners.is_empty() || window.is_some()).then_some(SavedWindow { id, owners, warp, window })
+        })
+        .collect()
+}
+
+/// Puts back what the file kept, checked against the processes and windows
+/// there are now. A session already seen since launch keeps what was seen.
+/// Returns how many sessions came back.
+pub(crate) fn restore(
+    file: Vec<SavedWindow>,
+    identity: impl Fn(u32) -> Option<u64>,
+    window_alive: impl Fn(isize, u32) -> bool,
+) -> usize {
+    restore_into(&mut SESSIONS.lock().unwrap_or_else(|e| e.into_inner()), file, identity, window_alive)
+}
+
+fn restore_into(
+    list: &mut Vec<SessionWindow>,
+    file: Vec<SavedWindow>,
+    identity: impl Fn(u32) -> Option<u64>,
+    window_alive: impl Fn(isize, u32) -> bool,
+) -> usize {
+    let same = |pid: u32, created: u64| identity(pid) == Some(created);
+    let mut back: Vec<SessionWindow> = Vec::new();
+    for entry in file.into_iter().rev().take(MAX_SESSIONS) {
+        if !valid_session(&entry.id) || back.iter().any(|b| b.id == entry.id) {
+            continue;
+        }
+        let mut owners: Vec<u32> = entry.owners.iter().filter(|(pid, t)| same(*pid, *t)).map(|(pid, _)| *pid).collect();
+        owners.truncate(MAX_DEPTH);
+        let window = entry.window.filter(|(hwnd, pid, t)| same(*pid, *t) && window_alive(*hwnd, *pid)).map(|(hwnd, pid, _)| (hwnd, pid));
+        if owners.is_empty() && window.is_none() {
+            continue;
+        }
+        back.push(SessionWindow { id: entry.id, owners, warp: entry.warp, window });
+    }
+    back.reverse();
+    back.retain(|b| !list.iter().any(|entry| entry.id == b.id));
+    let count = back.len();
+    // What came back is older than anything seen since launch.
+    back.append(list);
+    *list = back;
+    let excess = list.len().saturating_sub(MAX_SESSIONS);
+    list.drain(..excess);
+    count
+}
+
+/// How often the file is brought up to date, when the list changed.
+const SAVE_EVERY: Duration = Duration::from_secs(20);
+
+/// Reads the file back, then keeps it up to date in the background.
+pub fn keep_across_restarts(path: std::path::PathBuf) {
+    std::thread::spawn(move || {
+        let kept: Vec<SavedWindow> = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        if !kept.is_empty() {
+            let back = restore(kept, crate::platform::process_identity, crate::platform::window_alive);
+            crate::log::line(format!("session windows: {back} kept from before the restart"));
+        }
+        let mut last = fingerprint();
+        // A process's creation time does not change: asked once per process.
+        let mut known: std::collections::HashMap<u32, Option<u64>> = std::collections::HashMap::new();
+        loop {
+            std::thread::sleep(SAVE_EVERY);
+            let now = fingerprint();
+            if now == last {
+                continue;
+            }
+            let pids: std::collections::HashSet<u32> =
+                now.iter().flat_map(|(_, owners, _, window)| owners.iter().copied().chain(window.map(|(_, pid)| pid))).collect();
+            known.retain(|pid, _| pids.contains(pid));
+            let list = saved(now.clone(), |pid| *known.entry(pid).or_insert_with(|| crate::platform::process_identity(pid)));
+            let written = serde_json::to_vec(&list).map_err(std::io::Error::other).and_then(|bytes| {
+                let temp = path.with_extension("json.tmp");
+                crate::config_file::write_like(&temp, &path, &bytes)?;
+                std::fs::rename(&temp, &path)
+            });
+            match written {
+                Ok(()) => last = now,
+                Err(err) => crate::log::line(format!("session windows: not saved: {err}")),
+            }
+        }
+    });
+}
+
+// ── Why a window was not found ────────────────────────────────────────────────
+
+/// The reason "Open terminal" found no window, for the log: no session to
+/// look up, nothing ever found for it, a Warp window not found, or a window
+/// found once and gone since (closed, or its process ended).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn unavailable_reason(session: bool, owners: bool, console: bool, warp: bool) -> &'static str {
+    if !session {
+        "no_session"
+    } else if warp {
+        "warp_not_found"
+    } else if owners || console {
+        "window_gone"
+    } else {
+        "never_found"
+    }
+}
+
+/// The kind of terminal a process is, for the log: one word, never a title.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn terminal_kind(exe: &str) -> &'static str {
+    match host_name(exe) {
+        Some("Warp") => "warp",
+        Some("Windows Terminal") => "windows-terminal",
+        Some("Visual Studio Code") => "vscode",
+        Some("Cursor") => "cursor",
+        Some("Antigravity") => "antigravity",
+        Some("Terminal") => "console",
+        _ => "other",
+    }
+}
+
 #[cfg(test)]
 pub fn forget(session: &str) {
     SESSIONS.lock().unwrap_or_else(|e| e.into_inner()).retain(|entry| entry.id != session);
@@ -356,6 +531,23 @@ mod tests {
             assert!(!sole_warp_window_shows(session, "warp.exe", 1), "{session}");
         }
         for session in ["sole-warp", "sole-other", "sole-owned"] { forget(session); }
+    }
+
+    #[test]
+    fn only_a_changed_window_is_worth_a_line() {
+        let id = "differs-test";
+        assert!(differs(id, &[], false, false), "a session never seen");
+        remember(id, vec![42], false);
+        assert!(!differs(id, &[42], false, false));
+        assert!(differs(id, &[43], false, false), "other owners");
+        assert!(differs(id, &[42], true, false), "now in Warp");
+        assert!(differs(id, &[42], false, true), "a console window now");
+        let deep: Vec<u32> = (1..=MAX_DEPTH as u32 + 3).collect();
+        remember(id, deep.clone(), false);
+        assert!(!differs(id, &deep, false, false), "compared as it is kept");
+        remember(id, vec![], true);
+        assert!(!differs(id, &[], true, false));
+        forget(id);
     }
 
     #[test]
@@ -596,6 +788,8 @@ mod tests {
         assert_eq!(lookup("s-test-2"), None);
         remember("s-test-2", Vec::new(), true);
         assert!(is_warp("s-test-2"));
+        assert!(known("s-test-2"), "a Warp session without owners is not looked for again");
+        assert_eq!(lookup("s-test-2"), None);
         remember("s-test-2", vec![45], true);
         assert!(known("s-test-2"));
         assert_eq!(lookup("s-test-2"), Some(vec![45]));
@@ -612,5 +806,64 @@ mod tests {
         for i in 0..(MAX_SESSIONS + 5) {
             forget(&format!("s-cap-{i}"));
         }
+    }
+
+    #[test]
+    fn what_was_found_comes_back_after_a_restart_only_while_it_is_the_same() {
+        // Alive and the user's: 10 (created at 100), 20 (200), 30 (300). 40 is somebody else's.
+        let identity = |pid: u32| match pid { 10 => Some(100), 20 => Some(200), 30 => Some(300), _ => None };
+        let alive = |hwnd: isize, pid: u32| hwnd == 7 && pid == 30;
+        let saved_entry = |id: &str, owners: Vec<(u32, u64)>, warp, window| SavedWindow { id: id.into(), owners, warp, window };
+        let file = vec![
+            saved_entry("r-same", vec![(10, 100), (20, 200)], false, None),
+            // Its PID now belongs to a newer process: not the same one.
+            saved_entry("r-reused", vec![(10, 99)], false, None),
+            saved_entry("r-half", vec![(40, 1), (20, 200)], true, None),
+            saved_entry("r-console", vec![], false, Some((7, 30, 300))),
+            saved_entry("r-closed", vec![], false, Some((8, 30, 300))),
+            saved_entry("bad id/..", vec![(10, 100)], false, None),
+            saved_entry("r-seen", vec![(10, 100)], false, None),
+        ];
+        let mut list = vec![SessionWindow { id: "r-seen".into(), owners: vec![20], warp: false, window: None }];
+        assert_eq!(restore_into(&mut list, file, identity, alive), 3);
+        let now = entries(&list);
+        let find = |id: &str| now.iter().find(|(e, ..)| e == id).cloned();
+        assert_eq!(find("r-same").map(|e| e.1), Some(vec![10, 20]));
+        assert_eq!(find("r-reused"), None);
+        assert_eq!(find("r-half").map(|e| (e.1, e.2)), Some((vec![20], true)));
+        assert_eq!(find("r-console").map(|e| e.3), Some(Some((7, 30))));
+        assert_eq!(find("r-closed"), None);
+        assert!(!now.iter().any(|(id, ..)| id.starts_with("bad")));
+        assert_eq!(find("r-seen").map(|e| e.1), Some(vec![20]), "what was seen since launch wins");
+        assert_eq!(now.last().map(|e| e.0.as_str()), Some("r-seen"), "and stays the newest");
+
+        // Saved the way it is now; a process that ended is left out.
+        let file = saved(now, |pid| if pid == 20 { None } else { identity(pid) });
+        let same = file.iter().find(|s| s.id == "r-same").unwrap();
+        assert_eq!(same.owners, vec![(10, 100)]);
+        assert!(!file.iter().any(|s| s.id == "r-half" || s.id == "r-seen"), "nothing left to save for them");
+        assert_eq!(file.iter().find(|s| s.id == "r-console").unwrap().window, Some((7, 30, 300)));
+        let text = serde_json::to_string(&file).unwrap();
+        assert_eq!(serde_json::from_str::<Vec<SavedWindow>>(&text).unwrap(), file);
+
+        // Never more than the list keeps.
+        let many: Vec<SavedWindow> = (0..MAX_SESSIONS + 10).map(|i| saved_entry(&format!("m-{i}"), vec![(10, 100)], false, None)).collect();
+        let mut list = Vec::new();
+        assert_eq!(restore_into(&mut list, many, identity, alive), MAX_SESSIONS);
+        assert_eq!(list.last().map(|e| e.id.as_str()), Some(format!("m-{}", MAX_SESSIONS + 9).as_str()));
+    }
+
+    #[test]
+    fn the_log_says_why_and_in_which_terminal() {
+        assert_eq!(unavailable_reason(false, true, true, true), "no_session");
+        assert_eq!(unavailable_reason(true, false, false, true), "warp_not_found");
+        assert_eq!(unavailable_reason(true, true, false, false), "window_gone");
+        assert_eq!(unavailable_reason(true, false, true, false), "window_gone");
+        assert_eq!(unavailable_reason(true, false, false, false), "never_found");
+        assert_eq!(terminal_kind("WindowsTerminal.exe"), "windows-terminal");
+        assert_eq!(terminal_kind("Code.exe"), "vscode");
+        assert_eq!(terminal_kind("OpenConsole.exe"), "console");
+        assert_eq!(terminal_kind("warp.exe"), "warp");
+        assert_eq!(terminal_kind("notepad.exe"), "other");
     }
 }

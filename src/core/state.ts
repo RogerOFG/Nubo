@@ -58,6 +58,10 @@ export interface ApprovalInfo {
   commandCut?: boolean;
   /** Set when Claude Code is asking a question rather than for a permission. */
   questions?: AskedQuestion[];
+  /** When it reached the island (performance.now()): the card counts down from it (core/approval-clock.ts). */
+  arrivedAt?: number;
+  /** Its time ran out while on screen: the terminal asks now, the card only says so. */
+  expired?: boolean;
 }
 
 /** One question of an AskUserQuestion call. */

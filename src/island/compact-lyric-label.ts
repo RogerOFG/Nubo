@@ -1,5 +1,10 @@
 import { Bridge } from "../core/bridge";
 
+/** How often the bars ask Rust for Spotify's level: each read is an IPC call and a mixer query. */
+export const EQ_READ_MS = 200;
+/** What is left of a peak after one read: 0.78 every 90 ms, as before, at the new pace. */
+export const EQ_DECAY = Math.pow(0.78, EQ_READ_MS / 90);
+
 export class CompactLyricLabel {
   /** The line, or — when the song has none — five bars dancing, as a sound meter. */
   setLabel(span: HTMLElement, label: string, animate = true) {
@@ -33,9 +38,9 @@ export class CompactLyricLabel {
   private eqBusy = false;
 
   /**
-   * The bars follow Spotify's loudness (its peak in the Windows mixer, read ten
-   * times a second): they rise at once and fall away. Where the level cannot be
-   * read they dance on their own (`fallback`).
+   * The bars follow Spotify's loudness (its peak in the Windows mixer, read five
+   * times a second; the CSS transition fills in between): they rise at once and
+   * fall away. Where the level cannot be read they dance on their own (`fallback`).
    */
   private startEq(span: HTMLElement) {
     const weights = [0.62, 0.9, 1, 0.82, 0.66];
@@ -58,7 +63,7 @@ export class CompactLyricLabel {
         }
         // Peaks of music sit well under 1: lifted so a normal volume fills the bars.
         const lifted = Math.min(1, Math.pow(level, 0.6) * 1.25);
-        this.eqLevel = Math.max(lifted, this.eqLevel * 0.78);
+        this.eqLevel = Math.max(lifted, this.eqLevel * EQ_DECAY);
         const bars = span.children;
         for (let i = 0; i < bars.length; i++) {
           const wobble = 0.72 + 0.28 * Math.random();
@@ -66,7 +71,7 @@ export class CompactLyricLabel {
           (bars[i] as HTMLElement).style.transform = `scaleY(${(h / 17).toFixed(3)})`;
         }
       });
-    }, 90);
+    }, EQ_READ_MS);
     this.eqTimer = timer;
   }
 

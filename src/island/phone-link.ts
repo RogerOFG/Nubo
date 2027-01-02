@@ -113,7 +113,8 @@ export function linkSnapshot(): LinkSnapshot {
 
   // Permission requests (Allow / Deny) go to every phone. A question goes only to a phone that has the `answers`
   // capability (Rust decides), as its own message: the options with their labels, nothing else of the request.
-  const a = State.pendingApproval;
+  // One whose time ran out has moved to the terminal: nothing to answer any more.
+  const a = State.pendingApproval?.expired ? null : State.pendingApproval;
   const approval =
     a && !a.questions && a.requestId
       ? { requestId: a.requestId, sessionId: a.sessionId, pillId: a.pillId, tool: a.tool, command: bareCommand(a.tool, a.command),

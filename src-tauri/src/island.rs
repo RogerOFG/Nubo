@@ -588,7 +588,7 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
             *current = wanted;
             panel
         } else {
-            crate::log::line("island: could not change the folded window region");
+            crate::log::event("island", crate::log::Level::Error, "folded_region_failed", &[]);
             closed.unwrap_or(panel)
         }
     } else {
@@ -629,10 +629,13 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
     // the resize. If the physical inner size differs from what was requested, retry once.
     if let Ok(got) = win.inner_size() {
         if got != size {
-            crate::log::line(format!(
-                "window size mismatch: wanted {pw}x{ph}, got {}x{} (scale {scale}, monitor {}x{})",
-                got.width, got.height, ms.width, ms.height
-            ));
+            // Retried just below: a warning, not a failure.
+            crate::log::event("island", crate::log::Level::Warn, "size_mismatch", &[
+                ("wanted", &format!("{pw}x{ph}")),
+                ("got", &format!("{}x{}", got.width, got.height)),
+                ("scale", &scale),
+                ("monitor", &format!("{}x{}", ms.width, ms.height)),
+            ]);
             #[cfg(windows)]
             let applied_together = platform::set_island_bounds(&win, x, y, pw, ph);
             #[cfg(not(windows))]

@@ -194,6 +194,21 @@ test("pinning is optional and the panel has no search or star filter", () => {
   assert.equal(view.el.find(".notice-filter").some(x => x.textContent === "Important"), false);
 });
 
+test("the agents' unseen notices are counted apart, and one on screen is not unseen", () => {
+  reset();
+  const a = Notices.add(notice("agent-1", { kind: "agents", pill: "integration_claude", view: "finished" }));
+  Notices.add(notice("agent-2", { kind: "agents" }));
+  Notices.add(notice("reminder", { kind: "reminders" }));
+  assert.equal(Notices.unreadAgents, 2);
+  Notices.present("finished", "integration_claude", undefined, a.id);
+  assert.equal(Notices.unreadAgents, 1, "on screen, being looked at");
+  // Folded away unanswered (the island leaves home): unseen again.
+  Notices.finishPresentation();
+  assert.equal(Notices.unreadAgents, 2);
+  Notices.markRead(a.id);
+  assert.equal(Notices.unreadAgents, 1);
+});
+
 test("a historical permission can only open its matching live request and never approve it", () => {
   reset();
   Notices.add(notice("permission", { target: "approval", request: "old", important: true }));
@@ -212,6 +227,23 @@ test("a historical permission can only open its matching live request and never 
   click(view.el.find("button").find(x => x.textContent === "Open"));
   assert.deepEqual(views, ["approval"]);
   State.pendingApproval = null;
+});
+
+test("a request that moved to the terminal opens that terminal, while its pill is there", () => {
+  reset();
+  Notices.add(notice("moved", { target: "terminal", pill: "integration_claude", important: true }));
+  const did = [];
+  const view = buildNotifications({ setView: v => did.push(`view:${v}`), setFocus: id => did.push(`focus:${id}`), openTerminal: () => did.push("terminal") });
+  const keepTasks = State.tasks;
+  State.tasks = [];
+  view.sync();
+  click(view.el.find(".notice-summary")[0]);
+  assert.equal(view.el.find("button").some(x => x.textContent === "Open"), false);
+  State.tasks = [{ id: "integration_claude", name: "proj", color: "#ffffff", state: "approval", steps: [], stepIndex: 0 }];
+  view.sync();
+  click(view.el.find("button").find(x => x.textContent === "Open"));
+  assert.deepEqual(did, ["focus:integration_claude", "terminal"]);
+  State.tasks = keepTasks;
 });
 
 test("reopening restores read state, removes expired or invalid entries and handles damaged storage", async () => {

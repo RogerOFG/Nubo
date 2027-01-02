@@ -24,6 +24,7 @@ import { N_, t } from "../i18n/i18n";
 import { Launch } from "../core/launch";
 import { SPOTIFY_ID } from "../core/spotify";
 import { Notices } from "../core/notifications";
+import { EXPIRED_CARD_MS } from "../core/approval-clock";
 import { completionText } from "../core/agent-message";
 import { answeredQuestionIds, isCodexQuestion, questionText } from "../core/agent-question";
 
@@ -66,9 +67,58 @@ const MAX_PENDING = 5;
  */
 function armRequestTimeout(island: Island, requestId: string) {
   window.setTimeout(() => {
-    if (State.pendingApproval?.requestId === requestId) dropPendingCard(island);
-    else dropQueued((x) => x.requestId === requestId);
+    if (State.pendingApproval?.requestId === requestId) expirePendingCard(island);
+    else for (const gone of dropQueued((x) => x.requestId === requestId)) movedToTerminal(gone);
   }, 110_000);
+}
+
+/**
+ * A request nobody answered in time: Claude Code asks in the terminal now. Its
+ * notice says so, unread, and opens the terminal; its pill stays amber until
+ * the agent carries on (the next hook event sets its state).
+ */
+function movedToTerminal(request: ApprovalInfo) {
+  const key = `request/${request.requestId}`;
+  const notice = Notices.items.find((item) => item.key === key);
+  // Taken out and added again: now, unread, at the top of the list.
+  if (notice) Notices.remove(notice.id);
+  Notices.add({ key, kind: "agents",
+    source: notice?.source ?? State.tasks.find((task) => task.id === request.pillId)?.name ?? request.pillId,
+    title: t("Pending in the terminal"), detail: notice?.detail ?? request.tool,
+    important: true, pill: request.pillId, target: "terminal" });
+}
+
+/** Keeps the pill of a request that moved to the terminal amber, as a waiting one. */
+function keepWaiting(request: ApprovalInfo) {
+  if (State.pendingApproval?.pillId === request.pillId) return;
+  State.updateTask(request.pillId, request.questions ? "question" : "approval");
+}
+
+/**
+ * The card on screen ran out of time. An open permission card says so for a
+ * few seconds, with the way to the terminal; anything else goes at once.
+ */
+function expirePendingCard(island: Island) {
+  const request = State.pendingApproval;
+  if (!request) return;
+  movedToTerminal(request);
+  const onScreen = State.mode === "expanded" && State.view === "approval" && !request.questions;
+  if (!onScreen || State.approvalQueue.length > 0) {
+    dropPendingCard(island);
+    keepWaiting(request);
+    return;
+  }
+  State.pendingApproval = { ...request, expired: true };
+  State.notify();
+  window.setTimeout(() => leaveExpiredCard(island, request.requestId), EXPIRED_CARD_MS);
+}
+
+/** The "moved to the terminal" card goes: seen, opened, or its few seconds are up. */
+export function leaveExpiredCard(island: Island, requestId?: string): void {
+  const request = State.pendingApproval;
+  if (!request?.expired || (requestId && request.requestId !== requestId)) return;
+  dropPendingCard(island);
+  keepWaiting(request);
 }
 
 /** Takes requests out of the line (their relay is released by the caller or gone). */
@@ -229,6 +279,14 @@ interface HookPayload {
   rate_limits?: unknown;
   /** SubagentStart / SubagentStop: "Explore", "general-purpose"…; "" for Claude Code's own helpers. */
   agent_type?: string;
+  /** SessionStart: "startup", "resume", "clear" or "compact". */
+  source?: string;
+}
+
+/** Where a session starts from, as the log writes it: only words Claude Code uses. */
+const SESSION_SOURCES = new Set(["startup", "resume", "clear", "compact"]);
+function sessionSource(source: unknown): string {
+  return typeof source !== "string" ? "none" : SESSION_SOURCES.has(source) ? source : "other";
 }
 
 const PROJECT_ALIASES: Record<string, string> = {};
@@ -402,12 +460,14 @@ function showSession(s: AgentSession) {
  * A turn that never said it was over: the terminal was closed by force, or the
  * answer interrupted. The pill stops claiming work nobody is doing.
  */
-function sessionWentQuiet(s: AgentSession) {
+function sessionWentQuiet(s: AgentSession, hadTools = false) {
   // The transcript watcher still follows this Codex turn: long, not dead.
   if (s.agent === "agent_codex" && watchedCodexTurn?.session === s.id) {
     Sessions.work(s, "working");
     return;
   }
+  // How many turns only the timer closed (no Stop came): the agent's ID, no more.
+  void Bridge.event("agents", "ok", "turn_closed_by_silence", { agent: s.agent, tool_running: hadTools });
   const task = State.tasks.find((x) => x.id === s.agent);
   if (!task || (task.state !== "thinking" && task.state !== "working")) return;
   const other = Sessions.otherBusy(s.agent, s.id);
@@ -516,7 +576,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
     // Silence here used to cost Claude Code nearly two minutes: the relay waited
     // for a decision from an island that had already decided not to look. Say so,
     // and the terminal takes the question immediately.
-    if (payload.request_id) void Bridge.approvalDecline(payload.request_id);
+    if (payload.request_id) void Bridge.approvalDecline(payload.request_id, "paused");
     return;
   }
 
@@ -539,7 +599,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
   // Release unsupported permission hooks before they can affect session state.
   // This includes Codex sessions with an older copy of Nubo's hook loaded.
   if (name === "PermissionRequest" && !takesCard(validAgent, payload.nubo_kind)) {
-    if (payload.request_id) void Bridge.approvalDecline(payload.request_id);
+    if (payload.request_id) void Bridge.approvalDecline(payload.request_id, "unsupported");
     return;
   }
   if (isCodex) {
@@ -552,7 +612,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
     // can open a short-lived background session immediately after Stop.
     if (name === "SessionStart" && (working || current?.state === "finished")) return;
     if (codexStop && differentSession && CODEX_WORK_EVENTS.has(name)) {
-      if (payload.request_id) void Bridge.approvalDecline(payload.request_id);
+      if (payload.request_id) void Bridge.approvalDecline(payload.request_id, "codex_stale");
       return;
     }
     // The session can close before the pending response card is shown.
@@ -560,7 +620,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
     const alreadyConfirmed = payload.turn_id && completedCodexTurn?.session === sessionId
       && completedCodexTurn.turn === payload.turn_id;
     if (alreadyConfirmed && (name === "Stop" || CODEX_WORK_EVENTS.has(name))) {
-      if (payload.request_id) void Bridge.approvalDecline(payload.request_id);
+      if (payload.request_id) void Bridge.approvalDecline(payload.request_id, "codex_stale");
       return;
     }
     if (TURN_OVER.has(name) && name !== "UserPromptSubmit") {
@@ -671,7 +731,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
   );
   for (const approval of dropQueued(settled)) {
     if (name === "PostToolUse" || name === "PostToolUseFailure") Notices.acknowledgeRequest(approval.requestId);
-    if (approval.requestId) void Bridge.approvalDecline(approval.requestId);
+    if (approval.requestId) void Bridge.approvalDecline(approval.requestId, "settled");
   }
 
   // The turn that asked for a permission is over — answered in the terminal,
@@ -680,7 +740,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
   const pending = State.pendingApproval;
   if (pending && settled(pending)) {
     if (name === "PostToolUse" || name === "PostToolUseFailure") Notices.acknowledgeRequest(pending.requestId);
-    if (pending.requestId) void Bridge.approvalDecline(pending.requestId);
+    if (pending.requestId) void Bridge.approvalDecline(pending.requestId, "settled");
     dropPendingCard(island);
   }
 
@@ -717,6 +777,19 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         break;
       case "SubagentStart":
         if (isCodex) Sessions.work(session, "working");
+        Sessions.subagentStarted(session);
+        break;
+      case "SubagentStop":
+        // Claude Code's own helpers stop with an empty type and never start.
+        // The log counts the real ones: the rest of "hook SubagentStop" are helpers.
+        if (payload.agent_type !== "") {
+          Sessions.subagentEnded(session);
+          void Bridge.event("agents", "ok", "subagent_stop", { type: "real", agent: agentId });
+        }
+        break;
+      case "SessionStart":
+        // A resumed or compacted session is not a new one: the log says which.
+        void Bridge.event("agents", "ok", "session_start", { source: sessionSource(payload.source), agent: agentId });
         break;
       case "Stop":
       case "StopFailure":
@@ -920,15 +993,19 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         const t = State.tasks.find((x) => x.id === agentId);
         if (t) t.finalLine = finalText;
       }
-      Sound.play("finish");
       const asking = finishedTask?.inputQuestion && !finishedTask.inputQuestion.acknowledged;
       const eligible = focused || agentId === focusBeforeAlert || agentId === State.focusBeforeApproval ||
         State.settings.alertsFromAllPills || isCodex;
+      const lookup = !asking && eligible && !!finishedTask;
+      // With the session's terminal already in front, the end is seen there:
+      // no chime for it (the lookup below says, within 1.2 s).
+      if (!lookup) Sound.play("finish");
       if (!asking && eligible && finishedTask) {
         const snapshot = { ...finishedTask, state: "finished" as const, steps: [...finishedTask.steps] };
         const deliver = reserveAlert();
         if (occupied()) State.setPillBadge(agentId, "finished");
         const ready = (visible: boolean) => {
+          if (!visible) Sound.play("finish");
           const current = State.tasks.find(task => task.id === agentId);
           // The pill moved on: with this session's next turn the card is out of
           // date, with another session's work it is not.
@@ -962,7 +1039,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
             .catch(() => { failed = true; return false; });
           void Promise.race([lookup, fallback]).then(visible => {
             window.clearTimeout(timeout);
-            void Bridge.log(`completion foreground: agent=${validAgent??"claude"} visible=${visible===true} timeout=${timedOut} failed=${failed}`);
+            void Bridge.event("agents", failed ? "warn" : "ok", "completion_foreground", { agent: validAgent ?? "claude", visible: visible === true, timeout: timedOut, failed });
             ready(visible === true);
           });
         }
@@ -1083,7 +1160,7 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
       // to its own terminal.
       const totalPending = (State.pendingApproval ? 1 : 0) + State.approvalQueue.length;
       if (totalPending >= MAX_PENDING) {
-        if (requestId) void Bridge.approvalDecline(requestId);
+        if (requestId) void Bridge.approvalDecline(requestId, "queue_full");
         break;
       }
 
@@ -1106,16 +1183,19 @@ function handleHook(island: Island, payload: HookPayload, settledCodexStop = fal
         command: approvalTarget(tool, input),
         ...(payload.nubo_command_cut === true ? { commandCut: true } : {}),
         ...(questions ? { questions } : {}),
+        arrivedAt: performance.now(),
       };
       Notices.add({ key: `request/${requestId}`, kind: "agents",
         source: State.tasks.find((task) => task.id === agentId)?.name ?? agentId,
         title: questions ? t("Question") : t("Permission required"), detail: tool,
         important: true, pill: agentId, request: requestId, target: "approval" });
 
-      // Nubo answers within 108 s or not at all; after that the terminal has
+      // Nubo answers within 105 s or not at all; after that the terminal has
       // taken over and the card would be lying.
       armRequestTimeout(island, requestId);
       Sound.play(view);
+      // A card that only says the last one moved to the terminal makes way.
+      if (State.pendingApproval?.expired) leaveExpiredCard(island);
       if (requestMustWait()) {
         // Another request is up, or the user is busy in the island: this one
         // waits in line, its pill badged, and what is on screen stays as it is.

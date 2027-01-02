@@ -1,5 +1,4 @@
 import { Notices, type Notice, type NoticeKind } from "../core/notifications";
-import { Bridge } from "../core/bridge";
 import { State } from "../core/state";
 import { pendingAlarms } from "../core/alarms";
 import { pillDefinition } from "../core/pills";
@@ -12,6 +11,7 @@ import { h, svg } from "./dom";
 import { ICONS } from "./icons";
 import { language, t, tl } from "../i18n/i18n";
 import type { ViewActions, ViewHost } from "./views";
+import { saveSettings } from "../core/settings-save";
 
 const COLORS = { agents: "#75cda9", reminders: "#b6a0ef", updates: "#87b9ed", integrations: "#b795db", nubo: "#a69bde" };
 function identity(item: Notice) {
@@ -126,7 +126,7 @@ export function buildNotifications(actions: ViewActions): ViewHost {
 
   function saveFilters(category: NoticeKind | "all", onlyUnread: boolean) {
     State.settings = {...State.settings,notificationFilter:category,notificationUnread:onlyUnread};
-    void Bridge.saveSettings(State.settings);
+    void saveSettings();
     selected=null;limit=PAGE;list.scrollTop=0;render();
   }
 
@@ -140,6 +140,10 @@ export function buildNotifications(actions: ViewActions): ViewHost {
       if (pending && pending.requestId === item.request) actions.setView(pending.questions ? "question" : "approval");
       return;
     }
+    if (item.target === "terminal") {
+      if (item.pill && State.tasks.some((task) => task.id === item.pill)) { actions.setFocus(item.pill); actions.openTerminal(); }
+      return;
+    }
     if (item.target) { actions.setView(item.target); return; }
     if (item.pill && State.tasks.some((task) => task.id === item.pill)) {
       actions.setFocus(item.pill); actions.setView("overview");
@@ -147,6 +151,7 @@ export function buildNotifications(actions: ViewActions): ViewHost {
   }
   function canOpen(item: Notice) {
     return item.target === "approval" ? !!item.request && State.pendingApproval?.requestId === item.request :
+      item.target === "terminal" ? !!item.pill && State.tasks.some((task) => task.id === item.pill) :
       !!item.target || !!(item.pill && State.tasks.some((task) => task.id === item.pill));
   }
   const categories = () => [

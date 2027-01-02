@@ -21,6 +21,7 @@ import { N_, t, tl } from "../i18n/i18n";
 import { HOST_OS } from "../core/pills";
 import { MailChat, splitPlan } from "../core/mail";
 import { mailPlanCard } from "./mailplan";
+import { saveSettings as saveIslandSettings } from "../core/settings-save";
 
 const STRINGS = {
   placeholderFirst: N_("Ask me anything…"),
@@ -81,7 +82,7 @@ function contextChip(label: string): HTMLElement {
 }
 
 function saveSettings() {
-  void Bridge.saveSettings(State.settings);
+  void saveIslandSettings();
 }
 
 // ── Model picker ──────────────────────────────────────────────────────────────

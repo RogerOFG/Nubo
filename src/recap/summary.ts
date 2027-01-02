@@ -17,6 +17,10 @@ export interface RecapTurn {
   linesRemoved: number;
   commandsRun: number;
   questions: number;
+  /** Tool calls that failed; absent in a turn recorded before they were counted. */
+  toolFailures?: number;
+  /** The turn ended in an error (StopFailure) rather than a normal stop. */
+  failed?: boolean;
 }
 
 export interface RecapDecision {

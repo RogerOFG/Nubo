@@ -48,6 +48,26 @@ fn my_uid() -> u32 {
     unsafe { libc::getuid() }
 }
 
+/// When the process started (clock ticks after boot, field 22 of its stat
+/// line), if it is alive and the user's: what tells the same process from a
+/// newer one with its PID (session_window.rs keeps sessions across restarts).
+pub fn process_identity(pid: u32) -> Option<u64> {
+    if pid <= 1 || std::fs::metadata(format!("/proc/{pid}")).ok()?.uid() != my_uid() {
+        return None;
+    }
+    start_time(&std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?)
+}
+
+/// Field 22 of a stat line, counted after the name, which may hold spaces.
+fn start_time(line: &str) -> Option<u64> {
+    line[line.rfind(')')? + 1..].split_ascii_whitespace().nth(19)?.parse().ok().filter(|t| *t > 0)
+}
+
+/// Windows are not kept per session on Linux (see session_window.rs).
+pub fn window_alive(_hwnd: isize, _pid: u32) -> bool {
+    false
+}
+
 /// The ancestors of a process, nearest first, below the top of the tree.
 pub fn process_ancestors(pid: u32) -> Vec<u32> {
     let uid = my_uid();
@@ -498,6 +518,19 @@ mod kitty {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_process_is_known_by_when_it_started() {
+        let line = "4242 (tmux: server) S 1 4242 4242 0 -1 4194624 543 0 0 0 12 3 0 0 20 0 1 0 987654 12345678 900";
+        assert_eq!(start_time(line), Some(987654));
+        assert_eq!(start_time("4242 (x) S 1"), None);
+        assert_eq!(start_time("no parenthesis"), None);
+        let me = std::process::id();
+        assert!(process_identity(me).is_some(), "this test's own process is alive and ours");
+        assert_eq!(process_identity(me), process_identity(me));
+        assert_eq!(process_identity(1), None);
+        assert!(!window_alive(1, me));
+    }
 
     #[test]
     fn the_best_way_comes_first_for_each_desktop() {

@@ -8,6 +8,33 @@ export async function openSingleSessionChoice(choices: readonly {id:string}[], o
   try {return await open(choices[0].id)===true;}catch{return false;}
 }
 
+/** The picker's entry that resumes the session instead of choosing a window. */
+export const RESUME_CHOICE = "nubo:resume";
+
+/** Claude Code's session IDs: only one of these goes to `claude --resume`. */
+const SESSION_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The pills of Claude Code's own sessions, which `claude --resume` can open again. */
+const RESUMABLE_PILLS = new Set(["integration_claude", "agent_cursor"]);
+
+/** A session "Resume in a new terminal" can open: Claude Code's, with its ID and its folder. */
+export function canResume(taskId: string | undefined, target: { sessionId: string | null; path: string | null }): boolean {
+  return !!taskId && RESUMABLE_PILLS.has(taskId) && !!target.sessionId && SESSION_UUID.test(target.sessionId)
+    && !!target.path && /^(?:[a-z]:[\\/]|\/)/i.test(target.path);
+}
+
+/**
+ * What "Open terminal" offers when the session's window was not found: a live
+ * session's windows to choose from, never a second copy of it; an ended one,
+ * only to resume it; when the system cannot tell (null), both.
+ */
+export function fallbackChoices<T>(windows: T[], alive: boolean | null, resumable: boolean): { windows: T[]; resume: boolean } {
+  if (!resumable) return { windows, resume: false };
+  if (alive === true) return { windows, resume: false };
+  if (alive === false) return { windows: [], resume: true };
+  return { windows, resume: true };
+}
+
 /** Resolve the source of the visible card, rather than a newer session on its pill. */
 export function sessionTarget(task: AgentTask | null | undefined, view: IslandViewName, pending: ApprovalInfo | null) {
   if (view === "finished" && task?.finishedOrigin) return { ...task.finishedOrigin };

@@ -87,3 +87,50 @@ test("a command the relay shortened can be denied or sent to the terminal, never
   assert.ok(buttons().some((b) => b.startsWith("Allow")));
   assert.equal("truncated" in linkSnapshot().approval, false);
 });
+
+test("the card tells the user's own key for coming back to it, when that key works", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { State: S } = await import("../src/core/state.ts");
+  const keep = S.settings.shortcuts;
+  t.after(() => { S.settings.shortcuts = keep; });
+  S.settings.shortcuts = {};
+  const { view } = card("npm test");
+  const hint = () => view.el.querySelector("fold-keys");
+  const fold = () => view.el.querySelector("fold").querySelector("icon-btn");
+  assert.equal(hint().textContent, "Back with Ctrl+Alt+A");
+  assert.equal(hint().hidden, false);
+  assert.match(fold().title, /Ctrl\+Alt\+A brings the card back/);
+  // Rust says another app has those keys: nothing is promised.
+  emit("shortcuts-status", { actions: [{ id: "goToAlert", status: "inUse" }], blocked: null, command: "" });
+  view.sync();
+  assert.equal(hint().hidden, true);
+  assert.equal(fold().title, "Later — keep it waiting");
+  emit("shortcuts-status", { actions: [{ id: "goToAlert", status: "active" }], blocked: null, command: "" });
+  S.settings.shortcuts = { goToAlert: { keys: "Ctrl+Shift+J", enabled: true } };
+  view.sync();
+  assert.equal(hint().textContent, "Back with Ctrl+Shift+J");
+  S.settings.shortcuts = { goToAlert: { keys: "Ctrl+Shift+J", enabled: false } };
+  view.sync();
+  assert.equal(hint().hidden, true);
+  // The question card has the same corner.
+  S.settings.shortcuts = {};
+  S.pendingApproval = { requestId: "q9", sessionId: "s", pillId: "integration_claude", tool: "AskUserQuestion", command: "",
+    questions: [{ question: "Which?", multiSelect: false, options: [{ label: "A", description: "" }, { label: "B", description: "" }] }] };
+  const asked = buildQuestion({ answer() {}, foldApproval() {} });
+  asked.sync();
+  assert.equal(asked.el.querySelector("fold-keys").textContent, "Back with Ctrl+Alt+A");
+});
+
+test("the compact island tells the keys once, after the first fold only", async () => {
+  const { firstFoldHint } = await import("../src/island/alert-shortcut.ts");
+  const stored = new Map();
+  const keep = globalThis.localStorage;
+  globalThis.localStorage = { getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => stored.set(k, String(v)) };
+  assert.equal(firstFoldHint(), true);
+  assert.equal(firstFoldHint(), false);
+  assert.equal(firstFoldHint(), false);
+  // Storage refused: no tip rather than one every time.
+  globalThis.localStorage = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); } };
+  assert.equal(firstFoldHint(), false);
+  globalThis.localStorage = keep;
+});

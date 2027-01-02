@@ -10,8 +10,8 @@
 // 12-week rolling window and a hard cap on its length, and is written whole to
 // a temporary file then renamed over the old one, so a crash never leaves half
 // a file. Nothing in it ever leaves the machine.
-// Active turns are checkpointed a few seconds after a work event, several events
-// at a time: the whole history is written each time. Session and file keys
+// Active and finished turns are checkpointed a few seconds after a work event
+// or a Stop, several events at a time: the whole history is written each time. Session and file keys
 // are SHA-256 fingerprints so a restarted app can continue the same counters.
 //
 // Aggregation (weeks, top agent, busiest day…) happens in the island
@@ -84,6 +84,12 @@ pub struct Turn {
     pub lines_removed: u32,
     pub commands_run: u32,
     pub questions: u32,
+    /// Tool calls that failed (PostToolUseFailure). Absent in a recap written before it was counted.
+    #[serde(default)]
+    pub tool_failures: u32,
+    /// The turn ended in an error (StopFailure) rather than a normal stop.
+    #[serde(default)]
+    pub failed: bool,
 }
 
 /// A click on Allow or Deny in the island.
@@ -153,10 +159,12 @@ struct Draft {
     lines_removed: u32,
     commands_run: u32,
     questions: u32,
+    #[serde(default)]
+    tool_failures: u32,
 }
 
 impl Draft {
-    fn into_turn(self, end: i64) -> Turn {
+    fn into_turn(self, end: i64, failed: bool) -> Turn {
         Turn {
             agent: self.agent,
             project: self.project,
@@ -167,6 +175,8 @@ impl Draft {
             lines_removed: self.lines_removed,
             commands_run: self.commands_run,
             questions: self.questions,
+            tool_failures: self.tool_failures,
+            failed,
         }
     }
 }
@@ -210,7 +220,8 @@ impl Recap {
     }
 
     /// One hook event, as the relay delivered it. True when its counts wait for
-    /// a `flush` nobody has been asked for yet.
+    /// a `flush` nobody has been asked for yet. A finished turn waits for it too:
+    /// saving it at once, with the lock held, cost every Stop a full write.
     pub fn observe(&mut self, payload: &Value, now: i64) -> bool {
         if !self.history.prefs.enabled {
             return false;
@@ -234,6 +245,10 @@ impl Recap {
                     draft.questions = draft.questions.saturating_add(1);
                 }
             }
+            "PostToolUseFailure" => {
+                let draft = self.draft(&key, &agent, payload, now);
+                draft.tool_failures = draft.tool_failures.saturating_add(1);
+            }
             "PostToolUse" => {
                 let tool = text(payload, "tool_name");
                 let input = payload.get("tool_input").unwrap_or(&Value::Null);
@@ -249,14 +264,15 @@ impl Recap {
             // a session quit mid-turn still worked.
             "Stop" | "StopFailure" | "Interrupt" | "SessionEnd" => {
                 if let Some(draft) = self.drafts.remove(&key) {
-                    self.history.turns.push(draft.into_turn(now));
+                    self.history.turns.push(draft.into_turn(now, event == "StopFailure"));
                     self.prune(now);
-                    self.save();
+                    return !std::mem::replace(&mut self.dirty, true);
                 }
             }
             _ => {}
         }
-        matches!(event, "UserPromptSubmit" | "PreToolUse" | "PostToolUse") && !std::mem::replace(&mut self.dirty, true)
+        matches!(event, "UserPromptSubmit" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure")
+            && !std::mem::replace(&mut self.dirty, true)
     }
 
     /// Writes what `observe` left in memory, if anything.
@@ -281,6 +297,7 @@ impl Recap {
             lines_removed: 0,
             commands_run: 0,
             questions: 0,
+            tool_failures: 0,
         });
         draft.last_event = now;
         draft
@@ -297,7 +314,7 @@ impl Recap {
         };
         if let Some(draft) = self.drafts.remove(&key) {
             let end = draft.last_event;
-            self.history.turns.push(draft.into_turn(end));
+            self.history.turns.push(draft.into_turn(end, false));
         }
     }
 
@@ -316,7 +333,7 @@ impl Recap {
         for key in stale {
             if let Some(draft) = self.drafts.remove(&key) {
                 let end = draft.last_event;
-                self.history.turns.push(draft.into_turn(end));
+                self.history.turns.push(draft.into_turn(end, false));
             }
         }
         self.prune(now);
@@ -884,7 +901,8 @@ mod tests {
             "file_path": "/home/me/code/nubo/b.rs", "content": "one\ntwo\nthree\n" } })), T0 + 40);
         r.observe(&event("PostToolUse", "s1", json!({ "tool_name": "Edit", "tool_input": {
             "file_path": "/home/me/code/nubo/a.rs", "old_string": "x", "new_string": "y" } })), T0 + 50);
-        r.observe(&event("Stop", "s1", json!({})), T0 + HOUR);
+        assert!(!r.observe(&event("Stop", "s1", json!({})), T0 + HOUR), "the write already asked for covers it");
+        r.flush();
 
         let view = r.view(0);
         assert_eq!(view.turns, vec![Turn {
@@ -897,6 +915,8 @@ mod tests {
             lines_removed: 1 + 1,
             commands_run: 1,
             questions: 1,
+            tool_failures: 0,
+            failed: false,
         }]);
 
         // Only counts and names reach the disk.
@@ -909,7 +929,69 @@ mod tests {
     }
 
     #[test]
-    fn work_events_are_written_together_and_a_finished_turn_at_once() {
+    fn failed_tools_and_a_failed_turn_are_counted() {
+        let dir = scratch("failures");
+        let file = dir.join("recap.json");
+        let mut r = Recap::load(file.clone(), T0);
+        r.observe(&event("UserPromptSubmit", "s1", json!({})), T0);
+        r.observe(&event("PreToolUse", "s1", json!({ "tool_name": "Bash" })), T0 + 1);
+        r.observe(&event("PostToolUseFailure", "s1", json!({ "tool_name": "Bash", "error": "exit 1: secret output" })), T0 + 2);
+        r.observe(&event("PostToolUseFailure", "s1", json!({ "tool_name": "Read" })), T0 + 3);
+        r.observe(&event("StopFailure", "s1", json!({ "error": "rate limited" })), T0 + 4);
+        // A turn that only failed a tool still ends well.
+        r.observe(&event("PostToolUseFailure", "s2", json!({ "tool_name": "Edit" })), T0 + 5);
+        r.observe(&event("Stop", "s2", json!({})), T0 + 6);
+        // An interrupted turn is not a failed one.
+        r.observe(&event("UserPromptSubmit", "s3", json!({})), T0 + 7);
+        r.observe(&event("Interrupt", "s3", json!({})), T0 + 8);
+
+        let turns = r.view(0).turns;
+        let summary: Vec<_> = turns.iter().map(|t| (t.tool_failures, t.failed)).collect();
+        assert_eq!(summary, [(2, true), (1, false), (0, false)]);
+        assert_eq!(turns[0].commands_run, 1, "a failed command still ran");
+        // Finished turns reach the disk with the next checkpoint (N-16).
+        r.flush();
+        let written = std::fs::read_to_string(&file).unwrap();
+        for secret in ["secret output", "rate limited"] {
+            assert!(!written.contains(secret), "{secret} must not be stored");
+        }
+        assert_eq!(on_disk(&file)["turns"][0]["toolFailures"], 2);
+        assert_eq!(on_disk(&file)["turns"][0]["failed"], true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_tool_is_kept_across_a_restart_mid_turn() {
+        let dir = scratch("failure-restart");
+        let file = dir.join("recap.json");
+        let mut r = Recap::load(file.clone(), T0);
+        assert!(r.observe(&event("PostToolUseFailure", "s", json!({ "tool_name": "Bash" })), T0), "it asks for a write");
+        r.flush();
+        let mut again = Recap::load(file.clone(), T0 + 10);
+        again.observe(&event("Stop", "s", json!({})), T0 + 11);
+        assert_eq!(again.view(0).turns[0].tool_failures, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_recap_written_before_failures_were_counted_still_loads() {
+        let dir = scratch("failures-old");
+        let file = dir.join("recap.json");
+        std::fs::write(&file, json!({
+            "schemaVersion": 1,
+            "turns": [{ "agent": "integration_claude", "project": "p", "start": T0 - 60, "end": T0,
+                "filesChanged": 1, "linesAdded": 2, "linesRemoved": 0, "commandsRun": 3, "questions": 0 }],
+            "active": { "integration_claude/s": { "agent": "integration_claude", "project": "p", "start": T0 - 5,
+                "lastEvent": T0 - 5, "paths": [], "linesAdded": 0, "linesRemoved": 0, "commandsRun": 0, "questions": 0 } },
+        }).to_string()).unwrap();
+        let r = Recap::load(file.clone(), T0);
+        let turns = r.view(0).turns;
+        assert_eq!((turns.len(), turns[0].commands_run, turns[0].tool_failures, turns[0].failed), (1, 3, 0, false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn work_events_and_finished_turns_are_written_together() {
         let dir = scratch("checkpoint");
         let file = dir.join("recap.json");
         let mut r = Recap::load(file.clone(), T0);
@@ -921,8 +1003,19 @@ mod tests {
         r.flush();
         assert_eq!(on_disk(&file)["active"].as_object().unwrap().len(), 1);
         assert!(r.observe(&event("PreToolUse", "s", json!({"tool_name": "Bash"})), T0 + 60));
-        r.observe(&event("Stop", "s", json!({})), T0 + 61);
+        assert!(!r.observe(&event("Stop", "s", json!({})), T0 + 61), "it waits for the same write");
+        assert!(on_disk(&file)["turns"].as_array().unwrap().is_empty());
+        r.flush();
         assert_eq!(on_disk(&file)["turns"][0]["commandsRun"], 50);
+        assert!(!r.dirty);
+
+        // With nothing waiting, a finished turn asks for a write of its own.
+        r.observe(&event("UserPromptSubmit", "s", json!({})), T0 + 70);
+        r.flush();
+        assert!(r.observe(&event("Stop", "s", json!({})), T0 + 80));
+        assert!(!r.observe(&event("Stop", "s", json!({})), T0 + 81), "a Stop with no turn writes nothing");
+        r.flush();
+        assert_eq!(on_disk(&file)["turns"].as_array().unwrap().len(), 2);
         assert!(!r.dirty);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -950,6 +1043,7 @@ mod tests {
         resumed.observe(&edit, T0 + 40);
         resumed.observe(&event("Stop", "private-session", json!({})), T0 + 50);
         resumed.observe(&event("Stop", "private-session", json!({})), T0 + 51);
+        resumed.flush();
         let after = Recap::load(file.clone(), T0 + 60);
         assert_eq!(after.view(0).turns.len(), 1);
         assert_eq!(after.view(0).turns[0].files_changed, 1);
@@ -1056,6 +1150,7 @@ mod tests {
             r.history.turns.push(Turn {
                 agent: "integration_claude".into(), project: "p".into(), start, end: start + 60,
                 files_changed: 0, lines_added: 0, lines_removed: 0, commands_run: 0, questions: 0,
+                tool_failures: 0, failed: false,
             });
         }
         r.history.decisions.push(Decision { agent: "integration_claude".into(), date: old, decision: "allow".into() });
@@ -1077,6 +1172,7 @@ mod tests {
             r.history.turns.push(Turn {
                 agent: "a".into(), project: "p".into(), start: T0 - i, end: T0,
                 files_changed: 0, lines_added: 0, lines_removed: 0, commands_run: 0, questions: 0,
+                tool_failures: 0, failed: false,
             });
         }
         r.prune(T0);
@@ -1158,6 +1254,7 @@ mod tests {
 
         r.observe(&event("UserPromptSubmit", "s", json!({})), T0);
         r.observe(&event("Stop", "s", json!({})), T0 + 60);
+        r.flush();
         let mut expected = vec!["recap.json".to_string(), aside[0].clone()];
         expected.sort();
         assert_eq!(names(&dir), expected);

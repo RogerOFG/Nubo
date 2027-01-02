@@ -8,11 +8,12 @@ import { readFileSync } from "node:fs";
 import { calls, emit, sent } from "./tauri.mjs";
 import {
   ALTGR_CHARACTERS, ISLAND_SHORTCUTS, KEY_NAMES, SHORTCUTS, SHORTCUT_TEXT, activeKeys, altGrClashes,
-  cyclePill, displayKeys, duplicates, effective, formatKeys, islandKeyAction, navigate, normalizeKeys,
+  approvalKeyAction, approvalKeys, cyclePill, displayKeys, duplicates, effective, formatKeys, islandKeyAction, navigate, normalizeKeys,
   parseKeys, pillByNumber, recordPress,
 } from "../src/core/shortcuts.ts";
 import { registerShortcutHandlers, runGlobalShortcut, runIslandKey } from "../src/island/shortcuts.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
+import { goToAlertKeys } from "../src/core/shortcuts.ts";
 
 const MAC_IDS = [
   "toggleIsland", "openChat", "goToAlert", "jumpToTerminal", "attachFrontWindow",
@@ -37,6 +38,24 @@ test("every default parses, is canonical and holds Ctrl+Alt", () => {
 
 test("no two defaults share a combination", () => {
   assert.deepEqual(duplicates(SHORTCUTS.map((d) => [d.id, d.defaultKeys])), new Set());
+});
+
+test("the key shown for coming back to a card is the user's own, and only when it works", () => {
+  assert.equal(goToAlertKeys({}), "Ctrl+Alt+A");
+  assert.equal(goToAlertKeys({ goToAlert: { keys: "Ctrl+Shift+Up", enabled: true } }), "Ctrl+Shift+↑");
+  assert.equal(goToAlertKeys({ goToAlert: { keys: "Ctrl+Alt+A", enabled: false } }), null);
+  assert.equal(goToAlertKeys({ goToAlert: { keys: "", enabled: true } }), null);
+  // Shared with another action that is on: neither works, so neither is shown.
+  assert.equal(goToAlertKeys({ goToAlert: { keys: "Ctrl+Alt+T", enabled: true } }), null);
+  assert.equal(goToAlertKeys({ goToAlert: { keys: "Ctrl+Alt+T", enabled: true }, jumpToTerminal: { keys: "Ctrl+Alt+T", enabled: false } }),
+    "Ctrl+Alt+T");
+  // What Rust says wins: taken by another app, or not registered at all.
+  const report = (status, trigger) => ({ actions: [{ id: "goToAlert", status, ...(trigger ? { trigger } : {}) }] });
+  assert.equal(goToAlertKeys({}, report("active")), "Ctrl+Alt+A");
+  assert.equal(goToAlertKeys({}, report("inUse")), null);
+  assert.equal(goToAlertKeys({}, report("typesCharacter")), null);
+  assert.equal(goToAlertKeys({}, { actions: [] }), null);
+  assert.equal(goToAlertKeys({}, report("active", "Super+A")), "Super+A");
 });
 
 test("no default types a character with AltGr on the checked European layouts", () => {
@@ -271,6 +290,40 @@ test("Ctrl+↓ ↑ walk a card's list, Ctrl+O opens, Ctrl+E is the overview's di
   assert.equal(SHORTCUT_TEXT.island.diff, "Open / close current diff");
 });
 
+test("a permission card answers to a bare Y or N, or the language's own letters", () => {
+  const en = { inTextField: false, language: "en" };
+  assert.equal(approvalKeyAction(press({ key: "y", code: "KeyY" }), en), "allow");
+  assert.equal(approvalKeyAction(press({ key: "Y", code: "KeyY", shiftKey: true }), en), "allow");
+  assert.equal(approvalKeyAction(press({ key: "n", code: "KeyN" }), en), "deny");
+  // QWERTZ: the key labelled Y is where QWERTY has Z.
+  assert.equal(approvalKeyAction(press({ key: "y", code: "KeyZ" }), en), "allow");
+  assert.equal(approvalKeyAction(press({ key: "z", code: "KeyY" }), en), null);
+  // Never with a modifier, held down, while composing, or in a text field.
+  assert.equal(approvalKeyAction(press({ key: "y", code: "KeyY", ctrlKey: true }), en), null);
+  assert.equal(approvalKeyAction(press({ key: "y", code: "KeyY", altKey: true }), en), null);
+  assert.equal(approvalKeyAction(press({ key: "y", code: "KeyY", metaKey: true }), en), null);
+  assert.equal(approvalKeyAction({ ...press({ key: "y", code: "KeyY" }), repeat: true }, en), null);
+  assert.equal(approvalKeyAction({ ...press({ key: "y", code: "KeyY" }), isComposing: true }, en), null);
+  assert.equal(approvalKeyAction(press({ key: "y", code: "KeyY" }), { ...en, inTextField: true }), null);
+  assert.equal(approvalKeyAction(press({ key: "Enter", code: "Enter" }), en), null);
+  assert.equal(approvalKeyAction(press({ key: "s", code: "KeyS" }), en), null);
+  // Sí, oui, ja, evet / hayır: and Y / N still work.
+  assert.equal(approvalKeyAction(press({ key: "s", code: "KeyS" }), { ...en, language: "es" }), "allow");
+  assert.equal(approvalKeyAction(press({ key: "y", code: "KeyY" }), { ...en, language: "es" }), "allow");
+  assert.equal(approvalKeyAction(press({ key: "o", code: "KeyO" }), { ...en, language: "fr" }), "allow");
+  assert.equal(approvalKeyAction(press({ key: "j", code: "KeyJ" }), { ...en, language: "de" }), "allow");
+  assert.equal(approvalKeyAction(press({ key: "h", code: "KeyH" }), { ...en, language: "tr" }), "deny");
+  // A layout without Latin letters goes by the key's position; Latin-script
+  // letters that aren't Y or N never answer.
+  assert.equal(approvalKeyAction(press({ key: "н", code: "KeyY" }), { ...en, language: "ru" }), "allow");
+  assert.equal(approvalKeyAction(press({ key: "т", code: "KeyN" }), { ...en, language: "ru" }), "deny");
+  assert.equal(approvalKeyAction(press({ key: "ñ", code: "Semicolon" }), { ...en, language: "es" }), null);
+  assert.deepEqual(approvalKeys("en"), { allow: "Y", deny: "N" });
+  assert.deepEqual(approvalKeys("es"), { allow: "S", deny: "N" });
+  assert.deepEqual(approvalKeys("tr"), { allow: "E", deny: "H" });
+  assert.deepEqual(approvalKeys("ja"), { allow: "Y", deny: "N" });
+});
+
 // ── What the island does ──────────────────────────────────────────────────────
 
 let did;
@@ -349,6 +402,30 @@ test("island keys are read before the chat field sees them, and only while open"
   const plain = ev({ key: "k", code: "KeyK" });
   keydown.fn(plain);
   assert.equal(plain.prevented, false);
+
+  // Y and N go to a permission card on screen, which decides whether to take them.
+  const yes = () => ev({ key: "y", code: "KeyY" });
+  did = [];
+  keydown.fn(yes());
+  assert.deepEqual(did, [], "no card, no answer");
+  State.view = "approval";
+  State.pendingApproval = { requestId: "r", sessionId: "s", pillId: "p", tool: "Bash", command: "Bash · ls" };
+  const allow = yes();
+  keydown.fn(allow);
+  assert.ok(allow.prevented && allow.stopped);
+  keydown.fn(ev({ key: "n", code: "KeyN" }));
+  assert.deepEqual(did, ["view:allow", "view:deny"]);
+  const typing = yes();
+  typing.target = { tagName: "TEXTAREA" };
+  keydown.fn(typing);
+  assert.equal(typing.prevented, false);
+  // Not on a question, not on a closed island.
+  State.pendingApproval = { ...State.pendingApproval, questions: [] };
+  keydown.fn(yes());
+  State.pendingApproval = { ...State.pendingApproval, questions: undefined };
+  State.mode = "compact";
+  keydown.fn(yes());
+  assert.deepEqual(did, ["view:allow", "view:deny"]);
 });
 
 test("the island toggle opens with the keyboard, and closes an open island", () => {
@@ -424,6 +501,14 @@ test("the terminal shortcut is the existing Open terminal (the session's window)
   State.setFocus("agent_claude-desktop");
   runGlobalShortcut(host, "jumpToTerminal", resume);
   assert.equal(sent("open_claude_desktop").length, 1);
+});
+
+test("the terminal shortcut uses the island's own Open terminal when it has one", () => {
+  State.mode = "expanded";
+  const before = sent("open_session").length;
+  runGlobalShortcut({ ...host, openTerminal: () => did.push("openTerminal") }, "jumpToTerminal", resume);
+  assert.deepEqual(did, ["openTerminal", "collapse"], "opened first, with the view it was asked on");
+  assert.equal(sent("open_session").length, before, "no second lookup");
 });
 
 test("next and previous pill wrap around and open the overview", () => {

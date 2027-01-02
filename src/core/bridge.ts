@@ -15,6 +15,10 @@ import type { Snippet } from "./snippets";
 import type { TodoData } from "./todos";
 import type { UpdateStatus } from "./update";
 import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
+import { eventLine, type LogFields, type LogLevel } from "./log-event";
+
+/** Why a permission request goes back to the terminal without a decision; pipe.rs logs only these (DECLINE_REASONS). */
+export type DeclineReason = "terminal_button" | "settled" | "paused" | "unsupported" | "codex_stale" | "queue_full";
 
 export const IS_TAURI =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -230,7 +234,17 @@ export const Bridge = {
   setSystemLanguages: (languages: string[]) => call<void>("set_system_languages", { languages }),
 
   /** The island's save, never awaited: a refusal is logged. The Nubo window uses hub/native.ts. */
-  saveSettings: (settings: Settings) => call<void>("save_settings", { settings }),
+  /** False when Rust refused them or could not write them; use core/settings-save.ts, which says so. */
+  saveSettings: async (settings: Settings): Promise<boolean> => {
+    if (!IS_TAURI) return true;
+    try {
+      await invoke<void>("save_settings", { settings });
+      return true;
+    } catch (err) {
+      console.error("[nubo] save_settings failed", err);
+      return false;
+    }
+  },
   configurationExport: () => callOrThrow<string | null>("configuration_export"),
   configurationPreview: (text: string) => callOrThrow<ConfigurationPreview>("configuration_preview", { text }),
   configurationImport: (text: string) => callOrThrow<void>("configuration_import", { text }),
@@ -293,6 +307,10 @@ export const Bridge = {
   sessionWindowChoices: () => call<{ id: string; label: string }[]>("session_window_choices"),
   completionInForeground: (sessionId: string, agent: string) => call<boolean>("completion_in_foreground", { sessionId, agent }),
   selectSessionWindow: (sessionId: string, id: string) => call<boolean>("select_session_window", { sessionId, id }),
+  /** Whether the session's Claude Code process still runs; null where the system cannot tell. */
+  sessionAlive: (sessionId: string) => call<boolean | null>("session_alive", { sessionId }),
+  /** "Resume in a new terminal": `claude --resume <session>` in its folder. False when it couldn't. */
+  resumeSession: (sessionId: string, folder: string) => call<boolean>("resume_session", { sessionId, folder }),
 
   /** The Claude desktop app, for the Claude Desktop pill (Windows only). */
   openClaudeDesktop: () => call<boolean>("open_claude_desktop"),
@@ -325,8 +343,10 @@ export const Bridge = {
   finishTutorial: () => call<void>("finish_tutorial"),
   replayTutorial: () => call<void>("replay_tutorial"),
 
-  /** Writes to %LOCALAPPDATA%\Nubo\nubo.log, next to the Rust lines. */
-  log: (message: string) => call<void>("log_line", { message }),
+  /** Writes an event to %LOCALAPPDATA%\Nubo\nubo.log, next to the Rust lines (see ./log-event.ts). Free text
+   *  would go there as `ui.unknown`. */
+  event: (area: string, level: LogLevel, code: string, fields?: LogFields) =>
+    call<void>("log_line", { message: eventLine(area, level, code, fields) }),
 
   // ── Claude Code hooks ─────────────────────────────────────────────────────
   hooksStatus: () => call<HookStatus>("hooks_status"),
@@ -380,8 +400,8 @@ export const Bridge = {
   approvalAnswer: (requestId: string, answers: Record<string, string | string[]>) =>
     call<void>("approval_answer", { requestId, answers }),
 
-  /** "Nobody can act on this" — Claude Code asks in the terminal right away. */
-  approvalDecline: (requestId: string) => call<void>("approval_decline", { requestId }),
+  /** "Nobody can act on this" — Claude Code asks in the terminal right away. `reason` goes to nubo.log. */
+  approvalDecline: (requestId: string, reason: DeclineReason) => call<void>("approval_decline", { requestId, reason }),
 
   // ── Phone link (Nubo for Android) ───────────────────────────────────────
   phoneLinkStatus: () => call<PhoneLinkStatus>("phone_link_status"),

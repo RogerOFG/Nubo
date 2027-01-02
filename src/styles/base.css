@@ -286,7 +286,8 @@ body {
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.95);
   transform: scaleY(0.235);
-  transition: transform 0.09s linear;
+  /* As long as one read of the level (EQ_READ_MS), so the bars glide between reads. */
+  transition: transform 0.2s linear;
 }
 
 /* Where Spotify's loudness cannot be read, the bars dance on their own. */
@@ -558,6 +559,37 @@ body {
   border-radius: 50%;
 }
 
+/* Room at the end for the unseen-notices badge. */
+#island-closed.with-badge {
+  padding-right: 32px;
+}
+
+/* How many agent notices wait unseen, while the island is compact or closed. */
+#unread-badge {
+  position: absolute;
+  z-index: 4;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--amber);
+  color: #1a1204;
+  font: 700 9px/13px var(--font);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: pointer;
+  box-shadow: 0 0 0 1.5px #000;
+}
+#unread-badge[hidden] {
+  display: none;
+}
+#unread-badge.at-end {
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
 #island-closed.note::before {
   content: "♪";
   flex: 0 0 auto;
@@ -808,6 +840,19 @@ body {
   background: rgba(255, 255, 255, 0.15);
 }
 
+/* The key that presses the button (Y / N on a permission card). */
+.btn .btn-key {
+  font: 600 10px var(--mono);
+  line-height: 14px;
+  min-width: 14px;
+  padding: 0 3px;
+  margin-inline-end: -5px;
+  border-radius: 4px;
+  text-align: center;
+  background: rgba(127, 127, 127, 0.22);
+  opacity: 0.75;
+}
+
 .link-btn {
   border: 0;
   background: transparent;
@@ -891,6 +936,13 @@ body {
   text-align: center;
 }
 
+/* Subagents at work in the session shown: "+2". */
+.who .subagents {
+  flex: 0 0 auto;
+  color: var(--dim-2);
+  font: 600 10px/14px var(--font);
+}
+
 /* "$0.42 · Sonnet · context 68%", under the ticker. */
 .session-stats {
   margin: 3px 12px 0 108px;
@@ -931,12 +983,22 @@ body {
   z-index: 2;
 }
 
-/* Folds a waiting permission card or question away without answering it. */
+/* Folds a waiting permission card or question away without answering it,
+   with the key that brings it back beside it. */
 .fold {
   position: absolute;
   top: 8px;
   right: 10px;
   z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fold-keys {
+  font: 400 10px var(--font);
+  color: var(--dim-2);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 /* Ticker */
@@ -1246,6 +1308,14 @@ body {
 .who-row .n {
   font: 600 12px var(--font);
   color: var(--ink);
+}
+
+/* What is left before the terminal takes over a waiting request. */
+.who-row .time-left {
+  font: 600 11.5px var(--font);
+  font-variant-numeric: tabular-nums;
+  color: var(--amber);
+  white-space: nowrap;
 }
 
 .code {

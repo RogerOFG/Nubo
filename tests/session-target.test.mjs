@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ProjectWindows, sessionTarget,openSingleSessionChoice } from "../src/core/session-target.ts";
+import { ProjectWindows, sessionTarget,openSingleSessionChoice, canResume, fallbackChoices } from "../src/core/session-target.ts";
 
 test("one valid host opens directly; multiple hosts never choose a window automatically",async()=>{
  const opened=[];const open=async id=>{opened.push(id);return true};
@@ -76,4 +76,26 @@ test("a window picked for one project is only the first offer for another projec
   // A window that closed is forgotten.
   assert.deepEqual(memory.agentFirst("claude", [hosts[0]]), [hosts[0]]);
   assert.deepEqual(memory.agentFirst("claude", hosts), hosts);
+});
+
+test("only a Claude Code session with its ID and folder can be resumed", () => {
+  const id = "0f3c2a1b-9d8e-4c7b-a6f5-1e2d3c4b5a69";
+  assert.equal(canResume("integration_claude", { sessionId: id, path: "C:\\work\\proj" }), true);
+  assert.equal(canResume("agent_cursor", { sessionId: id, path: "/home/me/proj" }), true);
+  assert.equal(canResume("agent_codex", { sessionId: id, path: "C:/p" }), false, "another agent's session");
+  assert.equal(canResume("integration_claude", { sessionId: null, path: "C:/p" }), false);
+  assert.equal(canResume("integration_claude", { sessionId: id, path: null }), false);
+  assert.equal(canResume("integration_claude", { sessionId: id, path: "relative/p" }), false);
+  for (const bad of ["--dangerously-skip-permissions", `${id} --x`, `${id};calc`, "abc"]) {
+    assert.equal(canResume("integration_claude", { sessionId: bad, path: "C:/p" }), false, bad);
+  }
+  assert.equal(canResume(undefined, { sessionId: id, path: "C:/p" }), false);
+});
+
+test("a live session gets its windows, an ended one only the way out, an unknown one both", () => {
+  const windows = [{ id: "1:2" }];
+  assert.deepEqual(fallbackChoices(windows, true, true), { windows, resume: false });
+  assert.deepEqual(fallbackChoices(windows, false, true), { windows: [], resume: true });
+  assert.deepEqual(fallbackChoices(windows, null, true), { windows, resume: true });
+  assert.deepEqual(fallbackChoices(windows, false, false), { windows, resume: false });
 });

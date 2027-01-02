@@ -13,6 +13,11 @@
 //   made, is in the command line.
 // The session then shows in the island like any other, through the hooks.
 //
+// Resume: a session whose terminal is gone opens again in a new terminal with
+// `claude --resume <session>`. Only a session ID of Claude Code's own form (a
+// UUID: hex digits and hyphens) goes in, so nothing in it can be read as an
+// option or as shell syntax, and only an existing folder given by its full path.
+//
 // Drop: the session's window comes forward (the same lookup as "Open
 // terminal", session_window.rs) and the paths are pasted with Flow's paste
 // (flow/paste.rs), escaped as a drag onto that terminal would write them.
@@ -46,6 +51,14 @@ pub fn valid_folder(folder: &str) -> bool {
     !folder.is_empty() && p.is_absolute() && p.is_dir()
 }
 
+/// A session ID that may follow `--resume`: Claude Code's own form, a UUID
+/// (8-4-4-4-12 hex digits). Nothing else: no option, no space, no quote.
+pub fn valid_resume_id(id: &str) -> bool {
+    let groups: Vec<&str> = id.split('-').collect();
+    groups.len() == 5
+        && groups.iter().zip([8, 4, 4, 4, 12]).all(|(g, len)| g.len() == len && g.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 // ── Linux ─────────────────────────────────────────────────────────────────────
 
 /// The shell's single quotes, only where needed: 'it'\''s' for it's.
@@ -66,6 +79,14 @@ pub fn sh_quote(s: &str) -> String {
 pub fn shell_command(shell: &str, has_prompt: bool) -> Vec<String> {
     let run = if has_prompt { r#"claude "$NUBO_PROMPT""# } else { "claude" };
     vec![shell.to_string(), "-lic".to_string(), format!("{run}; exec {} -l", sh_quote(shell))]
+}
+
+/// The same for a session resumed: `claude --resume <session>`, then the shell.
+/// The ID is checked here too: it is spelled out in the command.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn resume_shell_command(shell: &str, session: &str) -> Option<Vec<String>> {
+    valid_resume_id(session)
+        .then(|| vec![shell.to_string(), "-lic".to_string(), format!("claude --resume {session}; exec {} -l", sh_quote(shell))])
 }
 
 /// The terminals we know how to hand a command and a folder to, best first
@@ -119,6 +140,13 @@ pub fn linux_spawn(terminal: &str, shell: &str, folder: &str, prompt: &str) -> S
     let command = shell_command(shell, !prompt.is_empty());
     let env = if prompt.is_empty() { Vec::new() } else { vec![("NUBO_PROMPT".to_string(), prompt)] };
     Spawn { program: terminal.to_string(), args: linux_terminal_args(terminal, folder, &command), env, dir: folder.to_string() }
+}
+
+/// The whole resume on Linux; None for an ID that is not a session's.
+#[cfg_attr(windows, allow(dead_code))]
+pub fn linux_resume_spawn(terminal: &str, shell: &str, folder: &str, session: &str) -> Option<Spawn> {
+    let command = resume_shell_command(shell, session)?;
+    Some(Spawn { program: terminal.to_string(), args: linux_terminal_args(terminal, folder, &command), env: Vec::new(), dir: folder.to_string() })
 }
 
 // ── Windows ───────────────────────────────────────────────────────────────────
@@ -193,6 +221,16 @@ pub fn powershell_script(prompt_file: Option<&str>) -> String {
     }
 }
 
+/// What PowerShell runs to resume a session: Claude Code with `--resume` and
+/// the ID, which holds only hex digits and hyphens, so neither PowerShell nor
+/// the cmd.exe of npm's claude.cmd reads anything in it. None for any other ID.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn powershell_resume_script(session: &str) -> Option<String> {
+    valid_resume_id(session).then(|| {
+        format!("$env:{NO_CURRENT_DIR} = '1'; & (Get-Command claude -CommandType Application -TotalCount 1) --resume '{session}'")
+    })
+}
+
 /// wt.exe splits its command line into several commands at each `;`: in the
 /// command it hands the shell, they are written `\;`.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -220,10 +258,16 @@ pub fn terminal_choice(raw: &str) -> &'static str {
 /// so the console left open behaves as usual.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn cmd_script(prompt_file: Option<&str>) -> String {
+    cmd_script_for(&powershell_script(prompt_file))
+}
+
+/// The batch file for any of our PowerShell scripts (a launch or a resume).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn cmd_script_for(script: &str) -> String {
     format!(
         "@echo off\r\nsetlocal DisableDelayedExpansion\r\n\
          \"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoLogo -NoProfile -Command \"{}\"\r\n",
-        powershell_script(prompt_file).replace('%', "%%")
+        script.replace('%', "%%")
     )
 }
 
@@ -256,7 +300,12 @@ pub fn warp_config(folder: &str, batch: &str) -> String {
 /// one). `shell` is pwsh.exe or powershell.exe.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn windows_spawn(wt: Option<&str>, shell: &str, folder: &str, prompt_file: Option<&str>) -> Spawn {
-    let script = powershell_script(prompt_file);
+    windows_spawn_for(wt, shell, folder, powershell_script(prompt_file))
+}
+
+/// The same for any of our PowerShell scripts (a launch or a resume).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn windows_spawn_for(wt: Option<&str>, shell: &str, folder: &str, script: String) -> Spawn {
     // Windows Terminal parses semicolons in its own argument list. For paths
     // that contain one, start the shell directly with the same working directory.
     match wt.filter(|_| !folder.contains(';')) {
@@ -336,6 +385,17 @@ fn start(spawn: &Spawn, new_console: bool) -> std::io::Result<()> {
 
 #[cfg(target_os = "linux")]
 fn launch_here(folder: &str, prompt: &str) -> Result<String, String> {
+    launch_linux(|terminal, shell| Some(linux_spawn(terminal, shell, folder, prompt)))
+}
+
+#[cfg(target_os = "linux")]
+fn resume_here(folder: &str, session: &str) -> Result<String, String> {
+    launch_linux(|terminal, shell| linux_resume_spawn(terminal, shell, folder, session))
+}
+
+/// The first terminal found that starts what `spawn` builds for it.
+#[cfg(target_os = "linux")]
+fn launch_linux(spawn: impl Fn(&str, &str) -> Option<Spawn>) -> Result<String, String> {
     let shell = std::env::var("SHELL").ok().filter(|s| Path::new(s).is_absolute()).unwrap_or_else(|| "/bin/bash".into());
     let env_terminal = std::env::var("TERMINAL").ok();
     for candidate in linux_candidates(env_terminal.as_deref()) {
@@ -346,7 +406,7 @@ fn launch_here(folder: &str, prompt: &str) -> Result<String, String> {
         }) else {
             continue;
         };
-        let spawn = linux_spawn(&path.to_string_lossy(), &shell, folder, prompt);
+        let spawn = spawn(&path.to_string_lossy(), &shell).ok_or("not a session")?;
         match start(&spawn, false) {
             Ok(()) => return Ok(candidate),
             Err(err) => crate::log::line(format!("launch: {candidate} didn't start: {err}")),
@@ -374,6 +434,17 @@ fn launch_here(folder: &str, prompt: &str) -> Result<String, String> {
         });
         Some(path.to_string_lossy().to_string())
     };
+    launch_script(folder, &powershell_script(file.as_deref()))
+}
+
+#[cfg(windows)]
+fn resume_here(folder: &str, session: &str) -> Result<String, String> {
+    launch_script(folder, &powershell_resume_script(session).ok_or("not a session")?)
+}
+
+/// One of our PowerShell scripts in the terminal Settings asks for.
+#[cfg(windows)]
+fn launch_script(folder: &str, script: &str) -> Result<String, String> {
     let choice = terminal_choice(&crate::settings::load().launch_terminal);
 
     // CMD and Warp run a batch file of ours (it reads the prompt file).
@@ -382,7 +453,7 @@ fn launch_here(folder: &str, prompt: &str) -> Result<String, String> {
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).map_err(|_| "no randomness")?;
         let name = format!("nubo-session-{}.cmd", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
         let batch = std::env::temp_dir().join(name);
-        std::fs::write(&batch, cmd_script(file.as_deref())).map_err(|e| e.to_string())?;
+        std::fs::write(&batch, cmd_script_for(script)).map_err(|e| e.to_string())?;
         let stale = batch.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(120));
@@ -400,7 +471,7 @@ fn launch_here(folder: &str, prompt: &str) -> Result<String, String> {
     let shell = if platform::find_on_path("pwsh").is_some() { "pwsh.exe" } else { "powershell.exe" };
     if choice != "powershell" {
         if let Some(wt) = platform::windows_terminal() {
-            let spawn = windows_spawn(Some(&wt.to_string_lossy()), shell, folder, file.as_deref());
+            let spawn = windows_spawn_for(Some(&wt.to_string_lossy()), shell, folder, script.to_string());
             let direct = spawn.program == shell;
             match start(&spawn, direct) {
                 Ok(()) => return Ok(if direct { "PowerShell" } else { "Windows Terminal" }.into()),
@@ -408,7 +479,7 @@ fn launch_here(folder: &str, prompt: &str) -> Result<String, String> {
             }
         }
     }
-    let spawn = windows_spawn(None, shell, folder, file.as_deref());
+    let spawn = windows_spawn_for(None, shell, folder, script.to_string());
     start(&spawn, true).map(|()| "PowerShell".into()).map_err(|e| e.to_string())
 }
 
@@ -447,6 +518,28 @@ pub fn launch_session(folder: String, prompt: String) -> bool {
         }
         Err(err) => {
             crate::log::line(format!("launch: couldn't open a terminal in {name}: {err}"));
+            false
+        }
+    }
+}
+
+/// "Resume in a new terminal": a session whose terminal is gone opens again in
+/// its project with `claude --resume <session>`. Only the island asks, only
+/// for a session ID of Claude Code's form and an existing folder.
+#[tauri::command]
+pub fn resume_session(window: tauri::WebviewWindow, session_id: String, folder: String) -> bool {
+    if window.label() != crate::island::WINDOW_LABEL || !valid_resume_id(&session_id) || !valid_folder(&folder) {
+        crate::log::line("resume refused: not a session or not a folder");
+        return false;
+    }
+    let name = session_window::folder_name(&folder).to_string();
+    match resume_here(&folder, &session_id) {
+        Ok(terminal) => {
+            crate::log::line(format!("resume used: Claude Code in {name} with {terminal}"));
+            true
+        }
+        Err(err) => {
+            crate::log::line(format!("resume failed: couldn't open a terminal in {name}: {err}"));
             false
         }
     }
@@ -708,6 +801,45 @@ mod tests {
         });
         assert!(!dir.join("out.txt").exists() && !project.join("out.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_session_id_of_claude_codes_form_is_resumed() {
+        assert!(valid_resume_id("0f3c2a1b-9d8e-4c7b-a6f5-1e2d3c4b5a69"));
+        assert!(valid_resume_id("0F3C2A1B-9D8E-4C7B-A6F5-1E2D3C4B5A69"));
+        for bad in [
+            "", "--dangerously-skip-permissions", "0f3c2a1b-9d8e-4c7b-a6f5-1e2d3c4b5a6", "0f3c2a1b-9d8e-4c7b-a6f5-1e2d3c4b5a69 --x",
+            "0f3c2a1b-9d8e-4c7b-a6f5-1e2d3c4b5a6g", "0f3c2a1b9d8e4c7ba6f51e2d3c4b5a69", "0f3c2a1b-9d8e-4c7b-a6f5-1e2d3c4b5a69;calc",
+            "'0f3c2a1b-9d8e-4c7b-a6f5-1e2d3c4b5a6'", "0f3c2a1b-9d8e-4c7b-a6f5-1e2d3c4b5a69\n", "ａf3c2a1b-9d8e-4c7b-a6f5-1e2d3c4b5a69",
+        ] {
+            assert!(!valid_resume_id(bad), "{bad}");
+            assert_eq!(resume_shell_command("/bin/zsh", bad), None);
+            assert_eq!(powershell_resume_script(bad), None);
+            assert_eq!(linux_resume_spawn("kitty", "/bin/zsh", "/home/me/p", bad), None);
+        }
+    }
+
+    #[test]
+    fn a_resume_runs_claude_with_the_id_and_nothing_else() {
+        let id = "0f3c2a1b-9d8e-4c7b-a6f5-1e2d3c4b5a69";
+        assert_eq!(
+            resume_shell_command("/bin/zsh", id),
+            Some(s(&["/bin/zsh", "-lic", "claude --resume 0f3c2a1b-9d8e-4c7b-a6f5-1e2d3c4b5a69; exec /bin/zsh -l"]))
+        );
+        let spawn = linux_resume_spawn("/usr/bin/kitty", "/bin/zsh", "/home/me/my app", id).unwrap();
+        assert_eq!(spawn.args[..2], s(&["--directory", "/home/me/my app"]));
+        assert!(spawn.env.is_empty(), "no prompt travels with a resume");
+        assert_eq!(spawn.dir, "/home/me/my app");
+
+        let script = powershell_resume_script(id).unwrap();
+        assert_eq!(
+            script,
+            "$env:NoDefaultCurrentDirectoryInExePath = '1'; & (Get-Command claude -CommandType Application -TotalCount 1) --resume '0f3c2a1b-9d8e-4c7b-a6f5-1e2d3c4b5a69'"
+        );
+        assert!(!script.contains('"'));
+        let wt = windows_spawn_for(Some("wt.exe"), "pwsh.exe", r"C:\code", script.clone());
+        assert_eq!(wt.args.last().unwrap(), &wt_escape(&script));
+        assert!(cmd_script_for(&script).trim_end().ends_with(&format!("-Command \"{script}\"")));
     }
 
     #[test]

@@ -11,4 +11,14 @@ ignore = [
   "RUSTSEC-2026-0429", # abort on a symbolic link with a large declared size
   "RUSTSEC-2026-0545", # AES entries returned without checking their code
   "RUSTSEC-2026-0548", # names that differ from the central directory
+  # zbus 4.4.0 and zvariant 4.2.0 are in Cargo.lock only through secret-service
+  # 4.0.0, keyring's optional async backend, which Nubo never turns on (it uses
+  # sync-secret-service, over libdbus): `cargo tree -i zbus@4.4.0 --target all
+  # -e all` prints nothing, so none of it is built. The zbus 5 that is built
+  # (tauri-plugin-single-instance) is 5.19.3 and zvariant 5.15.3, both patched.
+  # Remove these once keyring takes a secret-service on zbus 5.
+  "RUSTSEC-2026-0724", # zbus: unknown header field cuts the connection
+  "RUSTSEC-2026-0740", # zbus: one message cuts the connection or uses memory
+  "RUSTSEC-2026-0752", # zbus: deadlock in a D-Bus service
+  "RUSTSEC-2026-0741", # zvariant: untrusted data uses memory or panics
 ]

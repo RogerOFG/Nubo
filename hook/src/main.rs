@@ -36,6 +36,7 @@ use serde_json::{Map, Value};
 
 mod antigravity;
 mod normalize;
+mod peer;
 mod reply;
 
 /// Budget for getting a pipe connection. Beyond this the agent wins, always.

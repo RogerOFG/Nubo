@@ -1,5 +1,5 @@
 // The two writes the whole Nubo window goes through, telling a refusal apart
-// from a success: Bridge.saveSettings and FlowBridge.setPrefs only log one,
+// from a success, with its reason: Bridge.saveSettings only says whether it worked, FlowBridge.setPrefs only logs one,
 // and the window must show what is really saved.
 
 import { invoke } from "@tauri-apps/api/core";

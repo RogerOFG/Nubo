@@ -194,6 +194,57 @@ test("a result that arrives after Stop does not reopen the turn", () => {
   assert.equal(task().state, "working", "the next turn's results count");
 });
 
+test("a turn only the timer closed is logged, with the agent and nothing of the session", () => {
+  tool("a", "t1", "cargo build");
+  mock.timers.tick(QUIET_TOOL_MS);
+  on("b", "UserPromptSubmit", { prompt: "secret plans" });
+  mock.timers.tick(QUIET_MS);
+  const lines = sent("log_line").map((x) => x.message).filter((m) => m.startsWith("agents.turn_closed_by_silence"));
+  assert.deepEqual(lines, [
+    `agents.turn_closed_by_silence ok agent=${CLAUDE} tool_running=true`,
+    `agents.turn_closed_by_silence ok agent=${CLAUDE} tool_running=false`,
+  ]);
+  on("c", "UserPromptSubmit", { prompt: "go" });
+  on("c", "Stop", { message: "done" });
+  mock.timers.tick(QUIET_MS);
+  assert.equal(sent("log_line").filter((x) => x.message.startsWith("agents.turn_closed_by_silence")).length, 2, "a Stop is not a silence");
+});
+
+test("real subagents are counted per session; Claude Code's helpers never are", () => {
+  on("a", "UserPromptSubmit", { prompt: "go" });
+  on("a", "SubagentStart", { agent_type: "Explore" });
+  on("a", "SubagentStart", { agent_type: "general-purpose" });
+  on("b", "SubagentStart", { agent_type: "Explore" });
+  assert.equal(Sessions.subagentCount(CLAUDE, "a"), 2);
+  assert.equal(Sessions.subagentCount(CLAUDE, "b"), 1);
+  on("a", "SubagentStop", { agent_type: "" });
+  assert.equal(Sessions.subagentCount(CLAUDE, "a"), 2, "a helper's stop is not a subagent's");
+  on("a", "SubagentStop", { agent_type: "Explore" });
+  on("a", "SubagentStop", { agent_type: "Explore" });
+  on("a", "SubagentStop", { agent_type: "Explore" });
+  assert.equal(Sessions.subagentCount(CLAUDE, "a"), 0, "never below zero");
+  on("b", "UserPromptSubmit", { prompt: "next" });
+  assert.equal(Sessions.subagentCount(CLAUDE, "b"), 0, "a new prompt starts from none");
+  assert.equal(Sessions.subagentCount(CLAUDE, null), 0);
+});
+
+test("the log says where a session starts from and counts only real subagents, with no text of theirs", () => {
+  on("a", "SessionStart", { source: "resume" });
+  on("b", "SessionStart", { source: "compact" });
+  on("c", "SessionStart", { source: "C:/Users/me/secret" });
+  on("d", "SessionStart");
+  on("a", "SubagentStop", { agent_type: "" });
+  on("a", "SubagentStop", { agent_type: "Explore" });
+  const lines = sent("log_line").map((x) => x.message).filter((m) => /^agents\.(session_start|subagent_stop) /.test(m));
+  assert.deepEqual(lines, [
+    `agents.session_start ok source=resume agent=${CLAUDE}`,
+    `agents.session_start ok source=compact agent=${CLAUDE}`,
+    `agents.session_start ok source=other agent=${CLAUDE}`,
+    `agents.session_start ok source=none agent=${CLAUDE}`,
+    `agents.subagent_stop ok type=real agent=${CLAUDE}`,
+  ]);
+});
+
 test("sessions are remembered up to a limit", () => {
   for (let i = 0; i < 500; i++) tool(`s${i}`, "t");
   assert.ok(Sessions.size <= 64);

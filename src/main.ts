@@ -29,7 +29,7 @@ function applyLanguage() {
 }
 
 async function main() {
-  void Bridge.log("island boot: begin");
+  void Bridge.event("island", "ok", "boot_begin");
   const root = document.getElementById("root");
   if (!root) return;
   root.style.visibility = "hidden";
@@ -44,7 +44,7 @@ async function main() {
     dpr: () => window.devicePixelRatio || 1,
     wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   });
-  void Bridge.log(`island zoom settled: dpr=${window.devicePixelRatio} viewport=${window.innerWidth}x${window.innerHeight}`);
+  void Bridge.event("island", "ok", "zoom_settled", { dpr: window.devicePixelRatio, viewport: `${window.innerWidth}x${window.innerHeight}` });
 
   const island = new Island(root);
   // The dev previews (dev/*.html) drive the island from the console.
@@ -228,7 +228,7 @@ async function main() {
   }
   root.style.visibility = "";
   island.launch();
-  void Bridge.log("island boot: ready");
+  void Bridge.event("island", "ok", "boot_ready");
   tryTutorial();
 
   // In a plain browser there is no wake strip behind the cursor: make the whole
@@ -239,11 +239,11 @@ async function main() {
 }
 
 window.addEventListener("error", (event) => {
-  void Bridge.log(`island ui error: ${uiFailureLocation(event.error)}`);
+  void Bridge.event("island", "error", "ui_error", { at: uiFailureLocation(event.error) });
 });
 window.addEventListener("unhandledrejection", (event) => {
-  void Bridge.log(`island ui rejection: ${uiFailureLocation(event.reason)}`);
+  void Bridge.event("island", "error", "ui_rejection", { at: uiFailureLocation(event.reason) });
 });
 void main().catch((error) => {
-  void Bridge.log(`island boot failed: ${uiFailureLocation(error)}`);
+  void Bridge.event("island", "error", "boot_failed", { at: uiFailureLocation(error) });
 });
